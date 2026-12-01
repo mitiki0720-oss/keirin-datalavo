@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-30T23:32:40.664Z",
+  "generatedAt": "2026-12-01T00:02:56.407Z",
   "source": {
     "provider": "KEIRIN.JP",
-    "fetchStartedAt": "2026-11-30T23:31:32.295Z",
-    "fetchCompletedAt": "2026-11-30T23:32:40.664Z",
+    "fetchStartedAt": "2026-12-01T00:01:39.714Z",
+    "fetchCompletedAt": "2026-12-01T00:02:56.407Z",
     "listType": "JSJ048",
     "entryType": "JSJ006",
     "detailType": "JSJ001",
@@ -32,7 +32,7 @@
       "venueName": "立川競輪場",
       "grade": "F2",
       "raceName": "サンケイスポーツ杯",
-      "selectedRaceNumber": "1",
+      "selectedRaceNumber": "2",
       "races": [
         {
           "raceNumber": 1,
@@ -6576,13 +6576,13 @@
       "venueName": "豊橋競輪場",
       "grade": "F2",
       "raceName": "ＣＴＣなら３分前まで買える杯",
-      "selectedRaceNumber": "1",
+      "selectedRaceNumber": "2",
       "races": [
         {
           "raceNumber": 1,
           "entryStatus": "available",
-          "operationStatus": "scheduled",
-          "raceEnded": false,
+          "operationStatus": "finished",
+          "raceEnded": true,
           "raceButtonActive": true,
           "resultCode": 0,
           "lastUpdateTime": "2026/12/01 07:02 更新",
@@ -6596,53 +6596,17 @@
           "official": {
             "bKeirinjyoCd": "45",
             "yudoSensyuName": "岩城 佑典",
-            "yosoinMei": "中部競輪",
+            "yosoinMei": "",
             "raceResult1CarNo": "5",
             "raceResult2CarNo": "4",
             "backCount1CarNo": "1",
             "backCount2CarNo": "5"
           },
-          "lineup": "5 2 3 6 1 4 7",
+          "lineup": "",
           "officialLineup": {
-            "lineup": "5 2 3 6 1 4 7",
-            "positions": [
-              {
-                "position": 1,
-                "carNo": "5",
-                "className": "base_color_5"
-              },
-              {
-                "position": 2,
-                "carNo": "2",
-                "className": "base_color_2"
-              },
-              {
-                "position": 3,
-                "carNo": "3",
-                "className": "base_color_3"
-              },
-              {
-                "position": 4,
-                "carNo": "6",
-                "className": "base_color_6"
-              },
-              {
-                "position": 6,
-                "carNo": "1",
-                "className": "base_color_1"
-              },
-              {
-                "position": 7,
-                "carNo": "4",
-                "className": "base_color_4"
-              },
-              {
-                "position": 8,
-                "carNo": "7",
-                "className": "base_color_7"
-              }
-            ],
-            "source": "KEIRIN.JP:JSJ005:narabiyoso"
+            "lineup": "",
+            "positions": [],
+            "source": ""
           },
           "entries": [
             {
@@ -6655,7 +6619,7 @@
               "style": "逃",
               "graduationTerm": "111",
               "age": 37,
-              "predictionMark": "×",
+              "predictionMark": "",
               "score": 68.94,
               "stats": {
                 "escapeCount": 5,
@@ -6681,7 +6645,7 @@
               "style": "追",
               "graduationTerm": "85",
               "age": 47,
-              "predictionMark": "○",
+              "predictionMark": "",
               "score": 69.94,
               "stats": {
                 "escapeCount": 0,
@@ -6733,7 +6697,7 @@
               "style": "追",
               "graduationTerm": "82",
               "age": 48,
-              "predictionMark": "△",
+              "predictionMark": "",
               "score": 71.47,
               "stats": {
                 "escapeCount": 0,
@@ -6759,7 +6723,7 @@
               "style": "逃",
               "graduationTerm": "129",
               "age": 24,
-              "predictionMark": "◎",
+              "predictionMark": "",
               "score": 73.06,
               "stats": {
                 "escapeCount": 0,
@@ -6833,8 +6797,10 @@
             "hasEntries": true,
             "hasRegistrationNumbers": true,
             "hasNames": true,
-            "hasLineup": true,
-            "warnings": []
+            "hasLineup": false,
+            "warnings": [
+              "official lineup missing"
+            ]
           }
         },
         {
@@ -8397,7 +8363,7 @@
       "missingRaceCount": 0,
       "errorCount": 0,
       "totalEntryCount": 49,
-      "lineupRaceCount": 7
+      "lineupRaceCount": 6
     },
     {
       "date": "2026-12-01",
@@ -20815,6 +20781,6 @@
   "missingRaceCount": 0,
   "errorCount": 0,
   "totalEntryCount": 576,
-  "lineupRaceCount": 62,
+  "lineupRaceCount": 61,
   "preservedCompleteRaceCount": 0
 }
