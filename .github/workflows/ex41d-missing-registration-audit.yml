@@ -10,35 +10,125 @@ jobs:
   identity:
     if: github.event.pull_request.head.ref == 'audit/ex41d-missing-registration-20261202' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 3
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - uses: actions/download-artifact@v4
         with:
-          name: ex41c-identity-evidence
-          run-id: 46795670137
+          name: ex41d-missing-id-evidence
+          run-id: 46797893232
           github-token: ${{ github.token }}
-          path: .tmp/ex41c-prior
-      - name: Fetch pinned historical commits and EX41B manifest
+          path: .tmp/ex41d1
+      - name: Fetch pinned EX41B manifest
         run: |
-          git config remote.origin.promisor true
-          git config remote.origin.partialclonefilter blob:none
-          git fetch --no-tags --filter=blob:none --shallow-since=2026-05-01T00:00:00Z origin 8c744d2b01ca711dd2dc0865c3fcd2d5f303e59a
           git fetch --no-tags --depth=1 --filter=blob:none origin b7c505a5138e30fac98dd9fc683e5599ed2bf061
           git show b7c505a5138e30fac98dd9fc683e5599ed2bf061:scripts/kurari-ex/ex41b-audit-manifest.json > .tmp/ex41b-manifest.json
-      - name: Audit every missing registration
-        run: node scripts/kurari-ex/ex41d-missing-registration-audit.mjs
+      - name: Format-aware full recheck and duplicate guard
+        run: |
+          cat > .tmp/ex41d-format-aware.mjs <<'NODE'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          const read=f=>JSON.parse(fs.readFileSync(f,'utf8'));
+          const sha=b=>createHash('sha256').update(b).digest('hex');
+          const out='.tmp/ex41d2';fs.mkdirSync(out,{recursive:true});
+          const save=(f,x)=>fs.writeFileSync(path.join(out,f),JSON.stringify(x,null,2)+'\n');
+          const src='.tmp/ex41d1';
+          const original=read(src+'/missing-id-ledger.json'), manifests=read(src+'/history-manifest.json'), summary1=read(src+'/summary.json');
+          assert.equal(original.length,11538);assert.equal(manifests.length,149);assert(summary1.checks.every(x=>x.ok));
+          const archiveManifest=read(src+'/source-manifest.json');const sourceKeys=new Set(archiveManifest.map(x=>[x.path,x.commit,x.blob].join('|')));
+          const races=new Map();
+          for(const m of manifests){const b=fs.readFileSync(m.path);assert.equal(sha(b),m.sha256);for(const r of JSON.parse(b).items){assert(!races.has(r.raceKey));races.set(r.raceKey,r);}}
+          assert.equal(races.size,11280);
+          const B=read('.tmp/ex41b-manifest.json'), corrections=new Map(B.rows.map(r=>[r.raceKey+'#'+r.carNo,r.newId]));assert.equal(corrections.size,28);
+          const ids=new Set(read('public/data/analytics/kurari-ex/exact/riders/index.generated.json').items.map(x=>x.registrationNo));assert.equal(ids.size,2415);
+          const nf=s=>String(s??'').normalize('NFKC').trim(), nm=s=>nf(s).replace(/[\s・･]/gu,''), vn=s=>nm(s).replace(/競輪場$/u,'');
+          const valid=x=>typeof x==='string'&&/^\d{6}$/.test(x);
+          const alias={
+           '130127':['ジョセフトゥルーマン','トゥルーマン'],'130129':['マチルドグロ','グロ'],'130133':['マシューリチャードソン','リチャードソ'],'130134':['エレセアンドルーズ','アンドルーズ'],'130135':['ヘティファンデルワウ','ファンデルワ']
+          };
+          const sameName=(name,proof,id)=>nm(name)===nm(proof)||((alias[id]??[]).includes(nm(name))&&(alias[id]??[]).includes(nm(proof)));
+          function parse(raw,t){
+           const s=nf(raw), fields=s.split('|').map(nf), slash=s.split('/').map(nf).filter(Boolean);
+           let name='',format='',metadataOK=true;
+           const embedded=new Set([...s.matchAll(/登録番号\s*[:=]?\s*([0-9]{5,6})(?!\d)/gu)].map(m=>m[1]));
+           if(fields.some(f=>/^選手名\s*=/u.test(f))){
+            format='KEY_VALUE';
+            const map=new Map();
+            for(const f of fields){const pos=f.indexOf('=');if(pos<0)continue;const key=nf(f.slice(0,pos)),v=nf(f.slice(pos+1));if(map.has(key))metadataOK=false;map.set(key,v);}
+            name=map.get('選手名')??'';
+            metadataOK&&=map.get('日付')===t.date&&vn(map.get('会場'))===vn(t.venueName)&&String(map.get('R')??'').replace(/R$/i,'')===String(t.raceNumber)&&String(map.get('車番')??'').replace(/番車?$/u,'')===String(t.carNo);
+            if(/^\d{5,6}$/.test(map.get('登録番号')??''))embedded.add(map.get('登録番号'));
+           }else if(fields.length>1){
+            format='PIPE_POSITIONAL';name=fields[0];
+            for(const f of fields.slice(1))if(/^\d{5,6}$/.test(f))embedded.add(f);
+           }else if(s.startsWith('/')){
+            format='LEADING_SLASH';name=slash[0]??'';
+            for(const f of slash.slice(1))if(/^\d{5,6}$/.test(f))embedded.add(f);
+           }else if(slash.length>1){
+            format='SLASH_POSITIONAL';name=slash[0];
+            for(const f of slash.slice(1))if(/^\d{5,6}$/.test(f))embedded.add(f);
+           }else{
+            const m=s.match(/^(.+?)\s+(\d{5,6})(?=\s|$)/u);
+            if(m){format='SPACE_ID';name=m[1];embedded.add(m[2]);}
+            else if(s.includes('登録番号')){format='LABEL_ID';name=s.split('登録番号')[0];}
+            else{format='SIMPLE';name=s;}
+           }
+           return {name:nf(name),format,embedded:[...embedded],metadataOK};
+          }
+          const counts={},formats={},firstTransitions={},allProposals=[];
+          for(const t of original){
+           const r=races.get(t.raceKey);assert(r);const old=r.starters[t.starterIndex];
+           assert.equal(old.registrationNo,null);assert.equal(old.name??'',t.rawName);assert.equal(String(old.carNo),String(t.rawCarNo));
+           t.firstStatus=t.status;t.status='HOLD_NO_ARCHIVE_RACE';
+           const parsed=parse(t.rawName,t);t.parsedName=parsed.name;t.parseFormat=parsed.format;t.embeddedRegistrationNos=parsed.embedded;t.metadataOK=parsed.metadataOK;
+           formats[parsed.format]=(formats[parsed.format]??0)+1;
+           const proof=t.evidence;
+           assert(proof.every(e=>sourceKeys.has([e.path,e.commit,e.blob].join('|'))&&e.payloadDate===t.date&&e.raceNumber===t.raceNumber&&e.carNo===t.carNo&&vn(e.venueName)===vn(t.venueName)));
+           if(!parsed.metadataOK){t.status='HOLD_RAW_EVENT_METADATA_CONFLICT';continue;}
+           if(!Number.isInteger(t.carNo)||r.starters.filter(s=>Number(s.carNo)===t.carNo).length!==1){t.status='HOLD_OLD_CAR_INVALID_OR_DUPLICATE';continue;}
+           if(proof.some(e=>e.duplicateCar)){t.status='HOLD_OFFICIAL_DUPLICATE_CAR';continue;}
+           const usable=proof.filter(e=>valid(e.id)&&!e.duplicateCar&&nm(e.name));
+           const unique=[...new Set(usable.map(e=>e.id))];t.officialIds=unique;
+           if(!unique.length){t.status=proof.length?'HOLD_OFFICIAL_ID_OR_NAME_MISSING':t.firstStatus==='HOLD_OFFICIAL_CAR_NOT_FOUND'?'HOLD_OFFICIAL_CAR_NOT_FOUND':'HOLD_NO_ARCHIVE_RACE';continue;}
+           if(unique.length!==1){t.status='HOLD_OFFICIAL_ID_CONFLICT';continue;}
+           const id=unique[0];
+           if(!nm(parsed.name)||!usable.every(e=>sameName(parsed.name,e.name,id))){t.status='HOLD_NAME_CONFLICT';continue;}
+           t.candidateId=id;t.candidateName=usable[0].name;t.inExisting2415=ids.has(id);t.sourceKinds=[...new Set(usable.map(e=>e.kind))].sort();
+           if(parsed.embedded.some(x=>x!==id)){t.status='HOLD_EMBEDDED_ID_CONFLICT';continue;}
+           const peers=r.starters.filter((s,i)=>i!==t.starterIndex).map(s=>corrections.get(r.raceKey+'#'+s.carNo)??s.registrationNo);
+           if(peers.includes(id)){t.status='HOLD_PEER_ID_COLLISION';continue;}
+           t.status=ids.has(id)?'PASS_EVENT_ID_CANDIDATE':'HOLD_NEW_MASTER_ID';
+           allProposals.push(t);
+          }
+          const byRaceId=new Map();
+          for(const t of allProposals){const k=t.raceKey+'#'+t.candidateId,a=byRaceId.get(k)??[];a.push(t);byRaceId.set(k,a);}
+          for(const a of byRaceId.values())if(a.length>1)for(const t of a)t.status='HOLD_CANDIDATE_ID_COLLISION';
+          for(const t of original){counts[t.status]=(counts[t.status]??0)+1;const k=t.firstStatus+' -> '+t.status;firstTransitions[k]=(firstTransitions[k]??0)+1;}
+          const pass=original.filter(t=>t.status==='PASS_EVENT_ID_CANDIDATE');
+          assert.equal(Object.values(counts).reduce((a,b)=>a+b,0),11538);
+          assert.equal(new Set(pass.map(t=>t.raceKey+'#'+t.carNo)).size,pass.length);
+          assert.equal(new Set(pass.map(t=>t.raceKey+'#'+t.candidateId)).size,pass.length);
+          assert(pass.every(t=>t.metadataOK&&t.embeddedRegistrationNos.every(x=>x===t.candidateId)&&t.evidence.some(e=>valid(e.id)&&sameName(t.parsedName,e.name,e.id)&&e.id===t.candidateId)));
+          const summary={...summary1,counts,firstTransitions,formats,candidateCount:pass.length,candidateIds:new Set(pass.map(t=>t.candidateId)).size,candidateRaces:new Set(pass.map(t=>t.raceKey)).size,proofBreakdown:pass.reduce((a,t)=>(a[t.sourceKinds.join('+')]=(a[t.sourceKinds.join('+')]??0)+1,a),{}),embeddedIdCount:original.filter(t=>t.embeddedRegistrationNos.length).length,checks:[...summary1.checks,{key:'run2_history_sha_149',ok:true,detail:{days:149}},{key:'run2_raw_starter_recheck',ok:true,detail:{rows:11538}},{key:'run2_format_and_metadata_guards',ok:true,detail:{formats}},{key:'run2_unique_event_id_and_peer_guard',ok:true,detail:{candidates:pass.length}},{key:'run2_archive_manifest_and_event_recheck',ok:true,detail:{sources:archiveManifest.length}}]};
+          for(const f of ['source-manifest.json','history-manifest.json','archive-failures.json'])fs.copyFileSync(src+'/'+f,out+'/'+f);
+          save('summary.json',summary);save('missing-id-ledger.json',original);
+          console.log('EX41D2_SUMMARY',JSON.stringify(summary));
+          
+          NODE
+          node .tmp/ex41d-format-aware.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ex41d-missing-id-evidence
-          path: .tmp/ex41d
+          name: ex41d-missing-id-evidence-run2
+          path: .tmp/ex41d2
           retention-days: 1
           if-no-files-found: warn
