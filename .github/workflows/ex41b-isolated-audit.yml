@@ -1,0 +1,40 @@
+name: EX41B isolated identity regeneration
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  ex41b:
+    if: github.event.pull_request.head.ref == 'audit/ex41b-identity-regeneration-20261202' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 6
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch only pinned public evidence commits
+        shell: bash
+        run: |
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          node -e 'for(const s of require("./scripts/kurari-ex/ex41b-audit-manifest.json").sources) console.log(s.commit)' | xargs git fetch --no-tags --depth=1 --filter=blob:none origin
+      - name: Full historical replay and audit
+        run: node scripts/kurari-ex/ex41b-regeneration-audit.mjs
+      - name: Upload non-production audit results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ex41b-regeneration-audit
+          path: |
+            .tmp/ex41b/report
+            .tmp/ex41b/strict-riders
+            .tmp/ex41b/strict-matchups
+          retention-days: 1
+          if-no-files-found: warn
