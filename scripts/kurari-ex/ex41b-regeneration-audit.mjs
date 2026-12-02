@@ -19,6 +19,17 @@ const git=(...args)=>execFileSync("git",args,{maxBuffer:128*1024*1024});
 const all=(d)=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?all(path.join(d,e.name)):[path.join(d,e.name)]).sort();
 const sem=(v,ignore=new Set(["generatedAt"]))=>Array.isArray(v)?v.map(x=>sem(x,ignore)):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).sort().filter(k=>!ignore.has(k)).map(k=>[k,sem(v[k],ignore)])):v;
 const same=(a,b,ignore)=>JSON.stringify(sem(a,ignore))===JSON.stringify(sem(b,ignore));
+// Only keyed grouping arrays are unordered aggregates; preserve all other array orders.
+const groupKeys=["raceClass","venueKey","timeslot","carNo","raceStage","weatherCondition","bankLength"];
+function canonicalGroups(v){
+ if(Array.isArray(v)){
+  const a=v.map(canonicalGroups);
+  const key=groupKeys.find(k=>a.length&&a.every(x=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.hasOwn(x,k))&&new Set(a.map(x=>JSON.stringify(x[k]))).size===a.length);
+  return key?a.sort((a,b)=>JSON.stringify(a[key])<JSON.stringify(b[key])?-1:JSON.stringify(a[key])>JSON.stringify(b[key])?1:0):a;
+ }
+ return v&&typeof v==="object"?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,canonicalGroups(x)])):v;
+}
+const groupedSame=(a,b)=>same(canonicalGroups(a),canonicalGroups(b));
 const nameKey=s=>String(s??"").normalize("NFKC").split("/")[0].replace(/\s+/gu,"");
 const rid=(p)=>path.basename(p).split(".")[0];
 const profileMap=(dir,sub)=>new Map(all(path.join(dir,sub)).filter(p=>p.endsWith(".generated.json")).map(p=>[rid(p),read(p)]));
@@ -68,6 +79,11 @@ try{
  hard("legacy_evidence_unchanged",blob(fs.readFileSync(oldEvidence))==="49d3c528135b371030236a596cfce40a1569c7cb");
  const corrected=path.join(root,"history-corrected");let applied=0;const evidenceRows=[];const targetRaces=new Set(manifest.rows.map(r=>r.raceKey));
  const impactPairs=new Set();let totalTarget=0,dupBefore=0,dupAfter=0;
+ const verifiedPeerRanks={};const peerAudit=[];
+ const identityOnlySupplement=[
+ {registrationNo:"013911",currentName:"遠藤 貴人",currentPrefecture:"福島",status:"retired",retiredDate:"2015-07-02",evidence:"https://keirin.jp/pc/racerprofile?snum=013911",retrieval:"2026-12-02 JST indexed official profile"},
+ {registrationNo:"014921",currentName:"戸田 みよ子",currentPrefecture:"広島",status:"unknown",evidence:"https://keirin-marche.jp/girlskeirin/players/014921/",additionalEvidence:"https://hiroshima-keirin.com/player/",retrieval:"2026-12-02 JST indexed official profile"}
+ ];
  for(const d of docs){
   const original=JSON.parse(d.bytes);const copy=structuredClone(original);
   for(const r of copy.items){
@@ -88,8 +104,17 @@ try{
     st.registrationNo=row.newId;
     // Evidence-backed identity status, not a name-only match. Applied before both generators read starters.
     st.identityStatus="registration-no";
-    applied++;evidenceRows.push({...row,oldStatus:old.starters.find(x=>x.carNo===row.carNo).identityStatus,newStatus:st.identityStatus,rankVerifiedInArchive:row.rank!==null});
+    applied++;evidenceRows.push({...row,oldStatus:old.starters.find(x=>x.carNo===row.carNo).identityStatus,newStatus:st.identityStatus,rankVerifiedInArchive:row.rank!==null,winningMethod:row.rank===1?String(official.kimarite??"").normalize("NFKC").match(/^[逃捲差]/u)?.[0]??"":""});
    }
+   const rankMap={};
+   for(const st of r.starters){
+    const matches=(ar.type==="entries"?result.entries:result.finishOrder).filter(x=>Number(x.carNo)===Number(st.carNo));
+    const exact=matches.length===1&&matches[0].registrationNo===st.registrationNo&&nameKey(matches[0].name)===nameKey(st.name);
+    const rank=exact&&ar.type==="results"&&/^[1-9]\d*$/.test(String(matches[0].rank))?Number(matches[0].rank):null;
+    peerAudit.push({raceKey:r.raceKey,carNo:st.carNo,id:st.registrationNo,source:ar.type,exact,rank,officialId:matches.length===1?matches[0].registrationNo:null,officialName:matches.length===1?matches[0].name:null});
+    if(exact)rankMap[String(st.carNo)]={id:st.registrationNo,rank};
+   }
+   verifiedPeerRanks[r.raceKey]=rankMap;
    totalTarget+=r.starters.length;const ids=x=>x.starters.map(s=>s.registrationNo).filter(v=>/^\d{6}$/.test(v));
    dupBefore+=ids(old).length-new Set(ids(old)).size;dupAfter+=ids(r).length-new Set(ids(r)).size;
    const targetCars=new Set(rows.map(x=>x.carNo));
@@ -105,18 +130,31 @@ try{
  }
  hard("overlay_28",applied===28&&targetRaces.size===20&&totalTarget===151&&dupBefore===1&&dupAfter===0,{applied,races:targetRaces.size,totalTarget,dupBefore,dupAfter});
  save(path.join(out,"evidence-rows.json"),evidenceRows);
+ save(path.join(out,"peer-evidence-151.json"),peerAudit);
+ report.peerEvidence={total:peerAudit.length,exact:peerAudit.filter(x=>x.exact).length,rankKnown:peerAudit.filter(x=>x.rank!==null).length,unmatched:peerAudit.filter(x=>!x.exact)};
+ report.identityOnlySupplement=identityOnlySupplement;
+ const patch=(file,from,to,tag)=>{const s=fs.readFileSync(file,"utf8");assert.equal(s.split(from).length,2);const dest=file.replace(".mjs","-ex41b-"+tag+".mjs");fs.writeFileSync(dest,s.replace(from,to));return dest;};
  const beforeR=path.join(root,"baseline-riders"),afterR=path.join(root,"candidate-riders"),beforeP=path.join(root,"baseline-matchups"),afterP=path.join(root,"candidate-matchups");
  const rider="scripts/generate-kurari-ex-rider-exact.mjs",pair="scripts/generate-kurari-ex-matchup-exact.mjs";
  // Unmodified historical generator on original and corrected cohort.
  run(rider,path.join(src,"history"),beforeR);run(pair,path.join(src,"history"),beforeP);
  const originalR=profileMap(path.join(src,"exact/riders"),"by-tail"),baseR=profileMap(beforeR,"by-tail");
  const originalP=profileMap(path.join(src,"exact/matchups"),"by-rider-tail"),baseP=profileMap(beforeP,"by-rider-tail");
- const baselineR=compare(originalR,baseR),baselineP=compare(originalP,baseP);
+ const baselineRawR=compare(originalR,baseR),baselineP=compare(originalP,baseP);
+ const baselineR=baselineRawR.filter(x=>x.type!=="changed"||!groupedSame(originalR.get(x.key),baseR.get(x.key)));
+ const fieldCounts={};const residualFields={};
+ for(const x of baselineRawR){for(const k of new Set([...Object.keys(originalR.get(x.key)??{}),...Object.keys(baseR.get(x.key)??{})])){
+  if(k!=="generatedAt"&&!same(originalR.get(x.key)?.[k],baseR.get(x.key)?.[k]))fieldCounts[k]=(fieldCounts[k]??0)+1;
+  if(k!=="generatedAt"&&!groupedSame(originalR.get(x.key)?.[k],baseR.get(x.key)?.[k]))residualFields[k]=(residualFields[k]??0)+1;
+ }}
+ report.baselineOrdering={rawDiff:baselineRawR.length,groupOrderOnly:baselineRawR.length-baselineR.length,fieldCounts,residualFields};
+ save(path.join(out,"baseline-raw-order-diff.json"),{changes:baselineRawR,residual:baselineR,fieldCounts,residualFields});
  report.baseline={riders:baseR.size,pairProfiles:baseP.size,riderChanges:baselineR,pairProfileChanges:baselineP,riderStatus:read(path.join(beforeR,"status.generated.json")),pairStatus:read(path.join(beforeP,"status.generated.json"))};
- check("baseline_riders_full_keys",baselineR.length===0,{count:baseR.size,differences:baselineR.length});
+ check("baseline_riders_full_keys",baselineR.length===0,{count:baseR.size,differences:baselineR.length,ordering:report.baselineOrdering});
  check("baseline_matchups_full_keys",baselineP.length===0,{count:baseP.size,differences:baselineP.length});
  // Candidate A: isolate ID changes, retain legacy rank policy for parity comparison only.
- run(rider,corrected,afterR);run(pair,corrected,afterP);
+ const candidateRider=patch(rider,"  const identityOnlyRiderCount = addRiderMasterIdentityOnlyEntries(","  for (const item of "+JSON.stringify(identityOnlySupplement)+") { if (observationsByRider.has(item.registrationNo)) throw new Error('unexpected retained observation '+item.registrationNo); if (!riderMasterItems.some(x=>x.registrationNo===item.registrationNo)) riderMasterItems.push(item); }\n  const identityOnlyRiderCount = addRiderMasterIdentityOnlyEntries(","identity-only");
+ run(candidateRider,corrected,afterR);run(pair,corrected,afterP);
  const candidateR=profileMap(afterR,"by-tail"),candidateP=profileMap(afterP,"by-rider-tail");
  const riderDiff=compare(baseR,candidateR);
  const outsideR=riderDiff.filter(x=>!affectedIds.has(x.key));
@@ -132,20 +170,25 @@ try{
  save(path.join(out,"affected-28-full-json-diff.json"),changes);
  save(path.join(out,"all-rider-and-pair-diff.json"),{riderDiff,pairDiff,numericPairDiff,outsideR,outsideP});
  check("affected_28_totals_A",same(totals(baseR),[352,271,30,43,40])&&same(totals(candidateR),[353,272,30,43,41]),{before:totals(baseR),after:totals(candidateR)});
- check("preserve_zero_observation_ids",["013911","014921"].every(id=>candidateR.has(id)&&candidateR.get(id).overall.starts===0),{ids:["013911","014921"].map(id=>({id,present:candidateR.has(id),starts:candidateR.get(id)?.overall?.starts??null}))});
- // Candidate C: strict rank quarantine for the ENTRY-only row (no rank promotion).
- // Copy generators next to original modules so imports remain identical. Exactly one replacement each.
- const patch=(file,from,to,tag)=>{const s=fs.readFileSync(file,"utf8");assert.equal(s.split(from).length,2);const dest=file.replace(".mjs","-ex41b-"+tag+".mjs");fs.writeFileSync(dest,s.replace(from,to));return dest;};
- const strictR=patch(rider,"const resultParsed = officialFinish","const resultParsed = race.raceKey === \"2026-06-25:ogaki:4\" && starter.carNo === 1 ? false : officialFinish","strict");
- const strictP=patch(pair,"const comparison =\n            comparePair({","const comparison = race.raceKey === \"2026-06-25:ogaki:4\" && (carNoA === 1 || carNoB === 1) ? \"unknown-order\" :\n            comparePair({","strict");
+ check("preserve_zero_observation_ids",identityOnlySupplement.every(item=>{const p=candidateR.get(item.registrationNo);return p&&p.overall.starts===0&&p.overall.evaluableStarts===0&&p.overall.winRate.rate===null&&p.quality==="identity-only"&&nameKey(p.name)===nameKey(item.currentName)}),{ids:identityOnlySupplement.map(item=>{const p=candidateR.get(item.registrationNo);return {id:item.registrationNo,present:!!p,name:p?.name,quality:p?.quality,starts:p?.overall?.starts??null,winRate:p?.overall?.winRate?.rate??null}})});
+ // Candidate B: evaluate only verified archived results for the 27 corrected starts; ENTRY-only rank is quarantined.
+ // No rank inference from name-only matches, and no changes to other starters' rider metrics.
+ const strictByKey=Object.fromEntries(evidenceRows.map(r=>[r.raceKey+"#"+r.carNo,{id:r.newId,rank:r.rank,winningMethod:r.winningMethod}]));
+ const rankPrelude="      const approved = "+JSON.stringify(strictByKey)+"[race.raceKey + '#' + starter.carNo];\n      if (approved && starter.registrationNo !== approved.id) throw Error('approved ID mismatch');\n";
+ const strictR1=patch(candidateRider,"      const officialFinish = officialFinishForStarter(verifiedResult, starter);",rankPrelude+"      const officialFinish = approved ? {observed:true, rank:approved.rank, winningMethod:approved.winningMethod} : officialFinishForStarter(verifiedResult, starter);","rank-evidence");
+ const strictR=patch(strictR1,"const resultParsed = officialFinish","const resultParsed = approved ? approved.rank !== null : officialFinish","strict");
+ const pairPrelude="          const verifiedPeerRanks = "+JSON.stringify(verifiedPeerRanks)+"[race.raceKey];\n          const approvedKeys = "+JSON.stringify(Object.keys(strictByKey))+";\n          const affected = approvedKeys.includes(race.raceKey+'#'+carNoA)||approvedKeys.includes(race.raceKey+'#'+carNoB);\n          const aRank = verifiedPeerRanks?.[String(carNoA)], bRank = verifiedPeerRanks?.[String(carNoB)];\n";
+ const strictP=patch(pair,"          const comparison =\n            comparePair({",pairPrelude+"          const comparison = affected ? (aRank?.id===registrationNoA && bRank?.id===registrationNoB && aRank.rank!==null && bRank.rank!==null && aRank.rank!==bRank.rank ? (aRank.rank<bRank.rank ? 'a-ahead' : 'b-ahead') : 'unknown-order') :\n            comparePair({","strict");
  const strictRDir=path.join(root,"strict-riders"),strictPDir=path.join(root,"strict-matchups");
- try{run(strictR,corrected,strictRDir);run(strictP,corrected,strictPDir);}finally{fs.unlinkSync(strictR);fs.unlinkSync(strictP);}
+ try{run(strictR,corrected,strictRDir);run(strictP,corrected,strictPDir);}finally{for(const f of [candidateRider,strictR1,strictR,strictP])fs.unlinkSync(f);}
  const sr=profileMap(strictRDir,"by-tail"),sp=pairMap(profileMap(strictPDir,"by-rider-tail"));
  const strictDiff=compare(candidateR,sr),strictPairDiff=compare(c.map,sp.map);
  report.strict={totals:totals(sr),riderDiff:strictDiff,pairDiff:strictPairDiff,riderStatus:read(path.join(strictRDir,"status.generated.json")),pairStatus:read(path.join(strictPDir,"status.generated.json"))};
- check("strict_quarantine_one_rider",strictDiff.every(x=>x.key==="015054")&&same(totals(sr),[353,271,30,43,40]),{totals:totals(sr),changed:strictDiff});
- check("strict_quarantine_pair_scope",strictPairDiff.every(x=>x.key.split(":").includes("015054"))&&sp.errors===0,{changed:strictPairDiff.length,mirrorErrors:sp.errors});
- save(path.join(out,"strict-affected-28.json"),[...affectedIds].sort().map(id=>({id,profile:sr.get(id)??null})));
+ check("strict_verified_rank_scope",strictDiff.every(x=>["015054","015733","014772"].includes(x.key))&&same(totals(sr),[353,274,31,43,40]),{totals:totals(sr),changed:strictDiff});
+ check("strict_verified_pair_scope",strictPairDiff.every(x=>impactPairs.has(x.key))&&sp.errors===0,{changed:strictPairDiff.length,mirrorErrors:sp.errors});
+ check("strict_unaffected_individuals",compare(baseR,sr).every(x=>affectedIds.has(x.key)),{count:sr.size});
+ check("strict_unaffected_pair_metrics",compare(b.map,sp.map,new Set(["generatedAt","name","opponentName","nameA","nameB"])).every(x=>impactPairs.has(x.key)),{count:sp.map.size});
+ save(path.join(out,"strict-affected-28.json"),[...affectedIds].sort().map(id=>({id,profile:sr.get(id)??null,changedKeys:[...new Set([...Object.keys(baseR.get(id)??{}),...Object.keys(sr.get(id)??{})])].filter(k=>k!=="generatedAt"&&!same(baseR.get(id)?.[k],sr.get(id)?.[k]))})));
  check("source_files_preserved",docs.every(d=>fs.readFileSync(d.p).equals(d.bytes))&&blob(fs.readFileSync(oldOverride))==="5e3aecb04b6b69840df04e113db9ddb7d0a90134",{days:docs.length});
  // Any failure remains a blocker; even success does not certify the rest of the full identity cohort.
  report.status=report.checks.every(x=>x.ok)?"KNOWN_28_REGEN_QA_PASS_FULL_IDENTITY_HOLD":"REGEN_QA_HOLD";
