@@ -10,31 +10,26 @@ jobs:
   audit:
     if: github.event.pull_request.head.ref == 'audit/ex41d-missing-id-20261202' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 4
+          fetch-depth: 1
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - uses: actions/download-artifact@v4
         with:
-          name: ex41c-identity-evidence
-          run-id: 46795670137
+          name: ex41d-missing-id-audit
+          run-id: 46803568710
           github-token: ${{ github.token }}
-          path: .tmp/ex41c-prior
-      - name: Fetch fixed archive commits
-        run: |
-          git config remote.origin.promisor true
-          git config remote.origin.partialclonefilter blob:none
-          git fetch --no-tags --filter=blob:none --shallow-since=2026-05-01T00:00:00Z origin 8c744d2b01ca711dd2dc0865c3fcd2d5f303e59a
-      - run: node scripts/kurari-ex/ex41d-missing-id-audit.mjs
+          path: .tmp/ex41d-prior
+      - run: node scripts/kurari-ex/ex41d-refine-missing-id.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ex41d-missing-id-audit
-          path: .tmp/ex41d
+          name: ex41d-refined-missing-id-audit
+          path: .tmp/ex41d-refined
           retention-days: 1
