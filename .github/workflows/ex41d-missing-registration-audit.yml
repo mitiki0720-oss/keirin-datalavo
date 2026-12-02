@@ -1,0 +1,44 @@
+name: EX41D missing registration audit
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  identity:
+    if: github.event.pull_request.head.ref == 'audit/ex41d-missing-registration-20261202' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ex41c-identity-evidence
+          run-id: 46795670137
+          github-token: ${{ github.token }}
+          path: .tmp/ex41c-prior
+      - name: Fetch pinned historical commits and EX41B manifest
+        run: |
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          git fetch --no-tags --filter=blob:none --shallow-since=2026-05-01T00:00:00Z origin 8c744d2b01ca711dd2dc0865c3fcd2d5f303e59a
+          git fetch --no-tags --depth=1 --filter=blob:none origin b7c505a5138e30fac98dd9fc683e5599ed2bf061
+          git show b7c505a5138e30fac98dd9fc683e5599ed2bf061:scripts/kurari-ex/ex41b-audit-manifest.json > .tmp/ex41b-manifest.json
+      - name: Audit every missing registration
+        run: node scripts/kurari-ex/ex41d-missing-registration-audit.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ex41d-missing-id-evidence
+          path: .tmp/ex41d
+          retention-days: 1
+          if-no-files-found: warn
