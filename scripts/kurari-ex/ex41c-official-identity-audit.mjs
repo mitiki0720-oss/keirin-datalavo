@@ -28,7 +28,7 @@ function add(x,info){
  const id=x.registrationNo;
  if(!validId(id)||!ids.has(id)||!strictName(x.name))return;
  const list=evidence.get(id)??[];
- const rec={id,name:x.name,nameKey:strictName(x.name),prefecture:x.prefecture??'',term:x.term??x.period??x.generation??x.graduationClass??'',sex:x.sex??x.gender??'',class:x.class??x.grade??'',...info};
+ const rec={id,name:x.name,nameKey:strictName(x.name),prefecture:x.prefecture??'',term:x.graduationTerm??x.term??x.generation??x.graduationClass??'',sex:x.sex??x.gender??'',class:x.raceClass??x.class??x.grade??'',previousClass:x.previousClass??'',entrySource:x.source??'',...info};
  // Keep one record per source blob/race context and name. Never merge by name.
  if(!list.some(e=>e.blob===rec.blob&&e.raceKey===rec.raceKey&&e.name===rec.name&&e.kind===rec.kind))list.push(rec);
  evidence.set(id,list);
@@ -100,7 +100,7 @@ for(const id of [...ids].sort()){
  counts[status]=(counts[status]??0)+1;
  // store distinct source/date/name tuples, plus one detailed representative per tuple.
  const unique=new Map();for(const e of all){const k=[e.kind,e.blob,e.nameKey].join('|');if(!unique.has(k))unique.set(k,e);}
- rows.push({id,oldName:raw.name,candidateName:candidate.name,oldQuality:raw.quality,candidateQuality:candidate.quality,observedStarts:candidate.observedRaceCount,status,officialNames:distinct,proof,officialEvidenceCount:all.length,sourceEvidence:[...unique.values()],localMaster:oldMaster.has(id),localCard:oldCards.has(id),candidatePrefecture:candidate.prefecture??'',candidateClass:candidate.class??''});
+ rows.push({id,oldName:raw.name,candidateName:candidate.name,oldQuality:raw.quality,candidateQuality:candidate.quality,observedStarts:candidate.observedRaceCount,status,officialNames:distinct,proof,officialEvidenceCount:all.length,termValues:[...new Set(all.map(x=>String(x.term??'').trim()).filter(Boolean))],sexValues:[...new Set(all.map(x=>String(x.sex??'').trim()).filter(Boolean))],prefectureValues:[...new Set(all.map(x=>String(x.prefecture??'').trim()).filter(Boolean))],raceClassValues:[...new Set(all.map(x=>String(x.class??'').trim()).filter(Boolean))],sourceEvidence:[...unique.values()],localMaster:oldMaster.has(id),localCard:oldCards.has(id),candidatePrefecture:candidate.prefecture??'',candidateClass:candidate.class??''});
 }
 const sameName=[...nameGroups].filter(([k,v])=>v.length>1).map(([nameKey,ids])=>({nameKey,ids}));
 check('full_2415_unique',rows.length===2415&&new Set(rows.map(x=>x.id)).size===2415);
