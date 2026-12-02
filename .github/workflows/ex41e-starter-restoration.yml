@@ -1,0 +1,53 @@
+name: EX41E missing starter restoration audit
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    if: github.event.pull_request.head.ref == 'audit/ex41e-missing-starters-20261202' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ex41c-identity-evidence
+          run-id: 46795670137
+          github-token: ${{ github.token }}
+          path: .tmp/ex41c-prior
+      - uses: actions/download-artifact@v4
+        with:
+          name: ex41d-refined-missing-id-audit
+          run-id: 46804178181
+          github-token: ${{ github.token }}
+          path: .tmp/ex41d-prior
+      - uses: actions/download-artifact@v4
+        with:
+          name: ex41d2-residual-audit
+          run-id: 46805480880
+          github-token: ${{ github.token }}
+          path: .tmp/ex41d2-prior
+      - name: Fetch pinned history
+        run: |
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          git fetch --no-tags --filter=blob:none --shallow-since=2026-05-01T00:00:00Z origin 8c744d2b01ca711dd2dc0865c3fcd2d5f303e59a
+      - run: node scripts/kurari-ex/ex41e-restore-starters-audit.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ex41e-starter-restoration
+          path: .tmp/ex41e
+          retention-days: 1
+          if-no-files-found: warn
