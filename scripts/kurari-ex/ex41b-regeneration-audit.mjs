@@ -78,7 +78,7 @@ try{
  const oldEvidence="scripts/kurari-ex/legacy-official-evidence.generated.json";
  hard("legacy_evidence_unchanged",blob(fs.readFileSync(oldEvidence))==="49d3c528135b371030236a596cfce40a1569c7cb");
  const corrected=path.join(root,"history-corrected");let applied=0;const evidenceRows=[];const targetRaces=new Set(manifest.rows.map(r=>r.raceKey));
- const impactPairs=new Set();let totalTarget=0,dupBefore=0,dupAfter=0;
+ const impactPairs=new Set(), allTargetPairKeys=new Set();let totalTarget=0,dupBefore=0,dupAfter=0;
  const verifiedPeerRanks={};const peerAudit=[];
  const identityOnlySupplement=[
  {registrationNo:"013911",currentName:"遠藤 貴人",currentPrefecture:"福島",status:"retired",retiredDate:"2015-07-02",evidence:"https://keirin.jp/pc/racerprofile?snum=013911",retrieval:"2026-12-02 JST indexed official profile"},
@@ -112,7 +112,7 @@ try{
     const exact=matches.length===1&&matches[0].registrationNo===st.registrationNo&&nameKey(matches[0].name)===nameKey(st.name);
     const rank=exact&&ar.type==="results"&&/^[1-9]\d*$/.test(String(matches[0].rank))?Number(matches[0].rank):null;
     peerAudit.push({raceKey:r.raceKey,carNo:st.carNo,id:st.registrationNo,source:ar.type,exact,rank,officialId:matches.length===1?matches[0].registrationNo:null,officialName:matches.length===1?matches[0].name:null});
-    if(exact)rankMap[String(st.carNo)]={id:st.registrationNo,rank};
+    if(exact)rankMap[String(st.carNo)]={id:st.registrationNo,rank,name:matches[0].name};
    }
    verifiedPeerRanks[r.raceKey]=rankMap;
    totalTarget+=r.starters.length;const ids=x=>x.starters.map(s=>s.registrationNo).filter(v=>/^\d{6}$/.test(v));
@@ -120,7 +120,7 @@ try{
    const targetCars=new Set(rows.map(x=>x.carNo));
    for(const data of [old,r])for(let i=0;i<data.starters.length;i++)for(let j=i+1;j<data.starters.length;j++){
     const x=data.starters[i],y=data.starters[j];
-    if((targetCars.has(x.carNo)||targetCars.has(y.carNo))&&x.registrationNo!==y.registrationNo)impactPairs.add([x.registrationNo,y.registrationNo].sort().join(":"));
+    if(x.registrationNo!==y.registrationNo){const key=[x.registrationNo,y.registrationNo].sort().join(":");allTargetPairKeys.add(key);if(targetCars.has(x.carNo)||targetCars.has(y.carNo))impactPairs.add(key);}
    }
    for(const s of r.starters){const prior=old.starters.find(x=>x.carNo===s.carNo);if(!targetCars.has(s.carNo))assert.deepEqual(s,prior);else{const {registrationNo,identityStatus,...rest}=s;const {registrationNo:oldId,identityStatus:oldStatus,...oldRest}=prior;assert.deepEqual(rest,oldRest);}}
    const {starters:ignored,...rest}=r;const {starters:ignoredOld,...restOld}=old;assert.deepEqual(rest,restOld);
@@ -180,7 +180,7 @@ try{
  const pairPrelude="          const verifiedPeerRanks = "+JSON.stringify(verifiedPeerRanks)+"[race.raceKey];\n          const approvedKeys = "+JSON.stringify(Object.keys(strictByKey))+";\n          const affected = approvedKeys.includes(race.raceKey+'#'+carNoA)||approvedKeys.includes(race.raceKey+'#'+carNoB);\n          const aRank = verifiedPeerRanks?.[String(carNoA)], bRank = verifiedPeerRanks?.[String(carNoB)];\n";
  const strictP=patch(pair,"          const comparison =\n            comparePair({",pairPrelude+"          const comparison = affected ? (aRank?.id===registrationNoA && bRank?.id===registrationNoB && aRank.rank!==null && bRank.rank!==null && aRank.rank!==bRank.rank ? (aRank.rank<bRank.rank ? 'a-ahead' : 'b-ahead') : 'unknown-order') :\n            comparePair({","strict");
  const strictRDir=path.join(root,"strict-riders"),strictPDir=path.join(root,"strict-matchups");
- try{run(strictR,corrected,strictRDir);run(strictP,corrected,strictPDir);}finally{for(const f of [candidateRider,strictR1,strictR,strictP])fs.unlinkSync(f);}
+ try{run(strictR,corrected,strictRDir);run(strictP,corrected,strictPDir);}finally{for(const f of [candidateRider,strictR1,strictR])fs.unlinkSync(f);}
  const sr=profileMap(strictRDir,"by-tail"),sp=pairMap(profileMap(strictPDir,"by-rider-tail"));
  const strictDiff=compare(candidateR,sr),strictPairDiff=compare(c.map,sp.map);
  report.strict={totals:totals(sr),riderDiff:strictDiff,pairDiff:strictPairDiff,riderStatus:read(path.join(strictRDir,"status.generated.json")),pairStatus:read(path.join(strictPDir,"status.generated.json"))};
@@ -189,6 +189,57 @@ try{
  check("strict_unaffected_individuals",compare(baseR,sr).every(x=>affectedIds.has(x.key)),{count:sr.size});
  check("strict_unaffected_pair_metrics",compare(b.map,sp.map,new Set(["generatedAt","name","opponentName","nameA","nameB"])).every(x=>impactPairs.has(x.key)),{count:sp.map.size});
  save(path.join(out,"strict-affected-28.json"),[...affectedIds].sort().map(id=>({id,profile:sr.get(id)??null,changedKeys:[...new Set([...Object.keys(baseR.get(id)??{}),...Object.keys(sr.get(id)??{})])].filter(k=>k!=="generatedAt"&&!same(baseR.get(id)?.[k],sr.get(id)?.[k]))})));
+
+ // Peer-verified pair coverage variant: all 151 starters in the same 20 races have race-car-ID-name proof.
+ // This deliberately changes coverage policy only for the 20 fully evidenced races, never globally.
+ hard("peer_151_exact",peerAudit.length===151&&peerAudit.every(x=>x.exact)&&Object.keys(verifiedPeerRanks).length===20,report.peerEvidence);
+ const peerHistory=path.join(root,"history-peer-pairs");
+ fs.cpSync(corrected,peerHistory,{recursive:true});
+ let peerPromoted=0;
+ for(const file of all(path.join(peerHistory,"daily")).filter(f=>f.endsWith(".generated.json"))){
+   const data=read(file);let changed=false;
+   for(const race of data.items){const proof=verifiedPeerRanks[race.raceKey];if(!proof)continue;
+     for(const st of race.starters){const row=proof[String(st.carNo)];
+       assert(row&&st.registrationNo===row.id&&nameKey(st.name)===nameKey(row.name));
+       st.identityStatus="registration-no";st.name=row.name;peerPromoted++;changed=true;
+     }
+   }
+   if(changed)save(file,data);
+ }
+ hard("peer_promoted_151_workcopy",peerPromoted===151,{peerPromoted});
+ // Make every pair in a verified target race use two independently evidenced numerical ranks;
+ // no entry-only or nonnumeric rank is promoted. Outside these races, untouched legacy rules apply.
+ const peer1=patch(strictP,"const affected = approvedKeys.includes(race.raceKey+'#'+carNoA)||approvedKeys.includes(race.raceKey+'#'+carNoB);","const affected = !!verifiedPeerRanks;","peer-all");
+ const peerProofJSON=JSON.stringify(verifiedPeerRanks);
+ const peerLogPath=path.join(out,"peer-verified-pair-observations.json");
+ const peer2=patch(peer1,"  const pairs = new Map();","  const verifiedTargetProof = "+peerProofJSON+";\n  const peerObserved = [];\n  const pairs = new Map();","peer-track");
+ const peer3=patch(peer2,"      for (\n        const starter of resolvedStarters\n      ) {","      if (verifiedTargetProof[race.raceKey]) { const proof=verifiedTargetProof[race.raceKey]; if (resolvedStarters.length!==Object.keys(proof).length||resolvedStarters.some(st=>proof[String(st.carNo)]?.id!==st.registrationNo)) throw Error('verified target starter coverage mismatch '+race.raceKey); }\n      for (\n        const starter of resolvedStarters\n      ) {","peer-guard");
+ const peer4=patch(peer3,"          if (\n            comparison === \"a-ahead\"\n          ) {","          if (verifiedTargetProof[race.raceKey]) peerObserved.push({raceKey:race.raceKey,carNoA,carNoB,registrationNoA,registrationNoB,comparison});\n          if (\n            comparison === \"a-ahead\"\n          ) {","peer-observe");
+ const peerFinal=patch(peer4,"  status.distinctResolvedRiderCount =","  await fs.writeFile("+JSON.stringify(peerLogPath)+",JSON.stringify(peerObserved,null,2)+'\\n','utf8');\n  status.distinctResolvedRiderCount =","peer-save");
+ const narrowDir=path.join(root,"narrow-matchups");fs.renameSync(strictPDir,narrowDir);
+ try{run(peerFinal,peerHistory,strictPDir);}finally{for(const f of [strictP,peer1,peer2,peer3,peer4,peerFinal])fs.unlinkSync(f);}
+ const peerObs=read(peerLogPath), expected=new Map();
+ for(const [raceKey,proof] of Object.entries(verifiedPeerRanks)){
+  const cars=Object.keys(proof).sort((a,b)=>Number(a)-Number(b));
+  for(let i=0;i<cars.length;i++)for(let j=i+1;j<cars.length;j++){
+   const x=proof[cars[i]],y=proof[cars[j]];
+   const [a,b]=x.id<y.id?[x,y]:[y,x];
+   expected.set(raceKey+"#"+[a.id,b.id].join(":"),a.rank===null||b.rank===null||a.rank===b.rank?"unknown-order":a.rank<b.rank?"a-ahead":"b-ahead");
+  }
+ }
+ const actual=new Map(peerObs.map(x=>[x.raceKey+"#"+x.registrationNoA+":"+x.registrationNoB,x.comparison]));
+ const actualComparable=peerObs.filter(x=>x.comparison!=="unknown-order").length;
+ check("peer_pair_observations_exact",expected.size===502&&peerObs.length===502&&actual.size===502&&[...expected].every(([k,v])=>actual.get(k)===v)&&actualComparable===475,{expected:expected.size,actual:actual.size,comparables:actualComparable,unknown:peerObs.length-actualComparable});
+ const peerMap=pairMap(profileMap(strictPDir,"by-rider-tail"));
+ const peerChanges=compare(b.map,peerMap.map);
+ const peerNumeric=compare(b.map,peerMap.map,new Set(["generatedAt","name","opponentName","nameA","nameB"]));
+ const outsidePeer=peerNumeric.filter(x=>!allTargetPairKeys.has(x.key));
+ check("peer_pair_symmetry",peerMap.errors===0&&peerMap.map.size===peerMap.mirrored,{pairs:peerMap.map.size,mirrored:peerMap.mirrored,errors:peerMap.errors});
+ check("peer_pair_outside_20r_unchanged",outsidePeer.length===0,{targetPairKeyUnion:allTargetPairKeys.size,outside:outsidePeer});
+ const peerStatus=read(path.join(strictPDir,"status.generated.json"));
+ report.peerExpanded={status:peerStatus,basePairCount:b.map.size,narrowStrictPairCount:sp.map.size,expandedPairCount:peerMap.map.size,changedKeys:peerChanges.length,numericChangedKeys:peerNumeric.length,added:peerNumeric.filter(x=>x.type==="added").length,removed:peerNumeric.filter(x=>x.type==="removed").length,changed:peerNumeric.filter(x=>x.type==="changed").length,metadataOnlyChanges:peerChanges.length-peerNumeric.length,exactStarterCount:peerPromoted,targetPairObservationCount:peerObs.length,targetComparableCount:actualComparable,targetUnknownCount:peerObs.length-actualComparable,targetPairDistinctCount:new Set(peerObs.map(x=>x.registrationNoA+":"+x.registrationNoB)).size,targetPairKeyUnion:allTargetPairKeys.size};
+ save(path.join(out,"peer-expanded-pair-diff.json"),{all:peerChanges,numeric:peerNumeric,outside:outsidePeer});
+ console.log("EX41B_PEER_EXPANDED",JSON.stringify(report.peerExpanded));
  check("source_files_preserved",docs.every(d=>fs.readFileSync(d.p).equals(d.bytes))&&blob(fs.readFileSync(oldOverride))==="5e3aecb04b6b69840df04e113db9ddb7d0a90134",{days:docs.length});
  // Any failure remains a blocker; even success does not certify the rest of the full identity cohort.
  report.status=report.checks.every(x=>x.ok)?"KNOWN_28_REGEN_QA_PASS_FULL_IDENTITY_HOLD":"REGEN_QA_HOLD";
