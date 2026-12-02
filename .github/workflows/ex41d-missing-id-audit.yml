@@ -1,4 +1,4 @@
-name: EX41D-2 residual identity audit
+name: EX41D-2 supplementary evidence audit
 on:
   pull_request:
     branches: [main]
@@ -10,16 +10,13 @@ jobs:
   audit:
     if: github.event.pull_request.head.ref == 'audit/ex41d-missing-id-20261202' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 8
+          fetch-depth: 1
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - uses: actions/download-artifact@v4
         with:
           name: ex41d-refined-missing-id-audit
@@ -28,19 +25,14 @@ jobs:
           path: .tmp/ex41d-refined
       - uses: actions/download-artifact@v4
         with:
-          name: ex41b-regeneration-audit
-          run-id: 46793212986
+          name: ex41d2-residual-audit
+          run-id: 46805480880
           github-token: ${{ github.token }}
-          path: .tmp/ex41b-prior
-      - name: Fetch pinned history
-        run: |
-          git config remote.origin.promisor true
-          git config remote.origin.partialclonefilter blob:none
-          git fetch --no-tags --filter=blob:none --shallow-since=2026-05-01T00:00:00Z origin 8c744d2b01ca711dd2dc0865c3fcd2d5f303e59a
-      - run: node scripts/kurari-ex/ex41d2-residual-audit.mjs
+          path: .tmp/ex41d2-prior
+      - run: python scripts/kurari-ex/ex41d2-supplementary-audit.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ex41d2-residual-audit
-          path: .tmp/ex41d2
+          name: ex41d2-supplementary-evidence
+          path: .tmp/ex41d2-supplement
           retention-days: 1
