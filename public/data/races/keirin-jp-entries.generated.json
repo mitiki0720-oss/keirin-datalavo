@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-04T04:02:33.401Z",
+  "generatedAt": "2026-12-04T04:32:30.225Z",
   "source": {
     "provider": "KEIRIN.JP",
-    "fetchStartedAt": "2026-12-04T04:01:42.141Z",
-    "fetchCompletedAt": "2026-12-04T04:02:33.401Z",
+    "fetchStartedAt": "2026-12-04T04:31:35.517Z",
+    "fetchCompletedAt": "2026-12-04T04:32:30.225Z",
     "listType": "JSJ048",
     "entryType": "JSJ006",
     "detailType": "JSJ001",
@@ -13068,7 +13068,7 @@
       "venueName": "別府競輪場",
       "grade": "G3",
       "raceName": "オランダ王国友好杯",
-      "selectedRaceNumber": "6",
+      "selectedRaceNumber": "7",
       "races": [
         {
           "raceNumber": 1,
@@ -14458,8 +14458,8 @@
         {
           "raceNumber": 6,
           "entryStatus": "available",
-          "operationStatus": "scheduled",
-          "raceEnded": false,
+          "operationStatus": "finished",
+          "raceEnded": true,
           "raceButtonActive": true,
           "resultCode": 0,
           "lastUpdateTime": "2026/12/04 07:00 更新",
@@ -14473,63 +14473,17 @@
           "official": {
             "bKeirinjyoCd": "86",
             "yudoSensyuName": "梶原 恵介",
-            "yosoinMei": "別府ダービー",
+            "yosoinMei": "",
             "raceResult1CarNo": "2",
             "raceResult2CarNo": "5",
             "backCount1CarNo": "5",
             "backCount2CarNo": "9"
           },
-          "lineup": "1 7 8 9 3 4 5 2 6",
+          "lineup": "",
           "officialLineup": {
-            "lineup": "1 7 8 9 3 4 5 2 6",
-            "positions": [
-              {
-                "position": 1,
-                "carNo": "1",
-                "className": "base_color_1"
-              },
-              {
-                "position": 2,
-                "carNo": "7",
-                "className": "base_color_7"
-              },
-              {
-                "position": 3,
-                "carNo": "8",
-                "className": "base_color_8"
-              },
-              {
-                "position": 5,
-                "carNo": "9",
-                "className": "base_color_9"
-              },
-              {
-                "position": 6,
-                "carNo": "3",
-                "className": "base_color_3"
-              },
-              {
-                "position": 7,
-                "carNo": "4",
-                "className": "base_color_4"
-              },
-              {
-                "position": 9,
-                "carNo": "5",
-                "className": "base_color_5"
-              },
-              {
-                "position": 10,
-                "carNo": "2",
-                "className": "base_color_2"
-              },
-              {
-                "position": 11,
-                "carNo": "6",
-                "className": "base_color_6"
-              }
-            ],
-            "source": "KEIRIN.JP:JSJ005:narabiyoso"
+            "lineup": "",
+            "positions": [],
+            "source": ""
           },
           "entries": [
             {
@@ -14542,7 +14496,7 @@
               "style": "逃",
               "graduationTerm": "109",
               "age": 30,
-              "predictionMark": "注",
+              "predictionMark": "",
               "score": 103.81,
               "stats": {
                 "escapeCount": 1,
@@ -14568,7 +14522,7 @@
               "style": "追",
               "graduationTerm": "98",
               "age": 35,
-              "predictionMark": "○",
+              "predictionMark": "",
               "score": 114.08,
               "stats": {
                 "escapeCount": 0,
@@ -14594,7 +14548,7 @@
               "style": "追",
               "graduationTerm": "96",
               "age": 41,
-              "predictionMark": "▲",
+              "predictionMark": "",
               "score": 112.75,
               "stats": {
                 "escapeCount": 0,
@@ -14646,7 +14600,7 @@
               "style": "逃",
               "graduationTerm": "113",
               "age": 28,
-              "predictionMark": "◎",
+              "predictionMark": "",
               "score": 113.79,
               "stats": {
                 "escapeCount": 4,
@@ -14698,7 +14652,7 @@
               "style": "追",
               "graduationTerm": "96",
               "age": 39,
-              "predictionMark": "×",
+              "predictionMark": "",
               "score": 105.44,
               "stats": {
                 "escapeCount": 0,
@@ -14772,8 +14726,10 @@
             "hasEntries": true,
             "hasRegistrationNumbers": true,
             "hasNames": true,
-            "hasLineup": true,
-            "warnings": []
+            "hasLineup": false,
+            "warnings": [
+              "official lineup missing"
+            ]
           }
         },
         {
@@ -16708,7 +16664,7 @@
       "missingRaceCount": 0,
       "errorCount": 0,
       "totalEntryCount": 108,
-      "lineupRaceCount": 7
+      "lineupRaceCount": 6
     }
   ],
   "venueCount": 7,
@@ -16717,6 +16673,6 @@
   "missingRaceCount": 0,
   "errorCount": 0,
   "totalEntryCount": 464,
-  "lineupRaceCount": 51,
+  "lineupRaceCount": 50,
   "preservedCompleteRaceCount": 0
 }
