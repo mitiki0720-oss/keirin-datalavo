@@ -220,8 +220,8 @@ const sourceAssertions = [
   ["odds status is separated", pageSource.includes("oddsStatus:") && pageSource.includes("oddsRefreshNote:")],
   ["summary heading is stripped", parserSource.includes('replace(/^【Summary学習メモ】\\s*/u, "")')],
   ["batch common venue omits race-specific category", pageSource.includes('matchedCategoryLabel: ""') && pageSource.includes("matchedCategoryStats: []")],
-  ["EX freshness is loaded into GPT material", pageSource.includes("loadKurariExSourceFreshnessSummary") && pageSource.includes("selectedKurariExFreshnessMaterial")],
-  ["historical-only trend is loaded into GPT material", pageSource.includes("loadKurariExHistoricalTrifectaTrendV1") && pageSource.includes("raceTrendMaterial")],
+  ["retired EX freshness is not loaded into GPT material", !pageSource.includes("loadKurariExSourceFreshnessSummary") && !pageSource.includes("selectedKurariExFreshnessMaterial")],
+  ["retired historical trend is not loaded into GPT material", !pageSource.includes("loadKurariExHistoricalTrifectaTrendV1") && !pageSource.includes("raceTrendMaterial")],
   ["trend material excludes current-day flow", exSource.includes("current-day result / 今日の流れはPRE-RACE素材へ含めない")],
   ["historical trend loader does not fetch current result", trendSource.includes("loadKurariExHistoricalTrifectaTrendV1Uncached") && trendSource.includes("historical 60日 confirmed only")],
 ];

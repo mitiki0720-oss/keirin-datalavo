@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { raceScheduleData } from "../data/raceScheduleData";
 import type { RaceScheduleItem } from "../types/raceSchedule";
 import { getMobilePredictionPresentation } from "../lib/mobilePredictionPresentation";
+import { isKeirinPredictionHeld } from "../lib/keirinPredictionCanonicalFormat";
+import { visiblePredictionRecords, withoutHeldPredictionResults } from "../lib/predictionSlotSave";
 import {
   TODAY,
   EMPTY_FAVORITE_RIDER_FEED,
@@ -188,8 +190,9 @@ const getMobileRaceResultOrderText = (race?: PredictionRaceItem | null) => {
 };
 
 const getMobilePredictionEvaluation = (slot: PredictionSlotMap[string] | undefined) => {
-  const tickets = slot?.predictionJson?.tickets ?? [];
   const betPlan = slot?.predictionJson?.betPlan;
+  if (isKeirinPredictionHeld(slot?.predictionText, betPlan)) return { tickets: [], unitStakeYen: 100 };
+  const tickets = slot?.predictionJson?.tickets ?? [];
 
   if (betPlan?.status === "structured") {
     const purchaseIndices = new Set(
@@ -2699,7 +2702,10 @@ export default function MobileDashboardPage() {
     ? todayPredictionFeed.date
     : null;
     const predictionSlotMap = useMemo(
-    () => mergePredictionSlotMaps(publicPredictionSlotMap, localPredictionSlotMap),
+    () => {
+      const merged = mergePredictionSlotMaps(publicPredictionSlotMap, localPredictionSlotMap);
+      return typeof window === "undefined" ? merged : visiblePredictionRecords(merged, window.localStorage);
+    },
     [publicPredictionSlotMap, localPredictionSlotMap]
   );
 
@@ -2709,11 +2715,11 @@ export default function MobileDashboardPage() {
   );
 
 const resolvedPredictionResultMap = useMemo<PredictionResultMap>(
-    () => ({
+    () => withoutHeldPredictionResults({
       ...predictionResultMap,
       ...publicAutoPredictionResultMap,
-    }),
-    [predictionResultMap, publicAutoPredictionResultMap]
+    }, predictionSlotMap),
+    [predictionResultMap, publicAutoPredictionResultMap, predictionSlotMap]
   );
 
   useEffect(() => {

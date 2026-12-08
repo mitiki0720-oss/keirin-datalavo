@@ -7,6 +7,7 @@ import {
   lookupKurariExFailureGuidanceForRace,
   lookupKurariExRaceRiskForRace,
 } from "./kurariExData";
+import { isKeirinPredictionHeld } from "./keirinPredictionCanonicalFormat";
 
 export type KeirinPredictionExportFeedRace = {
   raceNo: number;
@@ -30,6 +31,7 @@ export type KeirinPredictionExportFeed = {
 };
 
 export type KeirinPredictionExportSlot = {
+  saveState?: "pending" | "validated";
   raceId?: string;
   venue?: string;
   date?: string;
@@ -52,6 +54,8 @@ export type KeirinPredictionExportSlot = {
       declaredHeadCandidates?: unknown[];
       unitStakeYen?: number;
       actualStakeYen?: number | null;
+      purchaseDecision?: string;
+      holdStatus?: string;
     };
   };
 };
@@ -521,6 +525,10 @@ export function buildKeirinPredictionExport(
   let raceIdCount = 0;
 
   for (const slot of todaySlots) {
+    if (slot.saveState === "pending" || isKeirinPredictionHeld(slot.predictionText, slot.predictionJson?.betPlan)) {
+      exclude("prediction on hold");
+      continue;
+    }
     const raceId = String(slot.raceId ?? "").trim();
     if (raceId) raceIdCount += 1;
     const tickets = Array.isArray(slot.predictionJson?.tickets)

@@ -12,62 +12,32 @@ import {
   normalizeRegistrationNo,
 } from "../lib/playerCards";
 import {
-  buildMonthlyPredictionGuidance,
-  buildMonthlyPreRaceSeed,
-  formatMonthlyPreRaceSeedLines,
-  getActiveMonthlyReview,
-  MONTHLY_TICKET_POLICY_VERSION,
-} from "../lib/monthlyReviewInsights";
-import {
   buildKeirinPredictionExport,
   downloadKeirinPredictionExport,
 } from "../lib/keirinPredictionExport";
 import {
   buildKeirinPredictionOutputFormatContract,
+  isKeirinPredictionHeld,
   parseKeirinCanonicalPredictionBlock,
+  validateKeirinPredictionSave,
+  type KeirinPurchaseDecision,
+  type KeirinPredictionHoldStatus,
 } from "../lib/keirinPredictionCanonicalFormat";
+import {
+  PREDICTION_RESULT_STORAGE_KEY,
+  PREDICTION_SLOT_STORAGE_KEY,
+  readPredictionSaveGuards,
+  visiblePredictionRecords,
+  visiblePredictionResults,
+  writePredictionSlotAndResult,
+  type PredictionSlotSaveState,
+} from "../lib/predictionSlotSave";
 import {
   buildPredictionGptMaterialSourceContract,
   type PredictionRegistrationIdentityCandidate,
 } from "../lib/predictionGptSourceContract";
-import {
-  buildKurariExConditionMaterial,
-  buildKurariExFreshnessMaterial,
-  buildKurariExPreRaceRiskSignalMaterial,
-  buildKurariExPredictionMaterial,
-  buildKurariExTrendPredictionMaterial,
-  buildKurariExMatchupPredictionMaterial,
-  buildKurariExFailureStructureGuidanceMaterial,
-  buildKurariExRiderPredictionMaterial,
-  buildKurariExRiderVenueSuitabilityMaterial,
-  buildKurariExRoleStatsMaterial,
-  buildKurariExWeatherMaterial,
-  KURARI_EX_ACCUMULATION_RULES_UI_SUMMARY,
-  KURARI_EX_DATA_INVENTORY_UI_SUMMARY,
-  KURARI_EX_TACTIC_EVENT_RULES_UI_SUMMARY,
-  type KurariExRaceRiskIndex,
-  type KurariExSourceFreshnessSummary,
-  type KurariExPredictionFailureGuidanceArtifact,
-  findKurariExExactVenueEntryByVenueName,
-  findKurariExVenueEntryByVenueName,
-  loadKurariExExactIndex,
-  loadKurariExIndex,
-  loadKurariExRiderExactByFile,
-  loadKurariExMatchupExactByFile,
-  loadKurariExMatchupExactIndex,
-  loadKurariExPredictionFailureGuidanceIndex,
-  loadKurariExRaceRiskIndex,
-  loadKurariExRiderExactIndex,
-  loadKurariExSourceFreshnessSummary,
-  loadKurariExVenueBundle,
-  loadKurariExVenueExact,
-  matchKurariExMatchupsForRace,
-  matchKurariExRidersForRace,
-} from "../lib/kurariExData";
-import {
-  loadKurariExHistoricalTrifectaTrendV1,
-  type KurariExTrifectaTrendV1,
-} from "../lib/kurariExResultTrendLab";
+import { loadKurariExRiderExactIndex } from "../lib/kurariExData";
+
 import {
   findVenueInsightGroup,
   formatVenueInsightMemo,
@@ -79,17 +49,8 @@ import {
   toCompactSingleLine,
 } from "./venueFeatures/venueFeatureParsers";
 import type { VenueDetailBlock, VenueDetailSection, VenueInsightGroup, VenueInsightIndexItem } from "./venueFeatures/venueFeatureTypes";
-import type { MonthlyReviewDigest, MonthlyReviewIndexItem } from "../types/monthlyReview";
-import type {
-  KurariExExactIndex,
-  KurariExIndex,
-  KurariExMatchupExact,
-  KurariExMatchupExactIndex,
-  KurariExRiderExact,
-  KurariExRiderExactIndex,
-  KurariExVenueBundle,
-  KurariExVenueExact,
-} from "../types/kurariEx";
+
+import type { KurariExRiderExactIndex } from "../types/kurariEx";
 
 export type CalendarDay = {
   iso: string;
@@ -101,12 +62,11 @@ export type CalendarDay = {
 export const PAGE_MAX_WIDTH = "2040px";
 
 export const DAILY_METRICS_STORAGE_KEY = "keirin-quartet-daily-metrics";
-export const PREDICTION_SLOT_STORAGE_KEY = "kurari-data-labo-prediction-slots";
+export { PREDICTION_SLOT_STORAGE_KEY, PREDICTION_RESULT_STORAGE_KEY };
 const PREDICTION_SLOT_DRAFT_SESSION_KEY = "kurari-data-labo-unsaved-prediction-draft";
 const discardPredictionDraftBackup = () => {
   try { window.sessionStorage.removeItem(PREDICTION_SLOT_DRAFT_SESSION_KEY); } catch { /* Saved data is unaffected. */ }
 };
-export const PREDICTION_RESULT_STORAGE_KEY = "kurari-data-labo-prediction-results";
 export const HIT_NOTIFICATION_STORAGE_KEY = "kurari-data-labo-hit-notifications";
 export const HIT_NOTIFICATION_NOTIFIED_KEYS_STORAGE_KEY = "kurari-data-labo-hit-notified-keys";
 export const PREDICTION_SELECTED_VENUE_STORAGE_KEY = "kurari-data-labo-selected-prediction-venue";
@@ -314,6 +274,11 @@ export function useIsMobile(breakpoint = 768) {
 }
 export type PredictionTodayFeed = {
   generatedAt?: string;
+  source?: {
+    officialEntriesGeneratedAt?: string;
+    officialEntriesFetchCompletedAt?: string;
+    [key: string]: unknown;
+  };
   date: string;
   venues: PredictionVenueItem[];
 };
@@ -586,6 +551,8 @@ export type PredictionRiderItem = {
   grade?: string;
   s?: string | number;
   b?: string | number;
+  h?: string | number;
+  hSource?: string;
   escape?: string | number;
   nige?: string | number;
   makuri?: string | number;
@@ -599,6 +566,13 @@ export type PredictionRiderItem = {
   winRate?: string | number;
   quinellaRate?: string | number;
   trifectaRate?: string | number;
+  recentStats?: PredictionRiderStatsSummaryItem & {
+    period?: string;
+    winRate?: string | number;
+    quinellaRate?: string | number;
+    trifectaRate?: string | number;
+  };
+  supplementarySource?: { name: string; type: string; url: string; fetchedAt: string };
   previousRaceSummary?: string;
   previousRaceResults?: PredictionRiderHistoricalRaceItem[];
   yearlyStats?: PredictionRiderStatsSummaryItem | null;
@@ -708,6 +682,8 @@ export type PredictionWeatherData = {
   precipitationText: string;
   updatedAtText: string;
   referenceText: string;
+  sourceUrl?: string;
+  sourceFetchedAt?: string;
 };
 
 export type PredictionSlotRecord = {
@@ -719,6 +695,7 @@ export type PredictionSlotRecord = {
   predictionText: string;
   predictionJson?: StructuredPrediction;
   savedAt: string;
+  saveState?: PredictionSlotSaveState;
 };
 
 export type PredictionSlotMap = Record<string, PredictionSlotRecord>;
@@ -782,7 +759,8 @@ export type StructuredPredictionBetPlan = {
   declaredHeadCandidates?: string[];
   unitStakeYen: 100;
   actualStakeYen: null;
-  purchaseDecision?: "BUY" | "VALUE_BUY" | "SKIP";
+  purchaseDecision?: KeirinPurchaseDecision;
+  holdStatus?: KeirinPredictionHoldStatus;
   declaredPurchasePoints?: number;
   declaredInvestmentYen?: number;
 };
@@ -803,8 +781,8 @@ export type StructuredPrediction = {
     date: string;
     venue: string;
     raceNumber: number;
-    raceSelectGrade: "A" | "B" | "C";
-    purchaseDecision: "BUY" | "VALUE_BUY" | "SKIP";
+    raceSelectGrade?: "A" | "B" | "C";
+    purchaseDecision: KeirinPurchaseDecision;
     purchasePoints: number;
     investmentYen: number;
   };
@@ -1142,7 +1120,7 @@ export const prunePredictionSlotsMap = (map: PredictionSlotMap, activeDate = get
 
   const records = Object.entries(map).reduce<PredictionSlotMap>((accumulator, [key, value]) => {
     const date = knownPredictionSlotDate(key, value);
-    if (date !== null && date < activeDate) {
+    if (value?.saveState !== "pending" && date !== null && date < activeDate) {
       changed = true;
       return accumulator;
     }
@@ -1186,7 +1164,7 @@ export const loadStoredPredictionSlots = (): PredictionSlotMap => {
         console.error("[PredictionSlotStorage] cleanup failed; stored data is unchanged", error);
       }
     }
-    return records;
+    return visiblePredictionRecords(records, window.localStorage);
   } catch {
     return {};
   }
@@ -1199,9 +1177,11 @@ export const saveStoredPredictionSlots = (map: PredictionSlotMap): boolean => {
     const raw = window.localStorage.getItem(PREDICTION_SLOT_STORAGE_KEY);
     const current: unknown = raw === null ? {} : JSON.parse(raw);
     if (!current || typeof current !== "object" || Array.isArray(current)) return false;
+    const guards = readPredictionSaveGuards(window.localStorage);
     const protectedEntries = Object.fromEntries(Object.entries(current).filter(([key, value]) => {
       const date = knownPredictionSlotDate(key, value);
-      return date === null || date > activeDate;
+      return date === null || date > activeDate || guards.isBlocked(key, value as PredictionSlotRecord)
+        || guards.isSuperseded(key, value as PredictionSlotRecord);
     }));
     const { records } = prunePredictionSlotsMap(map, activeDate);
     window.localStorage.setItem(PREDICTION_SLOT_STORAGE_KEY, JSON.stringify({ ...records, ...protectedEntries }));
@@ -1333,7 +1313,7 @@ if (missingInvestmentCount > 0 || missingPayoutCount > 0) {
   }
 }
 
-    return normalized;
+    return visiblePredictionResults(normalized, window.localStorage);
   } catch {
     return {};
   }
@@ -1343,7 +1323,15 @@ export const saveStoredPredictionResults = (map: PredictionResultMap): boolean =
   if (typeof window === "undefined") return false;
   try {
     const { records } = prunePredictionResultsMap(map);
-    window.localStorage.setItem(PREDICTION_RESULT_STORAGE_KEY, JSON.stringify(records));
+    const guards = readPredictionSaveGuards(window.localStorage);
+    const raw = window.localStorage.getItem(PREDICTION_RESULT_STORAGE_KEY);
+    const existing = raw ? JSON.parse(raw) as PredictionResultMap : {};
+    if (!existing || typeof existing !== "object" || Array.isArray(existing)) return false;
+    const protectedResults = Object.fromEntries(Object.entries(existing).filter(([key, value]) =>
+      guards.isBlocked(key, value) || guards.isSuperseded(key, value) || guards.isHeld(key, value)));
+    window.localStorage.setItem(PREDICTION_RESULT_STORAGE_KEY, JSON.stringify({
+      ...visiblePredictionResults(records, window.localStorage), ...protectedResults,
+    }));
     return true;
   } catch (error) {
     console.error("[PredictionResultStorage] save failed", error);
@@ -1771,6 +1759,8 @@ export const mergeGeneratedResultsIntoSavedPredictionResults = (
       if (!saved) continue;
 
       const slotLookup = findPredictionSlotRecord(savedSlots, feed.date, venue, race);
+      if (isKeirinPredictionHeld(slotLookup.record?.predictionText, slotLookup.record?.predictionJson?.betPlan)) continue;
+      if (slotLookup.record?.saveState === "validated" && hasProtectedPredictionResult(saved)) continue;
       const predictionText = resolvePredictionSourceText(slotLookup.record?.predictionText ?? "", "");
       const resolvedSlotKey = slotLookup.key;
       if (!predictionText.trim()) {
@@ -2047,6 +2037,9 @@ export const extractPredictionBetEntriesWithFallback = (predictionText: string):
   const entries = extractPredictionBetEntries(predictionText);
   if (entries.length > 0) return entries;
   const normalizedText = String(predictionText ?? "").normalize("NFKC");
+  if (parseKeirinCanonicalPredictionBlock(normalizedText).isCanonical
+    || /^(?:raceSelectGrade|purchaseDecision|purchasePoints|investmentYen)[ \t]*:/imu.test(normalizedText)
+    || /^[ \t]*(?:【)?(?:影買い目|影目)/mu.test(normalizedText)) return [];
   if (/^\s*【(?:買い目|購入買い目|実購入)】\s*$/mu.test(normalizedText)) return [];
   return extractPredictionTrifectaCandidates(predictionText).map((combination, index) => ({
     index: String(index + 1).padStart(2, "0"),
@@ -2161,13 +2154,14 @@ const extractExplicitStructuredBetPlan = (
 
 export const parsePredictionTextToStructuredPrediction = (
   predictionText: string,
+  validated?: ReturnType<typeof validateKeirinPredictionSave>,
 ): StructuredPrediction => {
   const text = String(predictionText ?? "").replace(/\r\n/g, "\n").normalize("NFKC");
-  const canonical = parseKeirinCanonicalPredictionBlock(text);
+  const canonical = validated ?? parseKeirinCanonicalPredictionBlock(text);
   const canonicalTickets = canonical.isValid
     ? [...canonical.purchaseTickets, ...canonical.shadowTickets]
     : [];
-  const betEntries = canonicalTickets.length > 0
+  const betEntries = canonical.isCanonical
     ? canonicalTickets.map((ticket) => ({
         index: ticket.structuredIndex,
         betType: ticket.betType,
@@ -2205,6 +2199,7 @@ export const parsePredictionTextToStructuredPrediction = (
         unitStakeYen: 100 as const,
         actualStakeYen: null,
         purchaseDecision: canonical.purchaseDecision,
+        ...(canonical.holdStatus ? { holdStatus: canonical.holdStatus } : {}),
         declaredPurchasePoints: canonical.purchasePoints,
         declaredInvestmentYen: canonical.investmentYen,
       }
@@ -2225,8 +2220,8 @@ export const parsePredictionTextToStructuredPrediction = (
         date: canonical.date as string,
         venue: canonical.venue as string,
         raceNumber: canonical.metadataRaceNumber as number,
-        raceSelectGrade: canonical.raceSelectGrade as "A" | "B" | "C",
-        purchaseDecision: canonical.purchaseDecision as "BUY" | "VALUE_BUY" | "SKIP",
+        ...(canonical.raceSelectGrade ? { raceSelectGrade: canonical.raceSelectGrade } : {}),
+        purchaseDecision: canonical.purchaseDecision!,
         purchasePoints: canonical.purchasePoints as number,
         investmentYen: canonical.investmentYen as number,
       },
@@ -2293,6 +2288,48 @@ export const resolvePredictionAutoHitDetail = (predictionText: string, resultOrd
 export const resolvePredictionAutoHitStatus = (predictionText: string, resultOrder: string): PredictionResultHitStatus => {
   return resolvePredictionAutoHitDetail(predictionText, resultOrder).status;
 };
+
+function hasProtectedPredictionResult(result: PredictionResultRecord) {
+  return result.investmentSource === "manual" || result.manualHitStatus !== undefined
+    || (result.hitStatus !== "pending" && result.investmentSource !== "auto")
+    || (result.investment !== undefined && result.investmentSource !== "auto")
+    || "refundConfirmation" in result;
+}
+
+export function saveValidatedPredictionSlot(
+  storage: Storage,
+  input: Omit<PredictionSlotRecord, "predictionJson" | "saveState">,
+) {
+  const parsed = validateKeirinPredictionSave(input.predictionText, input);
+  if (!parsed.isValid) return { status: "invalid" as const, errors: parsed.errors };
+  const slot = { ...input, predictionJson: parsePredictionTextToStructuredPrediction(input.predictionText, parsed) };
+  const status = writePredictionSlotAndResult<PredictionSlotRecord, PredictionResultRecord>(
+    storage, slot.raceKey, slot, (previous) => {
+      const investment = parsed.investmentYen!;
+      if (previous && hasProtectedPredictionResult(previous)) return previous;
+      if (!previous && investment === 0) return undefined;
+      return normalizePredictionResultRecord({
+        ...previous,
+        raceKey: slot.raceKey,
+        raceId: slot.raceId,
+        date: slot.date,
+        venue: slot.venue,
+        raceNumber: slot.raceNumber,
+        resultOrder: previous?.resultOrder ?? "",
+        memo: previous?.memo ?? "",
+        savedAt: slot.savedAt,
+        autoHitStatus: "pending",
+        hitStatus: "pending",
+        hitBetType: undefined,
+        hitCombination: undefined,
+        payout: undefined,
+        investment,
+        investmentSource: "auto",
+      });
+    },
+  );
+  return { status, errors: [] };
+}
 
 export const resolvePredictionResultMetrics = ({
   record,
@@ -2437,6 +2474,8 @@ export type PredictionWeatherCacheEntry = {
 };
 
 type PredictionWeatherPayload = {
+  sourceUrl?: string;
+  sourceFetchedAt?: string;
   current?: {
     time?: string;
     temperature_2m?: number;
@@ -3544,7 +3583,8 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
 
     payloadPromise = fetch(url.toString(), { cache: "no-store" }).then(async (response) => {
       if (!response.ok) throw new Error(`prediction-weather-failed-${response.status}`);
-      return response.json() as Promise<PredictionWeatherPayload>;
+      const payload = await response.json() as PredictionWeatherPayload;
+      return { ...payload, sourceUrl: url.toString(), sourceFetchedAt: new Date().toISOString() };
     });
     predictionWeatherPayloadCache.set(payloadCacheKey, {
       fetchedAt: Date.now(),
@@ -3581,6 +3621,8 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
   const adoptedTimeText = useHourly ? selectedHourlyTimeLabel : formatPredictionWeatherUpdatedAt(current.time);
 
   const data = {
+    sourceUrl: payload.sourceUrl,
+    sourceFetchedAt: payload.sourceFetchedAt,
     weatherLabel: getPredictionWeatherLabelFromCode(typeof weatherCode === "number" ? weatherCode : undefined),
     temperatureText: formatPredictionWeatherTemperature(temperature),
     windSpeedText: formatPredictionWeatherNumber(windSpeed, "km/h"),
@@ -3895,8 +3937,6 @@ export const findPredictionVenueScheduleGrade = (venue: PredictionVenueItem, iso
 
   return normalizePredictionGradeForBadge(candidates[0]?.grade);
 };
-
-
 
 export const resolvePredictionVenueGradeBadge = (venue: PredictionVenueItem, isoDate: string) => {
   const normalizedOwnGrade = normalizePredictionGradeForBadge(venue.grade);
@@ -4317,19 +4357,7 @@ export const buildPredictionOddsBuckets = (race?: PredictionRaceItem | null, dat
   ];
 };
 
-const appendPredictionVenueExportField = (lines: string[], label: string, value?: string | null, fallback = "未取得") => {
-  lines.push(`- ${label}: ${normalizePredictionMaterialValue(value ?? "", fallback)}`);
-};
-
-const appendPredictionVenueExportList = (lines: string[], label: string, values?: string[] | null, fallback = "未取得", limit = 4) => {
-  const items = uniquePredictionVenueDigestLines(values ?? [], limit, 220);
-  lines.push(`- ${label}: ${items.length > 0 ? items.join(" / ") : fallback}`);
-};
-
 const buildPredictionVenueSummaryExportLines = ({
-  venue,
-  race,
-  gradeLabel,
   venueSummary,
 }: {
   venue: PredictionVenueItem;
@@ -4337,61 +4365,33 @@ const buildPredictionVenueSummaryExportLines = ({
   gradeLabel: string;
   venueSummary: PredictionVenueSummary;
 }) => {
-  const venueFallbackLabel = venueSummary.source === "missing" ? "未登録" : "未取得";
-  const lines: string[] = [
-    "[C. 会場特徴 / バンク傾向]",
-    "",
-    "【基本バンク特徴】",
+  const physicalSource = [venueSummary.bankLength, venueSummary.bankFeature, ...(venueSummary.masterDigest?.bankSpecs ?? [])].join("\n").normalize("NFKC");
+  const patterns = [
+    /(?:周長|バンク長)\s*[:：]?\s*\d+(?:\.\d+)?\s*m/gu,
+    /(?:みなし|見なし|見做し)?直線(?:距離|長)?\s*[:：]?\s*\d+(?:\.\d+)?\s*m/gu,
+    /(?:カント(?:角度|角)?|傾斜(?:角度)?)\s*[:：]?\s*\d+(?:\.\d+)?\s*(?:度|°)(?:\s*\d+\s*(?:分|′|'))?(?:\s*\d+\s*(?:秒|″|"))?/gu,
+    /(?:(?:ホーム|バック|センター)\s*)?(?:幅員|幅)\s*[:：]?\s*\d+(?:\.\d+)?\s*m/gu,
   ];
-
-  appendPredictionVenueExportField(lines, "バンク長", venueSummary.bankLength, venueFallbackLabel);
-  appendPredictionVenueExportField(lines, "バンク特徴", venueSummary.bankFeature, venueFallbackLabel);
-  appendPredictionVenueExportField(lines, "狙いどころ", venueSummary.target, venueFallbackLabel);
-  appendPredictionVenueExportField(lines, "注意点", venueSummary.caution, venueFallbackLabel);
-  appendPredictionVenueExportField(lines, "荒れそう度", venueSummary.volatility, venueFallbackLabel);
-  appendPredictionVenueExportField(lines, "会場メモ", venueSummary.bankMemo, venueFallbackLabel);
-
-  const masterDigest = venueSummary.masterDigest ?? MISSING_PREDICTION_VENUE_MASTER_DIGEST;
-  lines.push("", "【会場別マスター分析｜予想用抜粋】");
-  if (masterDigest.source === "bank-master") {
-    const splitCount = buildPredictionLineupGroups(race).length;
-    const splitLabel = splitCount > 0 ? `${splitCount}分戦` : "未取得";
-    const categoryLabel = masterDigest.matchedCategoryLabel || getPredictionRaceCategoryHints(venue, race, gradeLabel).join(" / ") || "未取得";
-
-    appendPredictionVenueExportField(lines, "最終更新", masterDigest.updatedAt, "未取得");
-    appendPredictionVenueExportField(lines, "集計対象", masterDigest.sampleSize, "未取得");
-    appendPredictionVenueExportList(lines, "バンク仕様", masterDigest.bankSpecs, "未取得", 5);
-    appendPredictionVenueExportList(lines, "1着決まり手", masterDigest.overallStats?.filter((line) => /1着|差し|捲り|逃げ/u.test(line)), "未取得", 4);
-    appendPredictionVenueExportList(lines, "2着決まり手", masterDigest.overallStats?.filter((line) => /2着|マーク|差し|捲り|逃げ/u.test(line)), "未取得", 4);
-    appendPredictionVenueExportList(lines, "番手差し傾向", masterDigest.lineStats?.filter((line) => /番手|差し勝ち/u.test(line)), "未取得", 3);
-    appendPredictionVenueExportList(lines, "同ラインワンツー", masterDigest.lineStats?.filter((line) => /ワンツー|同ライン/u.test(line)), "未取得", 3);
-    appendPredictionVenueExportList(lines, "同ラインスリー", masterDigest.lineStats?.filter((line) => /スリー|3車|3人|三/u.test(line)), "未取得", 3);
-    appendPredictionVenueExportField(lines, "今回の分戦数", splitLabel, "未取得");
-    appendPredictionVenueExportList(lines, "分戦数別の運用", masterDigest.splitModeRules, "未取得", 5);
-    appendPredictionVenueExportField(lines, "今回条件に近いカテゴリ", categoryLabel, "未取得");
-    appendPredictionVenueExportList(lines, "カテゴリ別傾向", masterDigest.matchedCategoryStats, "未取得", 6);
-    appendPredictionVenueExportList(lines, "風条件の注意", masterDigest.windRules, "未取得", 5);
-    appendPredictionVenueExportList(lines, "3着保険の優先順位", masterDigest.thirdPlaceInsurance, "未取得", 5);
-    appendPredictionVenueExportList(lines, "買い目設計への反映", masterDigest.ticketDesignRules, "未取得", 6);
-    appendPredictionVenueExportList(lines, "データ上の注意", masterDigest.cautions, "未取得", 4);
-  } else {
-    lines.push("会場別マスター分析は未作成です。");
-  }
-
-  const reviewSummary = venueSummary.reviewSummaryDigest ?? MISSING_PREDICTION_VENUE_REVIEW_SUMMARY_DIGEST;
-  lines.push("", "【Summary学習メモ】");
-  if (reviewSummary.source === "review-summary") {
-    appendPredictionVenueExportField(lines, "反映期間", reviewSummary.period || reviewSummary.updatedAt, "未取得");
-    appendPredictionVenueExportList(lines, "学習特徴", reviewSummary.learnedFeatures, "未取得", 3);
-    appendPredictionVenueExportList(lines, "予想で使う狙い", reviewSummary.targets, "未取得", 3);
-    appendPredictionVenueExportList(lines, "警戒", reviewSummary.cautions, "未取得", 3);
-    if (reviewSummary.gptMaterial) appendPredictionVenueExportField(lines, "GPT素材用まとめ", reviewSummary.gptMaterial, "");
-  } else {
-    lines.push("Summary学習メモは未作成です。");
-  }
-
-  return lines;
+  const specs = [...new Set(patterns.flatMap(pattern => [...physicalSource.matchAll(pattern)].map(match => match[0])))];
+  const circumference = venueSummary.bankLength.normalize("NFKC").match(/\d+(?:\.\d+)?\s*m/u)?.[0];
+  return ["[C. バンク基本仕様]", circumference ? `- 周長: ${circumference}` : "- 周長: 未取得", ...specs.map(spec => `- ${spec}`)];
 };
+
+export const PAST_ANALYSIS_REFERENCE_TEXT = [
+  "【過去分析データの参照先】",
+  "競輪予想プロジェクト｜完全運用ルール v1.1に従ってください。",
+  "Monthly・EXなどの過去分析は、現行の競輪分析DBをGoogle Drive／Google Sheets経由で直接参照してください。",
+  "https://docs.google.com/spreadsheets/d/1n4iw7orNxBa9kZd-O4NzCw8U4tPkzjFj4HJNhT3hQis/edit",
+  "109→97→92→93を起点に、対象会場・級班・選手・対戦・条件に必要な分析を取得してください。",
+  "固定版と最新日次更新版を区別し、対象日の予想時点までに利用できた版とデータだけを使ってください。後日取得・更新された情報で過去時点の不足を埋めないでください。",
+  "一部しか参照できない場合はDB_PARTIALとして参照済みと未取得を区別し、必要なDB参照を確認できない場合はv1.1のHOLD_DB_ACCESS規定に従ってください。",
+  "本素材は当日の出走情報を中心とした資料です。",
+  "旧Web分析を現行DBの代用にせず、取得できない情報は未取得として扱ってください。",
+  "KURARI INDEXは正式採用前のため、本番予想には使用しないでください。",
+  "発走前の公式情報による補足は可能です。取得元・取得時刻・対象日・登録番号の対応を確認し、既存情報との差異を明示してください。",
+  "v1.1のHOLD規定を優先し、取得不可・未確認・矛盾を推測で埋めたり、候補数を満たすために根拠のない買い目を作らないでください。",
+  "購入点数・投資額の既存契約は通常の予想が成立する場合の条件です。HOLDを解除する指示ではありません。",
+].join("\n");
 
 export const buildPredictionExportText = ({
   date,
@@ -4407,16 +4407,13 @@ export const buildPredictionExportText = ({
   weatherFallbackText,
   memo,
   riderBasicText,
-  playerCardInsightText = "",
   recentPerformanceText,
   recentRaceText,
   matchupText,
   trackAffinityText,
   dataAnalysisText,
   oddsText,
-  monthlyGuidanceText = "",
-  kurariExGuidanceText = "",
-  preRaceRiskSignalText = "",
+  includePastAnalysisReference = true,
 }: {
   date: string;
   feed?: PredictionTodayFeed | null;
@@ -4438,6 +4435,7 @@ export const buildPredictionExportText = ({
   trackAffinityText: string;
   dataAnalysisText: string;
   oddsText: string;
+  includePastAnalysisReference?: boolean;
   monthlyGuidanceText?: string;
   kurariExGuidanceText?: string;
   preRaceRiskSignalText?: string;
@@ -4459,6 +4457,7 @@ export const buildPredictionExportText = ({
     const sourceLabel = getPredictionOperationLabel(venue, exportRace) || operationLabel;
     const reason = getPredictionOperationReason(venue, exportRace);
     return [
+      ...(includePastAnalysisReference ? [PAST_ANALYSIS_REFERENCE_TEXT, ""] : []),
       exSourceContractText,
       "",
       "[A. レース基本情報]",
@@ -4475,7 +4474,6 @@ export const buildPredictionExportText = ({
   }
   const exportContexts = buildPredictionExportContextsFromRiders(exportRiders);
   const resolvedRiderBasicText = riderBasicText.trim() || buildPredictionBasicRiderExport(exportContexts, exportRace);
-  const resolvedPlayerCardInsightText = playerCardInsightText.trim() || buildPredictionPlayerCardInsightExport(exportContexts);
   const resolvedRecentPerformanceText = recentPerformanceText.trim() || buildPredictionRecentPerformanceExport(exportContexts);
   const resolvedRecentRaceText = recentRaceText.trim() || buildPredictionRecentRaceExport(exportContexts, venue, gradeLabel);
   const resolvedMatchupText = matchupText.trim() || buildPredictionMatchupExport(exportContexts, exportRace);
@@ -4493,6 +4491,7 @@ export const buildPredictionExportText = ({
   void memo;
 
   return [
+    ...(includePastAnalysisReference ? [PAST_ANALYSIS_REFERENCE_TEXT, ""] : []),
     exSourceContractText,
     "",
     "[A. レース基本情報]",
@@ -4504,16 +4503,19 @@ export const buildPredictionExportText = ({
     `グレード: ${normalizePredictionExportValue(gradeLabel, "グレード情報なし")}`,
     `race_id: ${raceIdLabel}`,
     `レースタイトル: ${raceTitleLabel}`,
+    `公式出走表取得記録: ${feed?.source?.officialEntriesFetchCompletedAt || feed?.source?.officialEntriesGeneratedAt || "未取得"}（予想確定時刻・実投票時刻ではない）`,
+    "【予想出力の固定契約】",
+    "ruleVersion: v2026-10",
+    "ticketMode: ABC_8_TO_14_SHADOW_VALUE_TRIFECTA",
+    "candidateCount: null（素材段階は候補未作成。予想出力時は購入候補＋影候補の実数を整数で記載し、18固定で補完しない）",
+    "finalizationRequired: true",
+    "購入予定は実投票・購入完了の証拠ではありません。実投票の確認とは分離してください。",
     ...(rookieRaceLabel ? [`レース区分: ${rookieRaceLabel}`] : []),
-    ...(preRaceRiskSignalText.trim() ? ["", preRaceRiskSignalText.trim()] : []),
     "",
     "[B. KDreams 並び予想 / 周回予想]",
     lineupText,
     "",
     ...buildPredictionVenueSummaryExportLines({ venue, race: exportRace, gradeLabel, venueSummary }),
-    "",
-    "[D. 登録選手特徴メモ]",
-    resolvedPlayerCardInsightText,
     "",
     "[E. 天気 / 風]",
     `基準時刻: ${formatPredictionWeatherReferenceForExport(weather?.referenceText ?? weatherFallbackText)}`,
@@ -4523,6 +4525,10 @@ export const buildPredictionExportText = ({
     `風向: ${normalizePredictionExportValue(weather?.windDirectionText ?? weatherFallbackText, "風向情報なし")}`,
     `降水: ${normalizePredictionExportValue(weather?.precipitationText ?? weatherFallbackText, "降水情報なし")}`,
     `採用予報: ${normalizePredictionExportValue(weather?.updatedAtText ?? weatherFallbackText, "時刻情報なし")}`,
+    `source名: ${weather ? "Open-Meteo forecast（場外地点の予報／場内実測ではない）" : "未取得"}`,
+    "source種別: unknown（公式場内観測として扱わない）",
+    `取得日時: ${weather?.sourceFetchedAt || "未取得（予報対象時刻で代用しない）"}`,
+    `取得URL: ${weather?.sourceUrl || "未取得"}`,
     "",
     "[F. KDreams 出走表詳細]",
     resolvedRiderBasicText,
@@ -4531,12 +4537,15 @@ export const buildPredictionExportText = ({
     resolvedRecentPerformanceText,
     "",
     "[H. KDreams 年間勝利度数]",
+    "期間は取得元の「年間」表記。具体的な起終日は未取得。出走数は1・2・3着・着外の掲載度数合計で、年間勝率は推測計算しない。",
     resolvedRecentRaceText,
     "",
     "[I. KDreams 同走路年間勝利度数]",
+    "期間は取得元の「同走路年間」表記。具体的な起終日は未取得。直近4ヶ月の成績とは分離。",
     resolvedMatchupText,
     "",
     "[J. KDreams 当所5年]",
+    "期間は取得元の「当所5年」表記。具体的な起終日は未取得。直近・年間の成績とは分離。",
     resolvedTrackAffinityText,
     "",
     "[K. KDreams取得データまとめ]",
@@ -4547,8 +4556,6 @@ export const buildPredictionExportText = ({
     "",
     "[M. 補足ソース]",
     buildPredictionMemoExport(exportRace, memo),
-    ...(monthlyGuidanceText.trim() ? ["", monthlyGuidanceText.trim()] : []),
-    ...(kurariExGuidanceText.trim() ? ["", kurariExGuidanceText.trim()] : []),
   ].join("\n");
 };
 
@@ -4566,44 +4573,6 @@ const buildPredictionBatchRaceCoreText = (material: string) => {
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-};
-
-const extractPredictionBatchMonthlyMeta = (monthlyGuidanceText: string) => {
-  const lines = monthlyGuidanceText.split(/\r?\n/);
-  const start = lines.findIndex((line) => line === "【レースごとの可変点数メタ情報】");
-  if (start < 0) {
-    const unavailableSeed = buildMonthlyPreRaceSeed({
-      monthlyReviewAvailable: false,
-    });
-    return [
-      "【R別 可変点数メタ情報】",
-      ...formatMonthlyPreRaceSeedLines(unavailableSeed),
-    ].join("\n");
-  }
-  const end = lines.findIndex((line, index) => index > start && line === "【予想依頼テンプレ】");
-  const body = lines.slice(start + 1, end < 0 ? undefined : end).join("\n").trim();
-  return body
-    ? `【R別 可変点数メタ情報】\n${body}`
-    : [
-        "【R別 可変点数メタ情報】",
-        ...formatMonthlyPreRaceSeedLines(buildMonthlyPreRaceSeed({ monthlyReviewAvailable: false })),
-      ].join("\n");
-};
-
-const extractPredictionBatchKurariExRaceMemo = (kurariExGuidanceText: string) => {
-  const notes = kurariExGuidanceText
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) =>
-      /^-\s*(?:時間帯|級班|分戦数|風速帯|今回条件EX):/u.test(line)
-      || /^-\s*.*(?:3着だけ抜け|別線3着混入|単騎3着|同ライン1-2)/u.test(line)
-      || line === "母数が少ない指標は過信しないでください。"
-  );
-  const uniqueNotes = [...new Set(notes)];
-  return [
-    "【R別 KURARI EX注意メモ】",
-    ...(uniqueNotes.length > 0 ? uniqueNotes : ["未取得"]),
-  ].join("\n");
 };
 
 export type FeaturedSupplementRiderInfo = {
@@ -6540,9 +6509,6 @@ export function CalendarSectionInApp({ favoriteRiderFeed }: { favoriteRiderFeed:
     setIsMetricModalOpen(false);
   };
 
-  
-
-
   return (
     <section
       style={{
@@ -7097,8 +7063,6 @@ export function CalendarSectionInApp({ favoriteRiderFeed }: { favoriteRiderFeed:
   );
 }
 
-
-
 export function DashboardPage() {
   const [favoriteRiderFeed, setFavoriteRiderFeed] = useState<FavoriteRiderFeedItem[]>(() => loadCachedFavoriteRiderFeed()?.feed ?? EMPTY_FAVORITE_RIDER_FEED);
   const [todayPredictionFeed, setTodayPredictionFeed] = useState<PredictionTodayFeed | null>(null);
@@ -7197,7 +7161,7 @@ export function DashboardPage() {
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
-      if (!event.key || event.key === PREDICTION_RESULT_STORAGE_KEY) {
+      if (!event.key || event.key === PREDICTION_RESULT_STORAGE_KEY || event.key === PREDICTION_SLOT_STORAGE_KEY) {
         setPredictionResultMap(loadStoredPredictionResults());
       }
     };
@@ -7443,7 +7407,7 @@ export function DashboardPage() {
 
   const navigateDashboardHashTop = (href: string) => {
     window.location.hash = href;
-    if (href === "#races-page" || href === "#monthly-review-page" || href === "#prediction-page" || href === "#review-page") {
+    if (href === "#races-page" || href === "#prediction-page" || href === "#review-page") {
       window.requestAnimationFrame(() => {
         window.scrollTo({ top: 0, behavior: "auto" });
       });
@@ -8785,6 +8749,18 @@ function buildPredictionRiderProfileLine(context: PredictionExportRiderContext) 
     `- 競走得点: ${normalizePredictionMaterialValue(getPredictionRiderScoreValue(context.rider))}`,
     `- ギア倍率: ${normalizePredictionMaterialValue(context.rider.gearRatio)}`,
     `- S:${normalizePredictionMaterialValue(context.rider.s)} / B:${normalizePredictionMaterialValue(context.rider.b)} / 逃:${normalizePredictionMaterialValue(context.rider.nige ?? context.rider.escape)} / 捲:${normalizePredictionMaterialValue(context.rider.makuri)} / 差:${normalizePredictionMaterialValue(context.rider.sashi)} / マ:${normalizePredictionMaterialValue(context.rider.mark)}`,
+    `- H:${normalizePredictionMaterialValue(context.rider.h)} / H取得元: ${context.rider.hSource || "未取得"}（B回数とは別。集計期間は未取得）`,
+    "- 出走状態: 出走表掲載。直前の欠場・選手変更の最終確認は未了",
+    ...(context.rider.recentStats ? [
+      `- KDreams成績期間: ${context.rider.recentStats.period || "未取得"}（起終日の年月日は未取得）`,
+      `- 同期間度数: ${buildPredictionStatsSummaryLine(context.rider.recentStats)}（分母は1・2・3着・着外の掲載度数合計）`,
+      `- 同期間掲載率: 勝率${normalizePredictionMaterialValue(context.rider.recentStats.winRate)}% / 2連対率${normalizePredictionMaterialValue(context.rider.recentStats.quinellaRate)}% / 3着内率${normalizePredictionMaterialValue(context.rider.recentStats.trifectaRate)}%`,
+    ] : [
+      `- 出走表掲載率: 勝率${normalizePredictionMaterialValue(context.rider.winRate)}% / 2連対率${normalizePredictionMaterialValue(context.rider.quinellaRate)}% / 3着内率${normalizePredictionMaterialValue(context.rider.trifectaRate)}%（集計期間・分母未取得。年間率として扱わない）`,
+    ]),
+    `- 補足source名: ${context.rider.supplementarySource?.name || "未取得"} / source種別: ${context.rider.supplementarySource?.type || "unknown"}`,
+    `- 補足source取得日時: ${context.rider.supplementarySource?.fetchedAt || "未取得"}`,
+    ...(context.rider.supplementarySource?.url ? [`- 補足source URL: ${context.rider.supplementarySource.url}`] : []),
   ].join("\n");
 }
 
@@ -8960,10 +8936,6 @@ function buildPredictionMemoExport(race: PredictionRaceItem, memo: string) {
   void memo;
   return buildPredictionSourceSupplementExport(race);
 }
-
-
-
-
 
 export type SiteHeaderActiveKey =
   | "dashboard"
@@ -9186,12 +9158,6 @@ return (
             <a href="#review-page" onClick={goHashTop("#review-page")} style={getNavStyle("review")}>
               Review
             </a>
-            <a href="#ex-data-page" onClick={goHashTop("#ex-data-page")} style={getNavStyle("ex-data")}>
-              EX Lab
-            </a>
-            <a href="#monthly-review-page" onClick={goHashTop("#monthly-review-page")} style={getNavStyle("monthly")}>
-              Monthly
-            </a>
             <a href="#mobile-dashboard" onClick={goHashTop("#mobile-dashboard")} style={getNavStyle("mobile")}>
               Mobile
             </a>
@@ -9231,9 +9197,7 @@ const subPageActiveKey: SiteHeaderActiveKey =
       ? "review"
       : routePrefix === "races-page"
         ? "races"
-        : routePrefix === "monthly-review-page"
-          ? "monthly"
-          : routePrefix === "mobile-dashboard"
+        : routePrefix === "mobile-dashboard"
             ? "mobile"
             : routePrefix === "calendar"
               ? "calendar"
@@ -9422,6 +9386,223 @@ const PREDICTION_BATCH_RANGE_OPTIONS: Array<{
 ];
 
 
+export type PredictionBatchMaterialInput = {
+  predictionFeed: PredictionTodayFeed | null;
+  selectedPredictionMaterialVenue: PredictionVenueItem | null;
+  selectedPredictionMaterialRace?: PredictionRaceItem | null;
+  predictionBatchRange: PredictionBatchRangePreset | "all";
+  selectedVenueGradeLabel: string;
+  selectedVenueSummary: PredictionVenueSummary;
+  selectedWeather: PredictionWeatherData | null;
+  selectedWeatherFallbackText: string;
+  weatherByRace: Record<string, PredictionWeatherData | null>;
+  weatherStatusByRace: Record<string, string>;
+  predictionRegistrationIdentityCandidates: PredictionRegistrationIdentityCandidate[];
+};
+
+export const buildPredictionBatchExportText = ({
+  predictionFeed,
+  selectedPredictionMaterialVenue,
+  selectedPredictionMaterialRace,
+  predictionBatchRange,
+  selectedVenueGradeLabel,
+  selectedVenueSummary,
+  selectedWeather,
+  selectedWeatherFallbackText,
+  weatherByRace,
+  weatherStatusByRace,
+  predictionRegistrationIdentityCandidates,
+}: PredictionBatchMaterialInput) => {
+    if (!predictionFeed || !selectedPredictionMaterialVenue) {
+      return {
+        text: "対象会場を選択してください。",
+        startR: 0,
+        endR: 0,
+        maxRaceNumber: 0,
+        raceCount: 0,
+      };
+    }
+
+    const venueRaces = [...selectedPredictionMaterialVenue.races]
+      .filter((race) => Number.isFinite(race.raceNo))
+      .sort((left, right) => left.raceNo - right.raceNo);
+    const maxRaceNumber = venueRaces.reduce(
+      (maximum, race) => Math.max(maximum, race.raceNo),
+      0,
+    );
+    const requestedStartR = predictionBatchRange === "7-final" ? 7 : 1;
+    const requestedEndR = predictionBatchRange === "1-6"
+      ? Math.min(6, maxRaceNumber)
+      : predictionBatchRange === "1-7"
+        ? Math.min(7, maxRaceNumber)
+        : maxRaceNumber;
+    const targetRaces = venueRaces.filter(
+      (race) => race.raceNo >= requestedStartR && race.raceNo <= requestedEndR,
+    );
+    const startR = targetRaces[0]?.raceNo ?? requestedStartR;
+    const endR = targetRaces.at(-1)?.raceNo ?? requestedEndR;
+
+    const commonRace = targetRaces[0] ?? venueRaces[0] ?? { raceNo: startR };
+    const commonVenueText = buildPredictionVenueSummaryExportLines({
+      venue: selectedPredictionMaterialVenue,
+      race: commonRace,
+      gradeLabel: selectedVenueGradeLabel,
+      venueSummary: selectedVenueSummary.masterDigest
+        ? {
+            ...selectedVenueSummary,
+            masterDigest: {
+              ...selectedVenueSummary.masterDigest,
+              matchedCategoryLabel: "",
+              matchedCategoryStats: [],
+            },
+          }
+        : selectedVenueSummary,
+    }).join("\n");
+
+
+    const commonRequest = [
+"====================",
+"【まとめ予想依頼】",
+`${selectedPredictionMaterialVenue.venue}競輪場${selectedVenueGradeLabel}、${predictionFeed.date}、対象R: ${startR}R〜${endR}Rを、当日情報に基づく可変点数ルールでまとめて予想してください。`,
+"====================",
+"",
+PAST_ANALYSIS_REFERENCE_TEXT,
+"",
+buildKeirinPredictionOutputFormatContract({
+        date: predictionFeed.date,
+        venue: selectedPredictionMaterialVenue.venue,
+        targetRaceNumbers: targetRaces.map((race) => race.raceNo),
+      }),
+"",
+"====================",
+"【まとめ予想依頼テンプレ / 最重要】",
+"{会場名}競輪場{グレード}、{日付}、対象R: {対象R範囲}を、当日情報に基づく可変点数ルールでまとめて予想してください。",
+"",
+"※事前オッズは取得時刻・sourceが確認できる場合だけ採算判断に使い、展開・並び・近況・現行DBの取得情報と併せて評価してください。",
+"※対象Rごとに、1Rずつコピーしやすい形で分けて出力してください。",
+"※素材外の補足は現行DB直接参照または発走前の公式情報で行い、取得元と時刻を明示してください。取得不可は未取得とし、推測補完しないでください。",
+"※登録番号・source情報は各Rの【EX source contract】と【出走表】を優先してください。",
+"",
+"～絶対にほしい情報～",
+"1. 日付",
+"2. 会場",
+"3. R",
+"4. 車番",
+"5. 選手名",
+"6. 登録番号",
+"7. 府県",
+"8. 年齢",
+"9. 期",
+"10. 級班",
+"11. source名",
+"12. source取得日時",
+"13. source種別（official / user-entered-from-official / unknown）",
+"",
+"出力ルール:",
+"- 各Rごとに【出走表】【並び】【展開】【買い目】【影目】【設計メモ】を契約どおりの順序で分ける",
+"- 出走表には上記13項目を必ず入れる",
+"- 登録番号が未取得の場合は、発走前の公式情報または現行DBで同一性を照合する。確認できない場合は未取得を維持し、v1.1のHOLD規定に従う。",
+"- source種別が unknown の場合は unknown のまま出す",
+"- 予想本文では、展開根拠・買い目・点数判断をRごとに分ける",
+"====================",
+"",
+"====================",
+"【共通ルール】",
+"- 18点固定購入は禁止。3連単8〜14点可変、1点100円固定",
+"- 頭候補数・主要展開・当日情報・現行DB・事前オッズを確認し、v1.1のHOLD判定を優先する。旧Web seedは使用しない",
+"- 最初にraceSelectGrade=A/B/C、purchaseDecision=BUY/VALUE_BUY/SKIPを判定する",
+"- A/HITは8〜10点。2〜3分戦だけでAとせず、頭2人以内、主要1/2着枝、3着接続、追走不安、事前オッズ、購入採算を検査する",
+"- B/VALUEは10〜12点中心。異なる展開と3着への接続を説明できる強い根拠がある場合のみ14点",
+"- C/SKIPは購入0点。影候補も根拠がある場合だけ扱い、不足はv1.1のHOLD規定に従う",
+"- 通常予想が成立する場合は既存の18候補契約に従って購入と影買い目を分ける。候補数のための推測補完は禁止。18候補と18点購入を混同しない",
+"- 主要1着-2着の枝ごとに本線3番手、別線自力・別線番手の3着、単騎・追込、番手差しと先行残り、同じ3車の順序入替、別線頭＋本線の自然順を確認する",
+"- 影候補はVALUE-1〜5を再評価し、3条件以上でも購入確定とせず、最大1〜2点の入れ替え昇格だけを検討する",
+"- 昇格は低評価購入候補との入れ替えのみ。A/Bの購入上限を超えない",
+"- 頭候補は原則2〜4人。5人以上必要ならC/SKIPを検討する",
+"- 追加点は新しい頭ではなく2着・3着補正を優先。根拠の薄い大穴固定枠は置かない",
+"- 現行の点数契約では2車単は新規購入対象外。parser/過去照合は互換のため残す",
+"- investmentYen=購入買い目数*100。影買い目は投資額に含めない",
+"- 予想時のrace/ticket証跡は可能な範囲で本文に記録する。詳細メタ項目は簡易JSONに全件構造化保存される仕様ではない",
+"- purchaseFinalizedAtとoddsSourceTimeは実際に確認できる時刻だけ記す。発走後なら警告し、source取得時刻で買い目確定時刻を代用しない",
+"- 処理順: 当日情報・DB・発走前公式情報の確認 → v1.1のHOLD判定 → 通常予想が成立する場合のみ既存点数契約でA/B/C判定・購入/影分離・投資額算出",
+"====================",
+"",
+"====================",
+"【fake補完禁止ルール】",
+"- 当日素材、直接参照した現行DB、発走前の公式情報を区別して使い、取得元・時刻を明示する。",
+"- 取得できない情報は未取得とし、HOLDを優先する。候補数や必須欄を埋めるための生成はしない。",
+"- 登録番号・source種別は各Rのsource contractを優先し、推測補完しない。",
+"- null / unavailable / unknownを勝手にofficial扱いしない。",
+"====================",
+"",
+"====================",
+"【共通バンク基本仕様】",
+commonVenueText,
+"",
+"===================="
+];
+
+    const raceMaterials = targetRaces.map((race) => {
+
+      const raceWeatherKey = getPredictionWeatherRaceCacheKey(
+        predictionFeed.date,
+        selectedPredictionMaterialVenue.venue,
+        race.raceNo,
+        race.time,
+      );
+      const raceWeather = weatherByRace[raceWeatherKey]
+        ?? (race.raceNo === selectedPredictionMaterialRace?.raceNo ? selectedWeather : null);
+      const raceWeatherFallbackText = weatherStatusByRace[raceWeatherKey]
+        || (race.raceNo === selectedPredictionMaterialRace?.raceNo ? selectedWeatherFallbackText : "天気情報なし");
+
+      const material = buildPredictionBatchRaceCoreText(buildPredictionExportText({
+        date: predictionFeed.date,
+        feed: predictionFeed,
+        venue: selectedPredictionMaterialVenue,
+        race,
+        registrationCandidates: predictionRegistrationIdentityCandidates,
+        gradeLabel: selectedVenueGradeLabel,
+        venueSummary: selectedVenueSummary,
+        weather: raceWeather,
+        weatherFallbackText: raceWeatherFallbackText,
+        memo: "",
+        riderBasicText: "",
+        playerCardInsightText: "",
+        recentPerformanceText: "",
+        recentRaceText: "",
+        matchupText: "",
+        trackAffinityText: "",
+        dataAnalysisText: "",
+        oddsText: "",
+        includePastAnalysisReference: false,
+        monthlyGuidanceText: "",
+        kurariExGuidanceText: "",
+        preRaceRiskSignalText: "",
+      }));
+      return [
+"====================",
+`【${race.raceNo}R】`,
+material,
+"",
+"",
+"",
+"",
+"",
+"===================="
+].join("\n");
+    });
+
+    return {
+      text: targetRaces.length > 0
+        ? [...commonRequest, "", ...raceMaterials].join("\n")
+        : [...commonRequest, "", "対象範囲にレースがありません。"].join("\n"),
+      startR,
+      endR,
+      maxRaceNumber,
+      raceCount: targetRaces.length,
+    };
+  };
+
 export function PredictionPage() {
   const [isPredictionCompactLayout, setIsPredictionCompactLayout] = useState(() => (typeof window !== "undefined" ? window.innerWidth < 1080 : false));
   const [predictionFeed, setPredictionFeed] = useState<PredictionTodayFeed | null>(null);
@@ -9464,46 +9645,11 @@ export function PredictionPage() {
   const [weatherByRace, setWeatherByRace] = useState<Record<string, PredictionWeatherData | null>>({});
   const [weatherStatusByRace, setWeatherStatusByRace] = useState<Record<string, string>>({});
   const [weatherLoadingVenue, setWeatherLoadingVenue] = useState("");
-  const [monthlyReviewItem, setMonthlyReviewItem] = useState<MonthlyReviewIndexItem | null>(null);
-  const [monthlyReviewDigest, setMonthlyReviewDigest] = useState<MonthlyReviewDigest | null>(null);
-  const [monthlyReviewStatus, setMonthlyReviewStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
-  const [kurariExIndex, setKurariExIndex] = useState<KurariExIndex | null>(null);
-  const [kurariExIndexStatus, setKurariExIndexStatus] = useState<"loading" | "ready" | "error">("loading");
-  const [kurariExExactIndex, setKurariExExactIndex] = useState<KurariExExactIndex | null>(null);
-  const [kurariExExactIndexStatus, setKurariExExactIndexStatus] = useState<"loading" | "ready" | "error">("loading");
+
   const [kurariExRiderExactIndex, setKurariExRiderExactIndex] = useState<KurariExRiderExactIndex | null>(null);
-  const [kurariExRiderExactIndexStatus, setKurariExRiderExactIndexStatus] = useState<"loading" | "ready" | "error">("loading");
-  const [kurariExRaceRisk, setKurariExRaceRisk] = useState<KurariExRaceRiskIndex | null>(null);
-  const [kurariExRaceRiskStatus, setKurariExRaceRiskStatus] =
-    useState<"loading" | "ready" | "error">("loading");
-  const [kurariExSourceFreshness, setKurariExSourceFreshness] =
-    useState<KurariExSourceFreshnessSummary | null>(null);
-  const [kurariExHistoricalTrend, setKurariExHistoricalTrend] =
-    useState<KurariExTrifectaTrendV1 | null>(null);
-  const [kurariExFailureGuidance, setKurariExFailureGuidance] =
-    useState<KurariExPredictionFailureGuidanceArtifact | null>(null);
-  const [kurariExFailureGuidanceStatus, setKurariExFailureGuidanceStatus] =
-    useState<"loading" | "ready" | "error">("loading");
+
   const [predictionRegistrationIdentityCandidates, setPredictionRegistrationIdentityCandidates] = useState<PredictionRegistrationIdentityCandidate[]>([]);
-  const [kurariExRiderExactCacheVersion, setKurariExRiderExactCacheVersion] = useState(0);
-  const [selectedKurariExRiderStatus, setSelectedKurariExRiderStatus] = useState<"idle" | "loading" | "ready" | "missing" | "error">("loading");
-  const [predictionBatchKurariExRiderStatus, setPredictionBatchKurariExRiderStatus] = useState<"idle" | "loading" | "ready" | "missing" | "error">("loading");
-  const [kurariExMatchupExactIndex, setKurariExMatchupExactIndex] = useState<KurariExMatchupExactIndex | null>(null);
-  const [kurariExMatchupExactIndexStatus, setKurariExMatchupExactIndexStatus] = useState<"loading" | "ready" | "error">("loading");
-  const [kurariExMatchupExactCacheVersion, setKurariExMatchupExactCacheVersion] = useState(0);
-  const [selectedKurariExMatchupStatus, setSelectedKurariExMatchupStatus] = useState<"idle" | "loading" | "ready" | "missing" | "error">("loading");
-  const [kurariExVenueCache, setKurariExVenueCache] = useState<Record<string, KurariExVenueBundle>>({});
-  const [kurariExVenueStatus, setKurariExVenueStatus] = useState<Record<string, "loading" | "ready" | "missing" | "error">>({});
-  const [kurariExExactVenueCache, setKurariExExactVenueCache] = useState<Record<string, KurariExVenueExact>>({});
-  const [kurariExExactVenueStatus, setKurariExExactVenueStatus] = useState<Record<string, "loading" | "ready" | "missing" | "error">>({});
-  const kurariExVenueCacheRef = useRef<Record<string, KurariExVenueBundle>>({});
-  const kurariExVenueLoadingRef = useRef<Set<string>>(new Set());
-  const kurariExExactVenueCacheRef = useRef<Record<string, KurariExVenueExact>>({});
-  const kurariExExactVenueLoadingRef = useRef<Set<string>>(new Set());
-  const kurariExRiderExactCacheRef = useRef<Map<string, KurariExRiderExact>>(new Map());
-  const kurariExRiderExactLoadingRef = useRef<Map<string, Promise<KurariExRiderExact>>>(new Map());
-  const kurariExMatchupExactCacheRef = useRef<Map<string, KurariExMatchupExact>>(new Map());
-  const kurariExMatchupExactLoadingRef = useRef<Map<string, Promise<KurariExMatchupExact>>>(new Map());
+
   const hitNotificationLookup = useMemo(
     () => buildHitNotificationLookup(predictionFeed, savedPredictionSlots, savedPredictionResults),
     [predictionFeed, savedPredictionSlots, savedPredictionResults]
@@ -9634,113 +9780,14 @@ useEffect(() => {
 
   useEffect(() => {
     let isActive = true;
-
-    getActiveMonthlyReview()
-      .then(({ item, digest }) => {
-        if (!isActive) return;
-        setMonthlyReviewItem(item);
-        setMonthlyReviewDigest(digest);
-        setMonthlyReviewStatus(item && digest ? "ready" : "missing");
-      })
-      .catch(() => {
-        if (!isActive) return;
-        setMonthlyReviewItem(null);
-        setMonthlyReviewDigest(null);
-        setMonthlyReviewStatus("error");
-      });
-
-    return () => {
-      isActive = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let isActive = true;
-    loadKurariExExactIndex()
-      .then((index) => {
-        if (!isActive) return;
-        setKurariExExactIndex(index);
-        setKurariExExactIndexStatus("ready");
-      })
-      .catch(() => {
-        if (!isActive) return;
-        setKurariExExactIndex(null);
-        setKurariExExactIndexStatus("error");
-      });
-    return () => {
-      isActive = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let isActive = true;
     loadKurariExRiderExactIndex()
       .then((index) => {
         if (!isActive) return;
         setKurariExRiderExactIndex(index);
-        setKurariExRiderExactIndexStatus("ready");
       })
       .catch(() => {
         if (!isActive) return;
         setKurariExRiderExactIndex(null);
-        setKurariExRiderExactIndexStatus("error");
-      });
-    return () => {
-      isActive = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let isActive = true;
-    loadKurariExRaceRiskIndex()
-      .then((artifact) => {
-        if (!isActive) return;
-        setKurariExRaceRisk(artifact);
-        setKurariExRaceRiskStatus("ready");
-      })
-      .catch(() => {
-        if (!isActive) return;
-        setKurariExRaceRisk(null);
-        setKurariExRaceRiskStatus("error");
-      });
-    return () => {
-      isActive = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let isActive = true;
-    Promise.all([
-      loadKurariExSourceFreshnessSummary(),
-      loadKurariExHistoricalTrifectaTrendV1(),
-    ])
-      .then(([freshness, trend]) => {
-        if (!isActive) return;
-        setKurariExSourceFreshness(freshness);
-        setKurariExHistoricalTrend(trend);
-      })
-      .catch(() => {
-        if (!isActive) return;
-        setKurariExSourceFreshness(null);
-        setKurariExHistoricalTrend(null);
-      });
-    return () => {
-      isActive = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let isActive = true;
-    loadKurariExPredictionFailureGuidanceIndex()
-      .then((artifact) => {
-        if (!isActive) return;
-        setKurariExFailureGuidance(artifact);
-        setKurariExFailureGuidanceStatus("ready");
-      })
-      .catch(() => {
-        if (!isActive) return;
-        setKurariExFailureGuidance(null);
-        setKurariExFailureGuidanceStatus("error");
       });
     return () => {
       isActive = false;
@@ -9818,42 +9865,6 @@ useEffect(() => {
       }
     };
     loadRegistrationIdentityCandidates();
-    return () => {
-      isActive = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let isActive = true;
-    loadKurariExMatchupExactIndex()
-      .then((index) => {
-        if (!isActive) return;
-        setKurariExMatchupExactIndex(index);
-        setKurariExMatchupExactIndexStatus("ready");
-      })
-      .catch(() => {
-        if (!isActive) return;
-        setKurariExMatchupExactIndex(null);
-        setKurariExMatchupExactIndexStatus("error");
-      });
-    return () => {
-      isActive = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let isActive = true;
-    loadKurariExIndex()
-      .then((index) => {
-        if (!isActive) return;
-        setKurariExIndex(index);
-        setKurariExIndexStatus("ready");
-      })
-      .catch(() => {
-        if (!isActive) return;
-        setKurariExIndex(null);
-        setKurariExIndexStatus("error");
-      });
     return () => {
       isActive = false;
     };
@@ -10124,83 +10135,6 @@ if (!nextSlots[currentKey] && nextSlots[legacyKey]) {
     [selectedVenue, selectedRaceNo]
   );
 
-  const selectedKurariExEntry = useMemo(
-    () => kurariExIndex && selectedVenue
-      ? findKurariExVenueEntryByVenueName(kurariExIndex, selectedVenue.venue, selectedVenue.slug)
-      : null,
-    [kurariExIndex, selectedVenue],
-  );
-  const selectedKurariExExactEntry = useMemo(
-    () => kurariExExactIndex && selectedVenue
-      ? findKurariExExactVenueEntryByVenueName(kurariExExactIndex, selectedVenue.venue, selectedVenue.slug)
-      : null,
-    [kurariExExactIndex, selectedVenue],
-  );
-
-  useEffect(() => {
-    if (!selectedVenue || kurariExIndexStatus !== "ready") return;
-    const venueNameKey = normalizePredictionVenueName(selectedVenue.venue);
-    if (!selectedKurariExEntry) {
-      setKurariExVenueStatus((current) => ({ ...current, [venueNameKey]: "missing" }));
-      return;
-    }
-    const venueKey = selectedKurariExEntry.venueKey;
-    if (kurariExVenueCacheRef.current[venueKey] || kurariExVenueLoadingRef.current.has(venueKey)) return;
-
-    let isActive = true;
-    kurariExVenueLoadingRef.current.add(venueKey);
-    setKurariExVenueStatus((current) => ({ ...current, [venueKey]: "loading" }));
-    loadKurariExVenueBundle(selectedKurariExEntry)
-      .then((bundle) => {
-        if (!isActive) return;
-        kurariExVenueCacheRef.current = { ...kurariExVenueCacheRef.current, [venueKey]: bundle };
-        setKurariExVenueCache((current) => ({ ...current, [venueKey]: bundle }));
-        setKurariExVenueStatus((current) => ({ ...current, [venueKey]: "ready" }));
-      })
-      .catch(() => {
-        if (!isActive) return;
-        setKurariExVenueStatus((current) => ({ ...current, [venueKey]: "error" }));
-      })
-      .finally(() => {
-        kurariExVenueLoadingRef.current.delete(venueKey);
-      });
-    return () => {
-      isActive = false;
-    };
-  }, [kurariExIndexStatus, selectedKurariExEntry, selectedVenue]);
-
-  useEffect(() => {
-    if (!selectedVenue || kurariExExactIndexStatus !== "ready") return;
-    const venueNameKey = normalizePredictionVenueName(selectedVenue.venue);
-    if (!selectedKurariExExactEntry) {
-      setKurariExExactVenueStatus((current) => ({ ...current, [venueNameKey]: "missing" }));
-      return;
-    }
-    const venueKey = selectedKurariExExactEntry.venueKey;
-    if (kurariExExactVenueCacheRef.current[venueKey] || kurariExExactVenueLoadingRef.current.has(venueKey)) return;
-
-    let isActive = true;
-    kurariExExactVenueLoadingRef.current.add(venueKey);
-    setKurariExExactVenueStatus((current) => ({ ...current, [venueKey]: "loading" }));
-    loadKurariExVenueExact(selectedKurariExExactEntry)
-      .then((exact) => {
-        if (!isActive) return;
-        kurariExExactVenueCacheRef.current = { ...kurariExExactVenueCacheRef.current, [venueKey]: exact };
-        setKurariExExactVenueCache((current) => ({ ...current, [venueKey]: exact }));
-        setKurariExExactVenueStatus((current) => ({ ...current, [venueKey]: "ready" }));
-      })
-      .catch(() => {
-        if (!isActive) return;
-        setKurariExExactVenueStatus((current) => ({ ...current, [venueKey]: "error" }));
-      })
-      .finally(() => {
-        kurariExExactVenueLoadingRef.current.delete(venueKey);
-      });
-    return () => {
-      isActive = false;
-    };
-  }, [kurariExExactIndexStatus, selectedKurariExExactEntry, selectedVenue]);
-
   useEffect(() => {
     if (!selectedVenue) return;
     const summaryKey = normalizePredictionVenueName(selectedVenue.venue);
@@ -10349,8 +10283,6 @@ if (!nextSlots[currentKey] && nextSlots[legacyKey]) {
     ? weatherStatusByVenue[selectedVenue.venue] || (weatherLoadingVenue === selectedVenue.venue ? "取得中" : "天気情報なし")
     : "天気情報なし";
 
-  
-
   const lineupDisplay = buildPredictionLineupDisplay(selectedRace);
   const leadLabel = compactPredictionGuideText(selectedRace?.lead ?? "") || "未取得";
   const venueMemoLabel = useMemo(() => {
@@ -10410,6 +10342,10 @@ if (!nextSlots[currentKey] && nextSlots[legacyKey]) {
     () => buildPredictionSlotRaceKey(predictionFeed?.date ?? TODAY, selectedVenue, selectedRace),
     [predictionFeed?.date, selectedRace, selectedVenue]
   );
+  const selectedPredictionSaveBlocked = (() => {
+    try { return readPredictionSaveGuards(window.localStorage).pending.has(selectedPredictionSlotRaceKey); }
+    catch { return false; }
+  })();
   const selectedPredictionSlotLookup = useMemo(
     () => findPredictionSlotRecord(savedPredictionSlots, predictionFeed?.date ?? TODAY, selectedVenue, selectedRace),
     [savedPredictionSlots, predictionFeed?.date, selectedVenue, selectedRace]
@@ -10483,6 +10419,12 @@ const resolvedPredictionSourceText = useMemo(
   useEffect(() => {
     const savedText = selectedPredictionSlotLookup.record?.predictionText ?? "";
     const { text, raceKey } = draftStateRef.current;
+    try {
+      if (raceKey === selectedPredictionSlotRaceKey && text.trim()
+        && readPredictionSaveGuards(window.localStorage).pending.has(raceKey)) return;
+    } catch { /* Retain the draft when the source storage cannot be read. */
+      if (raceKey === selectedPredictionSlotRaceKey && text.trim()) return;
+    }
     if (raceKey === selectedPredictionSlotRaceKey && text.trim() && text !== savedText
       && draftOperationalDateRef.current !== getJstOperationalDate()) return;
     try {
@@ -10654,233 +10596,6 @@ if (
     ],
     [kurariExRiderExactIndex, predictionRegistrationIdentityCandidates],
   );
-  const selectedKurariExRiderMatches = useMemo(
-    () => kurariExRiderExactIndex
-      ? matchKurariExRidersForRace(
-          kurariExRiderExactIndex,
-          selectedPredictionMaterialRiders.map((rider) => ({
-            carNo: rider.carNo,
-            name: rider.name,
-            fullName: rider.fullName,
-            registrationNo: getPredictionRiderRegistrationNo(rider),
-          })),
-        )
-      : [],
-    [kurariExRiderExactIndex, selectedPredictionMaterialRiders],
-  );
-
-  useEffect(() => {
-    if (
-      selectedPredictionMaterialVenue &&
-      selectedPredictionMaterialRace &&
-      isPredictionRaceExcludedByOperation(selectedPredictionMaterialVenue, selectedPredictionMaterialRace)
-    ) {
-      setSelectedKurariExRiderStatus("idle");
-      return;
-    }
-    if (kurariExRiderExactIndexStatus === "loading") {
-      setSelectedKurariExRiderStatus("loading");
-      return;
-    }
-    if (kurariExRiderExactIndexStatus === "error") {
-      setSelectedKurariExRiderStatus("error");
-      return;
-    }
-    if (selectedKurariExRiderMatches.length === 0) {
-      setSelectedKurariExRiderStatus("missing");
-      return;
-    }
-
-    let isActive = true;
-    setSelectedKurariExRiderStatus("loading");
-    const loadMatchedRiders = async () => {
-      try {
-        await Promise.all(selectedKurariExRiderMatches.map(async (match) => {
-          if (kurariExRiderExactCacheRef.current.has(match.registrationNo)) return;
-          let pending = kurariExRiderExactLoadingRef.current.get(match.registrationNo);
-          if (!pending) {
-            pending = loadKurariExRiderExactByFile(match.indexItem.file);
-            kurariExRiderExactLoadingRef.current.set(match.registrationNo, pending);
-          }
-          try {
-            const exact = await pending;
-            kurariExRiderExactCacheRef.current.set(match.registrationNo, exact);
-          } finally {
-            kurariExRiderExactLoadingRef.current.delete(match.registrationNo);
-          }
-        }));
-        if (!isActive) return;
-        setKurariExRiderExactCacheVersion((current) => current + 1);
-        setSelectedKurariExRiderStatus("ready");
-      } catch {
-        if (!isActive) return;
-        setSelectedKurariExRiderStatus("error");
-      }
-    };
-
-    loadMatchedRiders();
-    return () => {
-      isActive = false;
-    };
-  }, [
-    kurariExRiderExactIndexStatus,
-    selectedKurariExRiderMatches,
-    selectedPredictionMaterialRace,
-    selectedPredictionMaterialVenue,
-  ]);
-
-  const selectedVenueKurariExRiderMatches = useMemo(() => {
-    if (!kurariExRiderExactIndex || !selectedPredictionMaterialVenue) return [];
-    const byRegistrationNo = new Map<string, ReturnType<typeof matchKurariExRidersForRace>[number]>();
-    for (const race of selectedPredictionMaterialVenue.races) {
-      const riders = getPredictionMaterialRidersForKeirinRace(race, selectedPredictionMaterialVenue);
-      const matches = matchKurariExRidersForRace(
-        kurariExRiderExactIndex,
-        riders.map((rider) => ({
-          carNo: rider.carNo,
-          name: rider.name,
-          fullName: rider.fullName,
-          registrationNo: getPredictionRiderRegistrationNo(rider),
-        })),
-      );
-      for (const match of matches) {
-        if (match.matchMethod === "registrationNo" && !byRegistrationNo.has(match.registrationNo)) {
-          byRegistrationNo.set(match.registrationNo, match);
-        }
-      }
-    }
-    return [...byRegistrationNo.values()];
-  }, [kurariExRiderExactIndex, selectedPredictionMaterialVenue]);
-
-  useEffect(() => {
-    if (!selectedPredictionMaterialVenue) {
-      setPredictionBatchKurariExRiderStatus("idle");
-      return;
-    }
-    if (kurariExRiderExactIndexStatus === "loading") {
-      setPredictionBatchKurariExRiderStatus("loading");
-      return;
-    }
-    if (kurariExRiderExactIndexStatus === "error") {
-      setPredictionBatchKurariExRiderStatus("error");
-      return;
-    }
-    if (selectedVenueKurariExRiderMatches.length === 0) {
-      setPredictionBatchKurariExRiderStatus("missing");
-      return;
-    }
-
-    let isActive = true;
-    setPredictionBatchKurariExRiderStatus("loading");
-    const loadVenueRiders = async () => {
-      try {
-        await Promise.all(selectedVenueKurariExRiderMatches.map(async (match) => {
-          if (kurariExRiderExactCacheRef.current.has(match.registrationNo)) return;
-          let pending = kurariExRiderExactLoadingRef.current.get(match.registrationNo);
-          if (!pending) {
-            pending = loadKurariExRiderExactByFile(match.indexItem.file);
-            kurariExRiderExactLoadingRef.current.set(match.registrationNo, pending);
-          }
-          try {
-            const exact = await pending;
-            kurariExRiderExactCacheRef.current.set(match.registrationNo, exact);
-          } finally {
-            kurariExRiderExactLoadingRef.current.delete(match.registrationNo);
-          }
-        }));
-        if (!isActive) return;
-        setKurariExRiderExactCacheVersion((current) => current + 1);
-        setPredictionBatchKurariExRiderStatus("ready");
-      } catch {
-        if (!isActive) return;
-        setPredictionBatchKurariExRiderStatus("error");
-      }
-    };
-
-    void loadVenueRiders();
-    return () => {
-      isActive = false;
-    };
-  }, [
-    kurariExRiderExactIndexStatus,
-    selectedPredictionMaterialVenue,
-    selectedVenueKurariExRiderMatches,
-  ]);
-
-  const selectedKurariExMatchupMatches = useMemo(
-    () => kurariExMatchupExactIndex
-      ? matchKurariExMatchupsForRace(
-          kurariExMatchupExactIndex,
-          selectedPredictionMaterialRiders.map((rider) => ({
-            carNo: rider.carNo,
-            name: rider.name,
-            fullName: rider.fullName,
-            registrationNo: getPredictionRiderRegistrationNo(rider),
-          })),
-        )
-      : [],
-    [kurariExMatchupExactIndex, selectedPredictionMaterialRiders],
-  );
-
-  useEffect(() => {
-    if (
-      selectedPredictionMaterialVenue &&
-      selectedPredictionMaterialRace &&
-      isPredictionRaceExcludedByOperation(selectedPredictionMaterialVenue, selectedPredictionMaterialRace)
-    ) {
-      setSelectedKurariExMatchupStatus("idle");
-      return;
-    }
-    if (kurariExMatchupExactIndexStatus === "loading") {
-      setSelectedKurariExMatchupStatus("loading");
-      return;
-    }
-    if (kurariExMatchupExactIndexStatus === "error") {
-      setSelectedKurariExMatchupStatus("error");
-      return;
-    }
-    if (selectedKurariExMatchupMatches.length < 2) {
-      setSelectedKurariExMatchupStatus("missing");
-      return;
-    }
-
-    let isActive = true;
-    setSelectedKurariExMatchupStatus("loading");
-    const loadMatchedMatchups = async () => {
-      try {
-        await Promise.all(selectedKurariExMatchupMatches.map(async (match) => {
-          if (kurariExMatchupExactCacheRef.current.has(match.registrationNo)) return;
-          let pending = kurariExMatchupExactLoadingRef.current.get(match.registrationNo);
-          if (!pending) {
-            pending = loadKurariExMatchupExactByFile(match.indexItem.file);
-            kurariExMatchupExactLoadingRef.current.set(match.registrationNo, pending);
-          }
-          try {
-            const exact = await pending;
-            kurariExMatchupExactCacheRef.current.set(match.registrationNo, exact);
-          } finally {
-            kurariExMatchupExactLoadingRef.current.delete(match.registrationNo);
-          }
-        }));
-        if (!isActive) return;
-        setKurariExMatchupExactCacheVersion((current) => current + 1);
-        setSelectedKurariExMatchupStatus("ready");
-      } catch {
-        if (!isActive) return;
-        setSelectedKurariExMatchupStatus("error");
-      }
-    };
-
-    loadMatchedMatchups();
-    return () => {
-      isActive = false;
-    };
-  }, [
-    kurariExMatchupExactIndexStatus,
-    selectedKurariExMatchupMatches,
-    selectedPredictionMaterialRace,
-    selectedPredictionMaterialVenue,
-  ]);
 
   const selectedPredictionRiderContexts = useMemo<PredictionExportRiderContext[]>(() => {
     const nameIndex = new Map<string, PlayerIndexItem[]>();
@@ -10995,100 +10710,7 @@ if (
     () => buildPredictionMemoExport(selectedPredictionMaterialRace ?? { raceNo: 0 }, predictionMemo),
     [predictionMemo, selectedPredictionMaterialRace]
   );
-  const selectedPredictionMonthlyGuidanceText = useMemo(
-    () => buildMonthlyPredictionGuidance({
-      digest: monthlyReviewDigest,
-      raceTitle: selectedPredictionMaterialRace?.title || selectedPredictionMaterialRace?.sourceNote || "",
-      gradeLabel: selectedVenueGradeLabel,
-      lineup: buildPredictionLineupDisplay(selectedPredictionMaterialRace),
-      isCancelled: Boolean(selectedPredictionMaterialVenue && selectedPredictionMaterialRace && isPredictionRaceExcludedByOperation(selectedPredictionMaterialVenue, selectedPredictionMaterialRace)),
-      hasVenueMaster: selectedVenueSummary.masterDigest?.source === "bank-master",
-      hasReviewSummary: selectedVenueSummary.reviewSummaryDigest?.source === "review-summary",
-      hasRegisteredRiderMemo: selectedPredictionLinkedPlayerContexts.length > 0,
-    }),
-    [monthlyReviewDigest, selectedPredictionLinkedPlayerContexts.length, selectedPredictionMaterialRace, selectedPredictionMaterialVenue, selectedVenueGradeLabel, selectedVenueSummary.masterDigest?.source, selectedVenueSummary.reviewSummaryDigest?.source]
-  );
-  const selectedKurariExRiderEntries = useMemo(() => {
-    void kurariExRiderExactCacheVersion;
-    return selectedKurariExRiderMatches.flatMap((match) => {
-      const exact = kurariExRiderExactCacheRef.current.get(match.registrationNo);
-      return exact ? [{ ...match, exact }] : [];
-    });
-  }, [kurariExRiderExactCacheVersion, selectedKurariExRiderMatches]);
-  const selectedKurariExRiderMaterial = useMemo(() => {
-    if (selectedKurariExRiderStatus === "idle" || selectedKurariExRiderStatus === "loading") {
-      return { text: "", reflectedCount: 0 };
-    }
-    const lineupGroups = buildPredictionLineupGroups(selectedPredictionMaterialRace);
-    const allowRole = lineupGroups.length > 0
-      && !isPredictionGirlsRace(selectedPredictionMaterialRace)
-      && detectPredictionRookieRaceCategory(selectedPredictionMaterialRace) === null;
-    return buildKurariExRiderPredictionMaterial(
-      selectedKurariExRiderEntries,
-      {
-        venueKey: selectedPredictionMaterialVenue?.slug,
-        venueName: selectedPredictionMaterialVenue?.venue,
-        riders: selectedPredictionMaterialRiders.map((rider) => ({
-          carNo: rider.carNo,
-          name: rider.name,
-          fullName: rider.fullName,
-          registrationNo: getPredictionRiderRegistrationNo(rider),
-        })),
-        timeslot: selectedPredictionMaterialVenue
-          ? getPredictionSessionGroupKey(selectedPredictionMaterialVenue)
-          : undefined,
-        raceTitle: selectedPredictionMaterialRace?.title,
-        isGirls: selectedPredictionMaterialRace?.isGirls,
-        lineupGroups,
-        allowRole,
-        totalRiderCount: selectedPredictionMaterialRiders.length,
-      },
-      selectedKurariExRiderStatus === "ready"
-        ? "ready"
-        : selectedKurariExRiderStatus === "missing"
-          ? "missing"
-          : "error",
-    );
-  }, [
-    selectedKurariExRiderEntries,
-    selectedKurariExRiderStatus,
-    selectedPredictionMaterialRace,
-    selectedPredictionMaterialRiders,
-    selectedPredictionMaterialVenue,
-  ]);
-  const selectedKurariExVenueSuitabilityMaterial = useMemo(() => {
-    if (selectedKurariExRiderStatus === "idle" || selectedKurariExRiderStatus === "loading") return "";
-    return buildKurariExRiderVenueSuitabilityMaterial(
-      selectedKurariExRiderEntries,
-      {
-        venueKey: selectedPredictionMaterialVenue?.slug,
-        venueName: selectedPredictionMaterialVenue?.venue,
-        riders: selectedPredictionMaterialRiders.map((rider) => ({
-          carNo: rider.carNo,
-          name: rider.name,
-          fullName: rider.fullName,
-          registrationNo: getPredictionRiderRegistrationNo(rider),
-        })),
-      },
-      selectedKurariExRiderStatus === "ready"
-        ? "ready"
-        : selectedKurariExRiderStatus === "missing"
-          ? "missing"
-          : "error",
-    ).text;
-  }, [
-    selectedKurariExRiderEntries,
-    selectedKurariExRiderStatus,
-    selectedPredictionMaterialRiders,
-    selectedPredictionMaterialVenue,
-  ]);
-  const selectedKurariExPlayerMaterialText = useMemo(
-    () => [selectedKurariExRiderMaterial.text, selectedKurariExVenueSuitabilityMaterial]
-      .map((section) => section.trim())
-      .filter(Boolean)
-      .join("\n\n"),
-    [selectedKurariExRiderMaterial.text, selectedKurariExVenueSuitabilityMaterial],
-  );
+
   const selectedPredictionMaterialRegistrationCandidates = useMemo<
     PredictionRegistrationIdentityCandidate[]
   >(
@@ -11114,566 +10736,13 @@ if (
           fuzzyMatched: false,
         }];
       }),
-      ...selectedKurariExRiderEntries.flatMap((entry) => {
-        if (!selectedKurariExRiderMaterial.text.includes(entry.registrationNo)) {
-          return [];
-        }
-        return [{
-          carNo: entry.carNo,
-          registrationNo: entry.registrationNo,
-          playerName: entry.riderName || entry.exact.name,
-          prefecture: entry.indexItem.prefecture,
-          term: null,
-          className: entry.indexItem.class,
-          source: "material-player-exact-detail" as const,
-          ambiguous: false,
-          sameNameCandidate: false,
-          fuzzyMatched: false,
-        }];
-      }),
     ],
     [
-      selectedKurariExRiderEntries,
-      selectedKurariExRiderMaterial.text,
-      selectedPredictionPlayerCardInsightText,
-      selectedPredictionRiderContexts,
-    ],
-  );
-  const selectedKurariExConditionBankLength = useMemo(() => {
-    const candidates = [
-      selectedVenueSummary.bankLength,
-      ...selectedPredictionMaterialRiders.map((rider) => rider.sameTrackYearlyStats?.trackLength ?? ""),
-    ]
-      .map((value) => String(value ?? "").normalize("NFKC").match(/(?:^|\D)(333|400|500)\s*m?(?:\D|$)/iu)?.[1] ?? "")
-      .filter(Boolean)
-      .map(Number);
-    const unique = Array.from(new Set(candidates));
-    return unique.length === 1 ? unique[0] : null;
-  }, [selectedPredictionMaterialRiders, selectedVenueSummary.bankLength]);
-  const selectedKurariExConditionGrade = useMemo(() => {
-    const normalized = normalizePredictionGradeForBadge(selectedPredictionMaterialVenue?.grade);
-    const label = formatPredictionGradeBadgeLabel(normalized);
-    return label === "G3" || label === "F1" || label === "F2" ? label : null;
-  }, [selectedPredictionMaterialVenue?.grade]);
-  const selectedKurariExConditionMaterial = useMemo(
-    () => buildKurariExConditionMaterial(
-      selectedKurariExRiderEntries,
-      {
-        bankLength: selectedKurariExConditionBankLength,
-        timeslot: selectedPredictionMaterialVenue
-          ? getPredictionSessionGroupKey(selectedPredictionMaterialVenue)
-          : null,
-        grade: selectedKurariExConditionGrade,
-        raceTitle: [
-          selectedPredictionMaterialRace?.title,
-          selectedPredictionMaterialRace?.sourceNote,
-        ].filter(Boolean).join(" "),
-      },
-    ),
-    [
-      selectedKurariExConditionBankLength,
-      selectedKurariExConditionGrade,
-      selectedKurariExRiderEntries,
-      selectedPredictionMaterialRace,
-      selectedPredictionMaterialVenue,
-    ],
-  );
-  const selectedKurariExMatchupEntries = useMemo(() => {
-    void kurariExMatchupExactCacheVersion;
-    return selectedKurariExMatchupMatches.flatMap((match) => {
-      const exact = kurariExMatchupExactCacheRef.current.get(match.registrationNo);
-      return exact ? [{ ...match, exact }] : [];
-    });
-  }, [kurariExMatchupExactCacheVersion, selectedKurariExMatchupMatches]);
-
-  const selectedKurariExMatchupMaterial = useMemo(() => {
-    if (selectedKurariExMatchupStatus === "idle" || selectedKurariExMatchupStatus === "loading") {
-      return { text: "", reflectedCount: 0 };
-    }
-    return buildKurariExMatchupPredictionMaterial(
-      selectedKurariExMatchupEntries,
-      selectedKurariExMatchupStatus === "ready"
-        ? "ready"
-        : selectedKurariExMatchupStatus === "missing"
-          ? "missing"
-          : "error",
-    );
-  }, [
-    selectedKurariExMatchupEntries,
-    selectedKurariExMatchupStatus,
-  ]);
-
-  const selectedKurariExReflectionSummary = useMemo(() => {
-    const practicalCount = selectedKurariExRiderEntries.filter(
-      (entry) =>
-        entry.exact.quality !== "identity-only" &&
-        entry.exact.coverage.confirmedStartCount >= 5,
-    ).length;
-
-    return {
-      totalRiderCount: selectedPredictionMaterialRiders.length,
-      matchedRiderCount: selectedKurariExRiderMatches.length,
-      practicalCount,
-      lowSampleCount: selectedKurariExRiderEntries.filter(
-        (entry) => entry.exact.quality === "low-sample",
-      ).length,
-      identityOnlyCount: selectedKurariExRiderEntries.filter(
-        (entry) => entry.exact.quality === "identity-only",
-      ).length,
-      matchupReflectedCount: selectedKurariExMatchupMaterial.reflectedCount,
-    };
-  }, [
-    selectedKurariExMatchupMaterial.reflectedCount,
-    selectedKurariExRiderEntries,
-    selectedKurariExRiderMatches.length,
-    selectedPredictionMaterialRiders.length,
-  ]);
-
-  const selectedKurariExLinkAudit = useMemo(() => {
-    const matchedCarNumbers = new Set(
-      selectedKurariExRiderMatches.map((match) => String(match.carNo)),
-    );
-    const unresolvedRiders = selectedPredictionMaterialRiders
-      .filter((rider) => !matchedCarNumbers.has(String(rider.carNo)))
-      .map((rider) => `${rider.carNo}番 ${rider.fullName || rider.name || "選手名未取得"}`);
-
-    return {
-      registrationMatchCount: selectedKurariExRiderMatches.filter(
-        (match) => match.matchMethod === "registrationNo",
-      ).length,
-      nameMatchCount: selectedKurariExRiderMatches.filter(
-        (match) => match.matchMethod === "name",
-      ).length,
-      unresolvedCount: unresolvedRiders.length,
-      unresolvedRiders,
-      ambiguousStatus: "unavailable" as const,
-    };
-  }, [selectedKurariExRiderMatches, selectedPredictionMaterialRiders]);
-
-  const selectedKurariExRoleMaterial = useMemo(() => {
-    const heading = "【KURARI EX ライン役割メモ】";
-    const rawGroups = buildPredictionLineupGroups(selectedPredictionMaterialRace);
-    const riderByCarNo = new Map(
-      selectedPredictionMaterialRiders.map((rider) => [String(rider.carNo), rider]),
-    );
-    const exactEntryByCarNo = new Map(
-      selectedKurariExRiderEntries.map((entry) => [String(entry.carNo), entry]),
-    );
-    const groups = rawGroups.map((group) =>
-      group
-        .split("-")
-        .map((value) => value.replace(/\D/gu, ""))
-        .filter(Boolean),
-    );
-    const lineupCarNumbers = groups.flat();
-    const lineupIsSafe =
-      groups.length > 0 && !isPredictionGirlsRace(selectedPredictionMaterialRace) &&
-      lineupCarNumbers.length > 0 &&
-      lineupCarNumbers.every((carNo) => riderByCarNo.has(carNo)) &&
-      new Set(lineupCarNumbers).size === lineupCarNumbers.length;
-
-    if (!lineupIsSafe) {
-      return {
-        text: [
-          heading,
-          "- 並び未取得、または車番を安全に解釈できないため、役割別判定は行いません。",
-          "- 選手EX・MATCHUP EXは参考素材として扱い、KDreams並び確認後に判断してください。",
-        ].join("\n"),
-        ready: false,
-        lineHeadCount: 0,
-        lineSecondCount: 0,
-        lineThirdOrLaterCount: 0,
-        soloCount: 0,
-      };
-    }
-
-    type RoleKey = "lineHead" | "lineSecond" | "lineThirdOrLater" | "solo";
-    const roleAssignments: Array<{
-      carNo: string;
-      role: RoleKey;
-      roleIndex: "front" | "bante" | "third" | "single" | null;
-    }> = [];
-
-    groups.forEach((group) => {
-      if (group.length === 1) {
-        roleAssignments.push({ carNo: group[0], role: "solo", roleIndex: "single" });
-        return;
-      }
-      group.forEach((carNo, index) => {
-        if (index === 0) {
-          roleAssignments.push({ carNo, role: "lineHead", roleIndex: "front" });
-        } else if (index === 1) {
-          roleAssignments.push({ carNo, role: "lineSecond", roleIndex: "bante" });
-        } else {
-          roleAssignments.push({
-            carNo,
-            role: "lineThirdOrLater",
-            roleIndex: index === 2 ? "third" : null,
-          });
-        }
-      });
-    });
-
-    const roleLabels: Record<RoleKey, string> = {
-      lineHead: "先行役",
-      lineSecond: "番手",
-      lineThirdOrLater: "3番手以降",
-      solo: "単騎",
-    };
-    const roleGuidance: Record<RoleKey, string> = {
-      lineHead: "逃げ・捲り系の会場EXと今回役割成績を確認",
-      lineSecond: "差し・同ラインワンツー系の会場EXを確認し、番手差し候補を検討",
-      lineThirdOrLater: "同ラインスリーと3着絡みを確認し、3連単3着保護を検討",
-      solo: "単騎3着・別線3着・捲り系を参考扱い。展開依存が強いため過信しない",
-    };
-    const assignmentsByRole = (Object.keys(roleLabels) as RoleKey[]).reduce(
-      (map, role) => {
-        map[role] = roleAssignments.filter((assignment) => assignment.role === role).slice(0, 5);
-        return map;
-      },
-      {
-        lineHead: [],
-        lineSecond: [],
-        lineThirdOrLater: [],
-        solo: [],
-      } as Record<RoleKey, typeof roleAssignments>,
-    );
-    const formatRiderLabel = (carNo: string) => {
-      const rider = riderByCarNo.get(carNo);
-      return `${carNo}番 ${rider?.fullName || rider?.name || "選手名未取得"}`;
-    };
-    const buildRoleLine = (assignment: (typeof roleAssignments)[number]) => {
-      const riderLabel = formatRiderLabel(assignment.carNo);
-      const entry = exactEntryByCarNo.get(assignment.carNo);
-      if (!entry) {
-        return `- ${riderLabel}: 選手EX未反映。${roleGuidance[assignment.role]}。買い目根拠には固定しない`;
-      }
-      if (entry.exact.quality === "identity-only") {
-        return `- ${riderLabel}: 素材蓄積中。役割は${roleLabels[assignment.role]}だが、識別情報のみのため買い目根拠には固定しない`;
-      }
-
-      const aggregate = assignment.roleIndex
-        ? entry.exact.byRole?.[assignment.roleIndex] ?? null
-        : null;
-      const aggregateParts = aggregate
-        ? [
-            aggregate.starts != null ? `役割実績${aggregate.starts}走` : "",
-            aggregate.top3Rate?.rate != null ? `3着以内率${aggregate.top3Rate.rate.toFixed(1)}%` : "",
-          ].filter(Boolean)
-        : [];
-      const sampleCaution =
-        entry.exact.quality === "low-sample" ||
-        entry.exact.coverage.confirmedStartCount < 5
-          ? "。LOW SAMPLE・母数少のため参考扱い"
-          : "";
-      const aggregateText = aggregateParts.length
-        ? `。${aggregateParts.join(" / ")}`
-        : "。役割別実績は未蓄積";
-      return `- ${riderLabel}: ${roleGuidance[assignment.role]}${aggregateText}${sampleCaution}`;
-    };
-    const roleSummaryLines = (Object.keys(roleLabels) as RoleKey[]).map((role) => {
-      const labels = assignmentsByRole[role].map((assignment) => formatRiderLabel(assignment.carNo));
-      return `- ${roleLabels[role]}: ${labels.length ? labels.join(" / ") : "該当なし"}`;
-    });
-    const roleDetailLines = (Object.keys(roleLabels) as RoleKey[]).flatMap((role) => [
-      "",
-      `■ ${roleLabels[role]}チェック`,
-      ...(assignmentsByRole[role].length
-        ? assignmentsByRole[role].map(buildRoleLine)
-        : ["- 該当なし"]),
-    ]);
-    const unmatchedLineupRiders = selectedPredictionMaterialRiders
-      .filter((rider) => !lineupCarNumbers.includes(String(rider.carNo)))
-      .map((rider) => `${rider.carNo}番 ${rider.fullName || rider.name || "選手名未取得"}`);
-
-    return {
-      text: [
-        heading,
-        `- 並び: ${groups.map((group) => group.join("-")).join(" / ")}`,
-        ...roleSummaryLines,
-        ...(unmatchedLineupRiders.length
-          ? [`- 役割不明: ${unmatchedLineupRiders.join(" / ")}（並びに含まれないため判定しない）`]
-          : []),
-        ...roleDetailLines,
-        ...(selectedKurariExMatchupMaterial.reflectedCount > 0
-          ? [
-              "",
-              `- 別線比較: 既存MATCHUP EX ${selectedKurariExMatchupMaterial.reflectedCount}組だけを補助材料にする。1R比較は過信せず、partial品質は比較不足・蓄積中として扱う`,
-            ]
-          : []),
-      ].join("\n"),
-      ready: true,
-      lineHeadCount: assignmentsByRole.lineHead.length,
-      lineSecondCount: assignmentsByRole.lineSecond.length,
-      lineThirdOrLaterCount: assignmentsByRole.lineThirdOrLater.length,
-      soloCount: assignmentsByRole.solo.length,
-    };
-  }, [
-    selectedKurariExMatchupMaterial.reflectedCount,
-    selectedKurariExRiderEntries,
-    selectedPredictionMaterialRace,
-    selectedPredictionMaterialRiders,
-  ]);
-  const selectedKurariExRoleStatsMaterial = useMemo(() => {
-    const lineupGroups = buildPredictionLineupGroups(selectedPredictionMaterialRace);
-      const allowRole = lineupGroups.length > 0
-      && !isPredictionGirlsRace(selectedPredictionMaterialRace)
-      && detectPredictionRookieRaceCategory(selectedPredictionMaterialRace) === null;
-    return buildKurariExRoleStatsMaterial(
-      selectedKurariExRiderEntries,
-      {
-        lineupGroups,
-        allowRole,
-        totalRiderCount: selectedPredictionMaterialRiders.length,
-      },
-    );
-  }, [
-    selectedKurariExRiderEntries,
-    selectedPredictionMaterialRace,
-    selectedPredictionMaterialRiders.length,
-  ]);
-  const selectedKurariExWeatherMaterial = useMemo(
-    () => buildKurariExWeatherMaterial(
-      selectedKurariExRiderEntries,
-      selectedSavedPredictionResult?.weatherActual?.weather
-        || selectedWeather?.weatherLabel
-        || null,
-      selectedPredictionMaterialRiders.length,
-    ),
-    [
-      selectedKurariExRiderEntries,
-      selectedPredictionMaterialRiders.length,
-      selectedSavedPredictionResult?.weatherActual?.weather,
-      selectedWeather?.weatherLabel,
-    ],
+selectedPredictionPlayerCardInsightText,
+selectedPredictionRiderContexts
+],
   );
 
-  const selectedKurariExBundle = selectedKurariExEntry
-    ? kurariExVenueCache[selectedKurariExEntry.venueKey] ?? null
-    : null;
-  const selectedKurariExStatus = selectedKurariExEntry
-    ? kurariExVenueStatus[selectedKurariExEntry.venueKey] ?? "loading"
-    : kurariExIndexStatus === "error"
-      ? "error"
-      : kurariExIndexStatus === "ready"
-        ? "missing"
-        : "loading";
-  const selectedKurariExExact = selectedKurariExExactEntry
-    ? kurariExExactVenueCache[selectedKurariExExactEntry.venueKey] ?? null
-    : null;
-  const selectedKurariExExactStatus = selectedKurariExExactEntry
-    ? kurariExExactVenueStatus[selectedKurariExExactEntry.venueKey] ?? "loading"
-    : kurariExExactIndexStatus === "error"
-      ? "error"
-      : kurariExExactIndexStatus === "ready"
-        ? "missing"
-        : "loading";
-  const selectedKurariExAnyReady = selectedKurariExStatus === "ready" || selectedKurariExExactStatus === "ready";
-  const selectedKurariExBothMissing = selectedKurariExStatus === "missing" && selectedKurariExExactStatus === "missing";
-  const selectedKurariExConfidence = useMemo(() => {
-    const {
-      totalRiderCount,
-      matchedRiderCount,
-      practicalCount,
-      lowSampleCount,
-      identityOnlyCount,
-      matchupReflectedCount,
-    } = selectedKurariExReflectionSummary;
-    const {
-      nameMatchCount,
-      unresolvedCount,
-    } = selectedKurariExLinkAudit;
-    const matchedRate = totalRiderCount > 0 ? matchedRiderCount / totalRiderCount : 0;
-    const venueReady = selectedKurariExAnyReady;
-    const hasError = [
-      selectedKurariExStatus,
-      selectedKurariExExactStatus,
-      selectedKurariExRiderStatus,
-      selectedKurariExMatchupStatus,
-    ].includes("error");
-    const rankA =
-      !hasError &&
-      totalRiderCount > 0 &&
-      matchedRate >= 0.8 &&
-      practicalCount >= Math.ceil(totalRiderCount / 2) &&
-      matchupReflectedCount >= 2 &&
-      unresolvedCount === 0 &&
-      venueReady;
-    const rankB =
-      !hasError &&
-      totalRiderCount > 0 &&
-      matchedRate >= 0.6 &&
-      practicalCount >= 2 &&
-      venueReady;
-
-    if (rankA) {
-      const caution = lowSampleCount + identityOnlyCount > 0
-        ? `LOW SAMPLE ${lowSampleCount}人・素材蓄積中${identityOnlyCount}人を含むため過信禁止。`
-        : "直前気配と展開は必ず確認。";
-      const linkCaution = nameMatchCount > 0
-        ? `名前一致・補助一致${nameMatchCount}人を含むため紐付けも過信しない。`
-        : "";
-      return {
-        rank: "A" as const,
-        label: "かなり活用できる",
-        reason: `選手EX ${matchedRiderCount}/${totalRiderCount}、実戦根拠${practicalCount}人、MATCHUP ${matchupReflectedCount}組、会場EX反映済み。${caution}${linkCaution}`,
-        tone: "strong" as const,
-      };
-    }
-
-    if (rankB) {
-      const linkCaution = nameMatchCount > 0
-        ? `名前一致・補助一致${nameMatchCount}人を含むため紐付けにも注意。`
-        : "";
-      return {
-        rank: "B" as const,
-        label: "予想補助として使える",
-        reason: `選手EX ${matchedRiderCount}/${totalRiderCount}、実戦根拠${practicalCount}人。LOW SAMPLE ${lowSampleCount}人・素材蓄積中${identityOnlyCount}人を含むため、展開・並び・近況と併用。${linkCaution}`,
-        tone: "medium" as const,
-      };
-    }
-
-    const linkCaution = nameMatchCount > 0
-      ? ` 名前一致・補助一致${nameMatchCount}人を含むため、紐付けも過信しない。`
-      : "";
-    return {
-      rank: "C" as const,
-      label: "参考弱め・蓄積中心",
-      reason: hasError
-        ? `EXデータの取得失敗を含むため、買い目の主根拠にはせず既存素材を優先。${linkCaution}`
-        : `選手EX ${matchedRiderCount}/${totalRiderCount}、実戦根拠${practicalCount}人、MATCHUP ${matchupReflectedCount}組、未解決${unresolvedCount}人。EXは蓄積・参考中心とし、買い目の主根拠にはしない。${linkCaution}`,
-      tone: "weak" as const,
-    };
-  }, [
-    selectedKurariExAnyReady,
-    selectedKurariExExactStatus,
-    selectedKurariExLinkAudit,
-    selectedKurariExMatchupStatus,
-    selectedKurariExReflectionSummary,
-    selectedKurariExRiderStatus,
-    selectedKurariExStatus,
-  ]);
-  const selectedKurariExConfidenceMaterial = useMemo(
-    () => [
-      "【KURARI EX 信頼度】",
-      `- EX信頼度: ${selectedKurariExConfidence.rank}`,
-      `- 選手EX: ${selectedKurariExReflectionSummary.matchedRiderCount}/${selectedKurariExReflectionSummary.totalRiderCount}`,
-      `- 実戦根拠: ${selectedKurariExReflectionSummary.practicalCount}人`,
-      `- LOW SAMPLE: ${selectedKurariExReflectionSummary.lowSampleCount}人`,
-      `- 素材蓄積中: ${selectedKurariExReflectionSummary.identityOnlyCount}人`,
-      `- MATCHUP EX: ${selectedKurariExReflectionSummary.matchupReflectedCount}組`,
-      `- 会場EX: ${selectedKurariExAnyReady ? "反映済み" : "未反映"}`,
-      `- 扱い: ${selectedKurariExConfidence.reason}`,
-      "",
-      "【KURARI EX 紐付け監査】",
-      `- 登録番号一致: ${selectedKurariExLinkAudit.registrationMatchCount}人`,
-      `- 名前一致 / 補助一致: ${selectedKurariExLinkAudit.nameMatchCount}人`,
-      `- 未解決: ${selectedKurariExLinkAudit.unresolvedCount}人`,
-      ...(selectedKurariExLinkAudit.unresolvedRiders.length
-        ? [`- 未解決選手: ${selectedKurariExLinkAudit.unresolvedRiders.join(" / ")}`]
-        : []),
-      "- 曖昧候補: 未取得",
-      "- 扱い: 登録番号一致を最も信頼し、名前一致・補助一致は選手名の揺れに注意。",
-      "",
-      "【KURARI EX 役割/天候 summary】",
-      `- ライン役割: ${selectedKurariExRoleMaterial.ready ? `先頭${selectedKurariExRoleMaterial.lineHeadCount} / 番手${selectedKurariExRoleMaterial.lineSecondCount} / 3番手以降${selectedKurariExRoleMaterial.lineThirdOrLaterCount} / 単騎${selectedKurariExRoleMaterial.soloCount}` : "安全判定不可"}`,
-      `- 役割別成績: ${selectedKurariExRoleStatsMaterial.status} / reflected ${selectedKurariExRoleStatsMaterial.reflectedRiderCount}/${selectedKurariExRoleStatsMaterial.assignedRiderCount} / lowSample ${selectedKurariExRoleStatsMaterial.lowSampleCount}`,
-      `- 天候別成績: ${selectedKurariExWeatherMaterial.status} / ${selectedKurariExWeatherMaterial.weatherLabel || "未取得"} / reflected ${selectedKurariExWeatherMaterial.reflectedRiderCount}/${selectedPredictionMaterialRiders.length} / lowSample ${selectedKurariExWeatherMaterial.lowSampleCount}`,
-      "- 扱い: role/weatherは保存済みEXACTのsummaryのみ。戦法イベントは着順だけから推測しない。",
-    ].join("\n"),
-    [
-      selectedKurariExAnyReady,
-      selectedKurariExConfidence,
-      selectedKurariExLinkAudit,
-      selectedKurariExReflectionSummary,
-      selectedKurariExRoleMaterial,
-      selectedKurariExRoleStatsMaterial,
-      selectedKurariExWeatherMaterial,
-      selectedPredictionMaterialRiders.length,
-    ],
-  );
-  const selectedKurariExFreshnessMaterial = useMemo(
-    () => buildKurariExFreshnessMaterial(kurariExSourceFreshness),
-    [kurariExSourceFreshness],
-  );
-  const selectedKurariExTrendMaterial = useMemo(
-    () => buildKurariExTrendPredictionMaterial(
-      kurariExHistoricalTrend,
-      selectedPredictionMaterialVenue?.venueCode,
-      selectedPredictionMaterialVenue?.venue,
-      selectedPredictionMaterialRace?.raceNo,
-    ),
-    [
-      kurariExHistoricalTrend,
-      selectedPredictionMaterialRace?.raceNo,
-      selectedPredictionMaterialVenue?.venue,
-      selectedPredictionMaterialVenue?.venueCode,
-    ],
-  );
-  const selectedKurariExGuidanceText = useMemo(
-    () => selectedKurariExAnyReady
-      ? buildKurariExPredictionMaterial(selectedKurariExBundle, selectedKurariExExact, {
-          timeslot: selectedPredictionMaterialVenue
-            ? getPredictionSessionGroupKey(selectedPredictionMaterialVenue)
-            : undefined,
-          raceTime: selectedPredictionMaterialRace?.time,
-          raceTitle: selectedPredictionMaterialRace?.title,
-          isGirls: selectedPredictionMaterialRace?.isGirls,
-          lineup: selectedPredictionMaterialRace?.lineup,
-          windSpeedKmh: parsePredictionNumber(selectedWeather?.windSpeedText ?? ""),
-        }, selectedKurariExPlayerMaterialText, selectedKurariExMatchupMaterial.text, selectedKurariExConfidenceMaterial, selectedKurariExConditionMaterial.text, selectedKurariExFreshnessMaterial, selectedKurariExTrendMaterial)
-      : selectedKurariExBothMissing
-        ? buildKurariExPredictionMaterial(null, null, null, selectedKurariExPlayerMaterialText, selectedKurariExMatchupMaterial.text, selectedKurariExConfidenceMaterial, selectedKurariExConditionMaterial.text, selectedKurariExFreshnessMaterial, selectedKurariExTrendMaterial)
-      : "",
-    [selectedKurariExAnyReady, selectedKurariExBothMissing, selectedKurariExBundle, selectedKurariExConditionMaterial.text, selectedKurariExConfidenceMaterial, selectedKurariExExact, selectedKurariExFreshnessMaterial, selectedKurariExMatchupMaterial.text, selectedKurariExPlayerMaterialText, selectedKurariExTrendMaterial, selectedPredictionMaterialRace, selectedPredictionMaterialVenue?.session, selectedWeather?.windSpeedText],
-  );
-  const selectedKurariExRaceRiskText = useMemo(
-    () => buildKurariExPreRaceRiskSignalMaterial(
-      kurariExRaceRiskStatus === "error" ? null : kurariExRaceRisk,
-      {
-        raceDate: predictionFeed?.date,
-        venueCode: selectedPredictionMaterialVenue?.venueCode,
-        venueName: selectedPredictionMaterialVenue?.venue,
-        venueSlug: selectedPredictionMaterialVenue?.slug,
-        raceNo: selectedPredictionMaterialRace?.raceNo,
-      },
-    ),
-    [
-      kurariExRaceRisk,
-      kurariExRaceRiskStatus,
-      predictionFeed?.date,
-      selectedPredictionMaterialRace?.raceNo,
-      selectedPredictionMaterialVenue?.slug,
-      selectedPredictionMaterialVenue?.venue,
-      selectedPredictionMaterialVenue?.venueCode,
-    ],
-  );
-  const selectedKurariExFailureGuidanceText = useMemo(
-    () => buildKurariExFailureStructureGuidanceMaterial(
-      kurariExFailureGuidanceStatus === "error" ? null : kurariExFailureGuidance,
-      {
-        raceDate: predictionFeed?.date,
-        venueSlug: selectedPredictionMaterialVenue?.slug,
-        venueKey: selectedKurariExEntry?.venueKey,
-        raceNo: selectedPredictionMaterialRace?.raceNo,
-      },
-    ),
-    [
-      kurariExFailureGuidance,
-      kurariExFailureGuidanceStatus,
-      predictionFeed?.date,
-      selectedKurariExEntry?.venueKey,
-      selectedPredictionMaterialRace?.raceNo,
-      selectedPredictionMaterialVenue?.slug,
-    ],
-  );
-  const selectedKurariExCombinedGuidanceText = useMemo(
-    () => [selectedKurariExGuidanceText, selectedKurariExFailureGuidanceText]
-      .map((section) => section.trim())
-      .filter(Boolean)
-      .join("\n\n"),
-    [selectedKurariExFailureGuidanceText, selectedKurariExGuidanceText],
-  );
   const sortedPredictionVenues = useMemo(
     () => [...(predictionFeed?.venues ?? [])].sort(comparePredictionVenues),
     [predictionFeed]
@@ -11694,16 +10763,9 @@ if (
   const reflectedWeatherCount = Object.values(weatherByVenue).filter((item) => item !== null).length;
   const predictionExportBundle = useMemo(
     () => predictionFeed
-      ? buildKeirinPredictionExport(predictionFeed, savedPredictionSlots, {
-          raceRisk: kurariExRaceRiskStatus === "error" ? null : kurariExRaceRisk,
-          failureGuidance: kurariExFailureGuidanceStatus === "error" ? null : kurariExFailureGuidance,
-        })
+      ? buildKeirinPredictionExport(predictionFeed, savedPredictionSlots)
       : null,
     [
-      kurariExFailureGuidance,
-      kurariExFailureGuidanceStatus,
-      kurariExRaceRisk,
-      kurariExRaceRiskStatus,
       predictionFeed,
       savedPredictionSlots,
     ],
@@ -11747,11 +10809,28 @@ if (
       trackAffinityText: selectedPredictionTrackAffinityText,
       dataAnalysisText: selectedPredictionDataAnalysisText,
       oddsText: selectedPredictionOddsText,
-      monthlyGuidanceText: selectedPredictionMonthlyGuidanceText,
-      kurariExGuidanceText: selectedKurariExCombinedGuidanceText,
-      preRaceRiskSignalText: selectedKurariExRaceRiskText,
     });
-  }, [predictionFeed, selectedKurariExCombinedGuidanceText, selectedKurariExRaceRiskText, selectedPredictionDataAnalysisText, selectedPredictionMatchupText, selectedPredictionMaterialRace, selectedPredictionMaterialRegistrationCandidates, selectedPredictionMaterialRiders, selectedPredictionMaterialVenue, selectedPredictionMemoText, selectedPredictionMonthlyGuidanceText, selectedPredictionOddsText, selectedPredictionPlayerCardInsightText, selectedPredictionRecentPerformanceText, selectedPredictionRecentRaceText, selectedPredictionRegistrationCandidates, selectedPredictionRiderBasicText, selectedPredictionTrackAffinityText, selectedVenueGradeLabel, selectedVenueSummary, selectedWeather, selectedWeatherFallbackText]);
+  }, [
+predictionFeed,
+selectedPredictionDataAnalysisText,
+selectedPredictionMatchupText,
+selectedPredictionMaterialRace,
+selectedPredictionMaterialRegistrationCandidates,
+selectedPredictionMaterialRiders,
+selectedPredictionMaterialVenue,
+selectedPredictionMemoText,
+selectedPredictionOddsText,
+selectedPredictionPlayerCardInsightText,
+selectedPredictionRecentPerformanceText,
+selectedPredictionRecentRaceText,
+selectedPredictionRegistrationCandidates,
+selectedPredictionRiderBasicText,
+selectedPredictionTrackAffinityText,
+selectedVenueGradeLabel,
+selectedVenueSummary,
+selectedWeather,
+selectedWeatherFallbackText
+]);
   const predictionBatchSessionLabel = selectedPredictionMaterialVenue
     ? getPredictionSessionBadge(selectedPredictionMaterialVenue)
     : "未選択";
@@ -11782,321 +10861,10 @@ if (
     setPredictionBatchCopyStatus("");
   }, [predictionBatchCopyRanges, selectedPredictionMaterialVenue?.id]);
 
-  const predictionBatchMaterial = useMemo(() => {
-    void kurariExRiderExactCacheVersion;
-    if (!predictionFeed || !selectedPredictionMaterialVenue) {
-      return {
-        text: "対象会場を選択してください。",
-        startR: 0,
-        endR: 0,
-        maxRaceNumber: 0,
-        raceCount: 0,
-      };
-    }
-
-    const venueRaces = [...selectedPredictionMaterialVenue.races]
-      .filter((race) => Number.isFinite(race.raceNo))
-      .sort((left, right) => left.raceNo - right.raceNo);
-    const maxRaceNumber = venueRaces.reduce(
-      (maximum, race) => Math.max(maximum, race.raceNo),
-      0,
-    );
-    const requestedStartR = predictionBatchRange === "7-final" ? 7 : 1;
-    const requestedEndR = predictionBatchRange === "1-6"
-      ? Math.min(6, maxRaceNumber)
-      : predictionBatchRange === "1-7"
-        ? Math.min(7, maxRaceNumber)
-        : maxRaceNumber;
-    const targetRaces = venueRaces.filter(
-      (race) => race.raceNo >= requestedStartR && race.raceNo <= requestedEndR,
-    );
-    const startR = targetRaces[0]?.raceNo ?? requestedStartR;
-    const endR = targetRaces.at(-1)?.raceNo ?? requestedEndR;
-
-    const commonRace = targetRaces[0] ?? venueRaces[0] ?? { raceNo: startR };
-    const commonVenueText = buildPredictionVenueSummaryExportLines({
-      venue: selectedPredictionMaterialVenue,
-      race: commonRace,
-      gradeLabel: selectedVenueGradeLabel,
-      venueSummary: selectedVenueSummary.masterDigest
-        ? {
-            ...selectedVenueSummary,
-            masterDigest: {
-              ...selectedVenueSummary.masterDigest,
-              matchedCategoryLabel: "",
-              matchedCategoryStats: [],
-            },
-          }
-        : selectedVenueSummary,
-    }).join("\n");
-    const commonKurariExText = selectedKurariExAnyReady
-      ? buildKurariExPredictionMaterial(selectedKurariExBundle, selectedKurariExExact, null, "", "", "", "", selectedKurariExFreshnessMaterial)
-      : selectedKurariExBothMissing
-        ? buildKurariExPredictionMaterial(null, null, null, "", "", "", "", selectedKurariExFreshnessMaterial)
-        : "[P. KURARI EX DATA / 独自展開指標]\n\n未取得";
-    const commonKurariExWithAccumulation = commonKurariExText.includes("【KURARI EX 蓄積ルール】")
-      ? commonKurariExText
-      : `${commonKurariExText}\n\n【KURARI EX 蓄積ルール】\n未取得`;
-    const commonRequest = [
-      "====================",
-      "【まとめ予想依頼】",
-      `${selectedPredictionMaterialVenue.venue}競輪場${selectedVenueGradeLabel}、${predictionFeed.date}、対象R: ${startR}R〜${endR}Rを、月次振り返り反映済みの可変点数ルールでまとめて予想してください。`,
-      "====================",
-      "",
-      buildKeirinPredictionOutputFormatContract({
-        date: predictionFeed.date,
-        venue: selectedPredictionMaterialVenue.venue,
-        targetRaceNumbers: targetRaces.map((race) => race.raceNo),
-      }),
-      "",
-      "====================",
-      "【まとめ予想依頼テンプレ / 最重要】",
-      "{会場名}競輪場{グレード}、{日付}、対象R: {対象R範囲}を、月次振り返り反映済みの可変点数ルールでまとめて予想してください。",
-      "",
-      "※事前オッズは取得時刻・sourceが確認できる場合だけ採算判断に使い、展開・並び・近況・KURARI EXと併せて評価してください。",
-      "※対象Rごとに、1Rずつコピーしやすい形で分けて出力してください。",
-      "※素材にない情報は未取得として扱い、fake補完しないでください。",
-      "※登録番号・source情報は各Rの【EX source contract】と【出走表】を優先してください。",
-      "",
-      "～絶対にほしい情報～",
-      "1. 日付",
-      "2. 会場",
-      "3. R",
-      "4. 車番",
-      "5. 選手名",
-      "6. 登録番号",
-      "7. 府県",
-      "8. 年齢",
-      "9. 期",
-      "10. 級班",
-      "11. source名",
-      "12. source取得日時",
-      "13. source種別（official / user-entered-from-official / unknown）",
-      "",
-      "出力ルール:",
-      "- 各Rごとに【出走表】【並び】【展開】【買い目】【影目】【設計メモ】を契約どおりの順序で分ける",
-      "- 出走表には上記13項目を必ず入れる",
-      "- 登録番号が素材内で null / unavailable / 未取得 の場合は、必ず公式サイトや信頼できるネット情報で登録番号を調査して入力する。推測補完は禁止。確認できない場合のみ「未取得」または「null」とする。",
-      "- source種別が unknown の場合は unknown のまま出す",
-      "- 予想本文では、展開根拠・買い目・点数判断をRごとに分ける",
-      "====================",
-      "",
-      "====================",
-      "【共通ルール】",
-      `- 月次振り返り: ${monthlyReviewStatus === "ready" ? "反映済み" : "未取得・参考ルールのみ"} / 10月運用 ${MONTHLY_TICKET_POLICY_VERSION}`,
-      "- 改善根拠は9月実績: 購入的中率40.68%、購入回収率69.27%、3着だけ抜け502R。10月の達成値ではない",
-      "- 18点固定購入は禁止。3連単8〜14点可変、1点100円固定",
-      "- 各RのWeb側pre-race seedは参考値。頭候補数・主要展開・KURARI EX・オッズ・影VALUE評価後に最終判定で上書きする",
-      "- 最初にraceSelectGrade=A/B/C、purchaseDecision=BUY/VALUE_BUY/SKIPを判定する",
-      "- A/HITは8〜10点。2〜3分戦だけでAとせず、頭2人以内、主要1/2着枝、3着接続、追走不安、事前オッズ、購入採算を検査する。65〜70%は未達目標",
-      "- B/VALUEは10〜12点中心。異なる展開と3着への接続を説明できる強い根拠がある場合のみ14点",
-      "- C/SKIPは購入0点。可能なら18候補を影として保存する",
-      "- 18候補を生成後、購入候補と影買い目へ分ける。18候補と18点購入を混同しない",
-      "- 主要1着-2着の枝ごとに本線3番手、別線自力・別線番手の3着、単騎・追込、番手差しと先行残り、同じ3車の順序入替、別線頭＋本線の自然順を確認する",
-      "- 影候補はVALUE-1〜5を再評価し、3条件以上でも購入確定とせず、最大1〜2点の入れ替え昇格だけを検討する",
-      "- 昇格は低評価購入候補との入れ替えのみ。A/Bの購入上限を超えない",
-      "- 頭候補は原則2〜4人。5人以上必要ならC/SKIPを検討する",
-      "- 追加点は新しい頭ではなく2着・3着補正を優先。根拠の薄い大穴固定枠は置かない",
-      "- 2車単は10月運用では新規購入対象外。parser/過去照合は互換のため残す",
-      "- investmentYen=購入買い目数*100。影買い目は投資額に含めない",
-      "- 予想時のrace/ticket証跡は可能な範囲で本文に記録する。詳細メタ項目は簡易JSONに全件構造化保存される仕様ではない",
-      "- purchaseFinalizedAtとoddsSourceTimeは実際に確認できる時刻だけ記す。発走後なら警告し、source取得時刻で買い目確定時刻を代用しない",
-      "- 処理順: seed確認 → A/B/C最終判定 → 18候補生成 → 上限内購入選定 → 影分離 → VALUE再評価 → 最大1〜2点入れ替え → purchasePoints確定 → investmentYen算出",
-      "====================",
-      "",
-      "====================",
-      "【fake補完禁止ルール】",
-      "- 既存素材にある内容だけを使う。",
-      "- 存在しない情報は生成せず、未取得とする。",
-      "- 登録番号・source種別は各Rのsource contractを優先し、推測補完しない。",
-      "- null / unavailable / unknownを勝手にofficial扱いしない。",
-      "====================",
-      "",
-      "====================",
-      "【共通会場・KURARI EXメモ】",
-      commonVenueText,
-      "",
-      commonKurariExWithAccumulation,
-      "====================",
-    ];
-
-    const raceMaterials = targetRaces.map((race) => {
-      const raceRiders = getPredictionMaterialRidersForKeirinRace(race, selectedPredictionMaterialVenue);
-      const raceRiderMatches = kurariExRiderExactIndex
-        ? matchKurariExRidersForRace(
-            kurariExRiderExactIndex,
-            raceRiders.map((rider) => ({
-              carNo: rider.carNo,
-              name: rider.name,
-              fullName: rider.fullName,
-              registrationNo: getPredictionRiderRegistrationNo(rider),
-            })),
-          )
-        : [];
-      const raceRiderEntries = raceRiderMatches.flatMap((match) => {
-        const exact = kurariExRiderExactCacheRef.current.get(match.registrationNo);
-        return exact ? [{ ...match, exact }] : [];
-      });
-      const riderVenueSuitabilityText = predictionBatchKurariExRiderStatus === "loading"
-        || predictionBatchKurariExRiderStatus === "idle"
-        ? ""
-        : buildKurariExRiderVenueSuitabilityMaterial(
-            raceRiderEntries,
-            {
-              venueKey: selectedPredictionMaterialVenue.slug,
-              venueName: selectedPredictionMaterialVenue.venue,
-              riders: raceRiders.map((rider) => ({
-                carNo: rider.carNo,
-                name: rider.name,
-                fullName: rider.fullName,
-                registrationNo: getPredictionRiderRegistrationNo(rider),
-              })),
-            },
-            predictionBatchKurariExRiderStatus === "ready"
-              ? "ready"
-              : predictionBatchKurariExRiderStatus === "missing"
-                ? "missing"
-                : "error",
-          ).text;
-      const raceWeatherKey = getPredictionWeatherRaceCacheKey(
-        predictionFeed.date,
-        selectedPredictionMaterialVenue.venue,
-        race.raceNo,
-        race.time,
-      );
-      const raceWeather = weatherByRace[raceWeatherKey]
-        ?? (race.raceNo === selectedPredictionMaterialRace?.raceNo ? selectedWeather : null);
-      const raceWeatherFallbackText = weatherStatusByRace[raceWeatherKey]
-        || (race.raceNo === selectedPredictionMaterialRace?.raceNo ? selectedWeatherFallbackText : "天気情報なし");
-      const monthlyGuidanceText = buildMonthlyPredictionGuidance({
-        digest: monthlyReviewDigest,
-        raceTitle: race.title || race.sourceNote || "",
-        gradeLabel: selectedVenueGradeLabel,
-        lineup: buildPredictionLineupDisplay(race),
-        isCancelled: isPredictionRaceExcludedByOperation(selectedPredictionMaterialVenue, race),
-        hasVenueMaster: selectedVenueSummary.masterDigest?.source === "bank-master",
-        hasReviewSummary: selectedVenueSummary.reviewSummaryDigest?.source === "review-summary",
-        hasRegisteredRiderMemo: false,
-      });
-      const kurariExGuidanceText = selectedKurariExAnyReady
-        ? buildKurariExPredictionMaterial(
-            selectedKurariExBundle,
-            selectedKurariExExact,
-            {
-              timeslot: getPredictionSessionGroupKey(selectedPredictionMaterialVenue),
-              raceTime: race.time,
-              raceTitle: race.title,
-              isGirls: race.isGirls,
-              lineup: race.lineup,
-              windSpeedKmh: parsePredictionNumber(raceWeather?.windSpeedText ?? ""),
-            },
-          )
-        : selectedKurariExBothMissing
-          ? buildKurariExPredictionMaterial(null, null, null)
-          : "";
-      const failureGuidanceText = buildKurariExFailureStructureGuidanceMaterial(
-        kurariExFailureGuidanceStatus === "error" ? null : kurariExFailureGuidance,
-        {
-          raceDate: predictionFeed.date,
-          venueSlug: selectedPredictionMaterialVenue.slug,
-          venueKey: selectedKurariExEntry?.venueKey,
-          raceNo: race.raceNo,
-        },
-      );
-      const raceRiskText = buildKurariExPreRaceRiskSignalMaterial(
-        kurariExRaceRiskStatus === "error" ? null : kurariExRaceRisk,
-        {
-          raceDate: predictionFeed.date,
-          venueCode: selectedPredictionMaterialVenue.venueCode,
-          venueName: selectedPredictionMaterialVenue.venue,
-          venueSlug: selectedPredictionMaterialVenue.slug,
-          raceNo: race.raceNo,
-        },
-      );
-      const raceTrendMaterial = buildKurariExTrendPredictionMaterial(
-        kurariExHistoricalTrend,
-        selectedPredictionMaterialVenue.venueCode,
-        selectedPredictionMaterialVenue.venue,
-        race.raceNo,
-      );
-      const material = buildPredictionBatchRaceCoreText(buildPredictionExportText({
-        date: predictionFeed.date,
-        feed: predictionFeed,
-        venue: selectedPredictionMaterialVenue,
-        race,
-        registrationCandidates: predictionRegistrationIdentityCandidates,
-        gradeLabel: selectedVenueGradeLabel,
-        venueSummary: selectedVenueSummary,
-        weather: raceWeather,
-        weatherFallbackText: raceWeatherFallbackText,
-        memo: "",
-        riderBasicText: "",
-        playerCardInsightText: "",
-        recentPerformanceText: "",
-        recentRaceText: "",
-        matchupText: "",
-        trackAffinityText: "",
-        dataAnalysisText: "",
-        oddsText: "",
-        monthlyGuidanceText: "",
-        kurariExGuidanceText: "",
-        preRaceRiskSignalText: raceRiskText,
-      }));
-      return [
-        "====================",
-        `【${race.raceNo}R】`,
-        material,
-        "",
-        riderVenueSuitabilityText,
-        "",
-        extractPredictionBatchMonthlyMeta(monthlyGuidanceText),
-        "",
-        extractPredictionBatchKurariExRaceMemo(kurariExGuidanceText),
-        "",
-        raceTrendMaterial,
-        "",
-        failureGuidanceText,
-        "====================",
-      ].join("\n");
-    });
-
-    return {
-      text: targetRaces.length > 0
-        ? [...commonRequest, "", ...raceMaterials].join("\n")
-        : [...commonRequest, "", "対象範囲にレースがありません。"].join("\n"),
-      startR,
-      endR,
-      maxRaceNumber,
-      raceCount: targetRaces.length,
-    };
-  }, [
-    monthlyReviewDigest,
-    kurariExRiderExactCacheVersion,
-    kurariExRiderExactIndex,
-    kurariExFailureGuidance,
-    kurariExFailureGuidanceStatus,
-    kurariExRaceRisk,
-    kurariExRaceRiskStatus,
-    kurariExHistoricalTrend,
-    monthlyReviewStatus,
-    predictionBatchRange,
-    predictionBatchKurariExRiderStatus,
-    predictionFeed,
-    predictionRegistrationIdentityCandidates,
-    selectedKurariExAnyReady,
-    selectedKurariExBothMissing,
-    selectedKurariExBundle,
-    selectedKurariExEntry?.venueKey,
-    selectedKurariExExact,
-    selectedKurariExFreshnessMaterial,
-    selectedPredictionMaterialVenue,
-    selectedVenueGradeLabel,
-    selectedVenueSummary,
-    selectedWeather,
-    selectedWeatherFallbackText,
-    weatherByRace,
-    weatherStatusByRace,
-  ]);
+  const predictionBatchMaterial = useMemo(
+    () => buildPredictionBatchExportText({ predictionFeed, selectedPredictionMaterialVenue, selectedPredictionMaterialRace, predictionBatchRange, selectedVenueGradeLabel, selectedVenueSummary, selectedWeather, selectedWeatherFallbackText, weatherByRace, weatherStatusByRace, predictionRegistrationIdentityCandidates }),
+    [predictionFeed, selectedPredictionMaterialVenue, selectedPredictionMaterialRace, predictionBatchRange, selectedVenueGradeLabel, selectedVenueSummary, selectedWeather, selectedWeatherFallbackText, weatherByRace, weatherStatusByRace, predictionRegistrationIdentityCandidates],
+  );
   const gptExportLineCount = useMemo(() => gptExportText.split(/\r?\n/).length, [gptExportText]);
   const gptExportCharCount = useMemo(() => gptExportText.length, [gptExportText]);
   const selectedPredictionTargetLabel = selectedVenue && selectedRace ? `${selectedVenue.venue} ${selectedRace.raceNo}R` : "レース選択待ち";
@@ -12110,36 +10878,11 @@ if (
     : getPredictionMaterialReady(materialRace, predictionFeed?.date, selectedVenue?.venueCode)
       ? "素材生成済み"
       : "素材補完中";
-  const monthlyReviewStateLabel = monthlyReviewStatus === "ready"
-    ? `月次振り返り: 反映済み / A/B/C + 影VALUE ${MONTHLY_TICKET_POLICY_VERSION}`
-    : monthlyReviewStatus === "loading"
-      ? "月次振り返り: 読み込み中"
-      : "月次振り返り: 未登録";
-  const kurariExStateLabel = selectedKurariExStatus === "ready" && selectedKurariExExactStatus === "ready"
-    ? "KURARI EX：SEED + EXACT反映済み"
-    : selectedKurariExStatus === "ready"
-      ? "KURARI EX：SEED反映済み"
-      : selectedKurariExExactStatus === "ready"
-        ? "KURARI EX：EXACT反映済み"
-        : selectedKurariExStatus === "error" || selectedKurariExExactStatus === "error"
-      ? "KURARI EX：取得失敗"
-      : selectedKurariExStatus === "missing" && selectedKurariExExactStatus === "missing"
-        ? "KURARI EX：未登録"
-        : "KURARI EX：確認中";
-  const kurariExRiderStateLabel = selectedKurariExRiderStatus === "ready"
-    ? `選手別EXACT：${selectedKurariExRiderMaterial.reflectedCount}名反映`
-    : selectedKurariExRiderStatus === "missing"
-      ? "選手別EXACT：該当なし"
-      : selectedKurariExRiderStatus === "error"
-        ? "選手別EXACT：取得失敗"
-        : "選手別EXACT：確認中";
+
   const predictionSlotSaveStateLabel = selectedSavedPredictionSlot ? "保存済み" : "未保存";
 
   const handlePredictionCopy = async () => {
-    if (selectedKurariExRiderStatus === "loading" || selectedKurariExRiderStatus === "idle") {
-      setCopyStatus("選手別EXACTを読み込み中です");
-      return;
-    }
+
     try {
       await navigator.clipboard.writeText(gptExportText);
       setCopyStatus("コピーしました");
@@ -12148,38 +10891,6 @@ if (
     }
   };
 
-  useEffect(() => {
-    if (!pendingPredictionBatchCopyRange || pendingPredictionBatchCopyRange !== predictionBatchRange) return;
-    if (predictionBatchKurariExRiderStatus === "loading" || predictionBatchKurariExRiderStatus === "idle") {
-      setPredictionBatchCopyStatus("選手別EXACTを読み込み中です");
-      return;
-    }
-
-    let isActive = true;
-    const copyBatchMaterial = async () => {
-      if (predictionBatchMaterial.raceCount === 0) {
-        setPredictionBatchCopyStatus("対象範囲にレースがありません");
-        setPendingPredictionBatchCopyRange(null);
-        return;
-      }
-      try {
-        await navigator.clipboard.writeText(predictionBatchMaterial.text);
-        if (!isActive) return;
-        setPredictionBatchCopyStatus(`${predictionBatchMaterial.startR}R〜${predictionBatchMaterial.endR}Rをコピーしました`);
-      } catch {
-        if (!isActive) return;
-        setPredictionBatchCopyStatus("まとめ素材のコピーに失敗しました");
-      } finally {
-        if (isActive) setPendingPredictionBatchCopyRange(null);
-      }
-    };
-
-    void copyBatchMaterial();
-    return () => {
-      isActive = false;
-    };
-  }, [pendingPredictionBatchCopyRange, predictionBatchKurariExRiderStatus, predictionBatchMaterial, predictionBatchRange]);
-
   const handlePredictionBatchCopy = (range: PredictionBatchRangePreset) => {
     setPredictionBatchCopyStatus("");
     setPredictionBatchRange(range);
@@ -12187,10 +10898,7 @@ if (
   };
 
   const handleLegacyPredictionBatchCopy = async () => {
-    if (predictionBatchKurariExRiderStatus === "loading" || predictionBatchKurariExRiderStatus === "idle") {
-      setPredictionBatchCopyStatus("選手別EXACTを読み込み中です");
-      return;
-    }
+
     if (predictionBatchMaterial.raceCount === 0) {
       setPredictionBatchCopyStatus("対象範囲にレースがありません");
       return;
@@ -12205,10 +10913,7 @@ if (
 
   const handlePredictionDownload = () => {
     if (!predictionFeed || !selectedVenue || !selectedRace) return;
-    if (selectedKurariExRiderStatus === "loading" || selectedKurariExRiderStatus === "idle") {
-      setCopyStatus("選手別EXACTを読み込み中です");
-      return;
-    }
+
     const blob = new Blob([gptExportText], { type: "text/plain;charset=utf-8" });
     const url = window.URL.createObjectURL(blob);
     const anchor = document.createElement("a");
@@ -12221,11 +10926,12 @@ if (
   };
 
   const handleDailyPredictionExport = () => {
-    if (!predictionExportBundle) {
+    if (!predictionFeed) {
       setPredictionExportStatus("当日データを読み込み中です");
       return;
     }
-    downloadKeirinPredictionExport(predictionExportBundle.payload);
+    const latest = buildKeirinPredictionExport(predictionFeed, loadStoredPredictionSlots());
+    downloadKeirinPredictionExport(latest.payload);
     setPredictionExportStatus("ダウンロード済み / PC側取込待ち");
   };
 
@@ -12242,82 +10948,34 @@ if (
     }
 
     try {
-      const activeSavedPredictionSlots = prunePredictionSlotsMap(savedPredictionSlots).records;
-      const activeSavedPredictionResults = prunePredictionResultsMap(savedPredictionResults).records;
-      const savedPredictionTickets = extractPredictionBetEntriesWithFallback(predictionSlotDraft);
-      const record: PredictionSlotRecord = {
+      const outcome = saveValidatedPredictionSlot(window.localStorage, {
         raceKey: selectedPredictionSlotRaceKey,
         raceId: selectedVenue.raceIds?.[selectedRace.raceNo - 1] ?? "",
         venue: selectedVenue.venue,
         date: predictionFeed.date,
         raceNumber: selectedRace.raceNo,
         predictionText: predictionSlotDraft,
-        predictionJson: parsePredictionTextToStructuredPrediction(predictionSlotDraft),
         savedAt: new Date().toISOString(),
-      };
-      const nextSlots = {
-        ...activeSavedPredictionSlots,
-        [selectedPredictionSlotRaceKey]: record,
-      };
-
-      const slotSaved = saveStoredPredictionSlots(nextSlots);
-      if (!slotSaved) {
-        setPredictionSlotStatus("保存できませんでした。ブラウザ保存容量の可能性があります");
+      });
+      if (outcome.status === "invalid") {
+        setPredictionSlotStatus(outcome.errors.includes("selected-race-mismatch")
+          ? "本文の日付・会場・Rが選択と一致しないため保存していません。貼付原文は保持しています"
+          : "単Rの見出し・購入点数・投資額を確認してください。保存していません。貼付原文は保持しています");
         return;
       }
-
-      setSavedPredictionSlots(nextSlots);
-
-      // 投資金額を KPI に即時反映するため、result record に investment を upsert する
-      // 分岐: 1) 既存なし→新規作成, 2) pending→auto で上書き, 3) 確定済み→investmentSource="auto" のときのみ更新
-      if (savedPredictionTickets.length > 0) {
-        const calculatedInvestment = savedPredictionTickets.length * 100;
-        const raceIdForResult = selectedVenue.raceIds?.[selectedRace.raceNo - 1] ?? "";
-        const existing = activeSavedPredictionResults[selectedPredictionSlotRaceKey];
-        let nextRecord: PredictionResultRecord | undefined;
-
-        if (!existing) {
-          nextRecord = normalizePredictionResultRecord({
-            raceKey: selectedPredictionSlotRaceKey,
-            raceId: raceIdForResult,
-            venue: selectedVenue.venue,
-            date: predictionFeed.date,
-            raceNumber: selectedRace.raceNo,
-            resultOrder: "",
-            autoHitStatus: "pending" as const,
-            hitStatus: "pending" as const,
-            investment: calculatedInvestment,
-            investmentSource: "auto",
-            memo: "",
-            savedAt: new Date().toISOString(),
-          });
-        } else if (existing.hitStatus === "pending") {
-          nextRecord = normalizePredictionResultRecord({
-            ...existing,
-            investment: calculatedInvestment,
-            investmentSource: "auto",
-          });
-        } else if (existing.investmentSource !== "manual") {
-          nextRecord = normalizePredictionResultRecord({
-            ...existing,
-            investment: calculatedInvestment,
-            investmentSource: "auto",
-          });
-        }
-
-        if (nextRecord) {
-          const nextMap = {
-            ...activeSavedPredictionResults,
-            [selectedPredictionSlotRaceKey]: nextRecord,
-          };
-          const resultSaved = saveStoredPredictionResults(nextMap);
-          if (!resultSaved) {
-            setPredictionSlotStatus("保存できませんでした。ブラウザ保存容量の可能性があります");
-            return;
-          }
-          setSavedPredictionResults(nextMap);
-        }
+      if (outcome.status === "blocked") {
+        draftStateRef.current.savedText = "";
+        setSavedPredictionSlots(loadStoredPredictionSlots());
+        setSavedPredictionResults(loadStoredPredictionResults());
+        setPredictionSlotStatus("保存不整合：このRは集計・出力から除外しています。貼付原文は保持しています");
+        return;
       }
+      if (outcome.status !== "saved") {
+        setPredictionSlotStatus("保存できませんでした。保存済みの値と貼付原文は変更していません");
+        return;
+      }
+      setSavedPredictionSlots(loadStoredPredictionSlots());
+      setSavedPredictionResults(loadStoredPredictionResults());
       discardPredictionDraftBackup();
       setPredictionSlotStatus("保存済み");
     } catch (error) {
@@ -12328,6 +10986,16 @@ if (
 
   const handlePredictionSlotClear = () => {
     if (!selectedPredictionSlotRaceKey) return;
+    try {
+      const guards = readPredictionSaveGuards(window.localStorage);
+      if (guards.pending.has(selectedPredictionSlotRaceKey)) {
+        setPredictionSlotStatus("保存不整合のため削除せず、原本を保持しています");
+        return;
+      }
+    } catch {
+      setPredictionSlotStatus("保存状態を確認できないため削除していません");
+      return;
+    }
     const next = { ...prunePredictionSlotsMap(savedPredictionSlots).records };
     delete next[selectedPredictionSlotRaceKey];
     const slotSaved = saveStoredPredictionSlots(next);
@@ -12422,7 +11090,7 @@ if (
   }}
 />
       </div>
- 
+
       <div
         style={{
           position: "relative",
@@ -12764,11 +11432,7 @@ if (
 })()}
                     <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" }}>
                       <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "9999px", padding: "7px 12px", fontSize: "10px", fontWeight: 900, letterSpacing: "0.12em", background: "linear-gradient(135deg, rgba(242,236,251,1) 0%, rgba(232,241,255,1) 100%)", color: "#6b57a8", border: "1px solid #ddd3f0", boxShadow: "0 8px 18px rgba(122,103,184,0.08)" }}>{predictionMaterialStateLabel}</span>
-                      <span title={monthlyReviewItem?.title ?? undefined} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "9999px", padding: "6px 11px", fontSize: "10px", fontWeight: 900, letterSpacing: "0.06em", background: monthlyReviewStatus === "ready" ? "rgba(236,253,245,0.9)" : "rgba(255,255,255,0.82)", color: monthlyReviewStatus === "ready" ? "#047857" : "#7a8090", border: monthlyReviewStatus === "ready" ? "1px solid #a7f3d0" : "1px solid #ebe3f3" }}>{monthlyReviewStateLabel}</span>
-                      <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "9999px", padding: "6px 11px", fontSize: "10px", fontWeight: 900, letterSpacing: "0.06em", background: selectedKurariExAnyReady ? "rgba(229, 246, 239, 0.92)" : "rgba(255,255,255,0.82)", color: selectedKurariExAnyReady ? "#276b59" : selectedKurariExStatus === "error" || selectedKurariExExactStatus === "error" ? "#9f3858" : "#7a8090", border: selectedKurariExAnyReady ? "1px solid rgba(87, 160, 132, 0.32)" : selectedKurariExStatus === "error" || selectedKurariExExactStatus === "error" ? "1px solid #f0d8df" : "1px solid #ebe3f3" }}>{kurariExStateLabel}</span>
-                      {selectedKurariExRiderStatus !== "idle" ? (
-                        <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "9999px", padding: "6px 11px", fontSize: "10px", fontWeight: 900, letterSpacing: "0.06em", background: selectedKurariExRiderStatus === "ready" ? "rgba(229, 246, 239, 0.92)" : "rgba(255,255,255,0.82)", color: selectedKurariExRiderStatus === "ready" ? "#276b59" : selectedKurariExRiderStatus === "error" ? "#9f3858" : "#7a8090", border: selectedKurariExRiderStatus === "ready" ? "1px solid rgba(87, 160, 132, 0.32)" : selectedKurariExRiderStatus === "error" ? "1px solid #f0d8df" : "1px solid #ebe3f3" }}>{kurariExRiderStateLabel}</span>
-                      ) : null}
+
                       <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "9999px", padding: "6px 11px", fontSize: "10px", fontWeight: 900, letterSpacing: "0.06em", background: selectedVenueSummary.source === "missing" ? "rgba(255,255,255,0.82)" : "rgba(236,253,245,0.9)", color: selectedVenueSummary.source === "missing" ? "#7a8090" : "#047857", border: selectedVenueSummary.source === "missing" ? "1px solid #ebe3f3" : "1px solid #a7f3d0" }}>基本バンク特徴：{selectedVenueSummary.source === "missing" ? "未登録" : "反映済み"}</span>
                       <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "9999px", padding: "6px 11px", fontSize: "10px", fontWeight: 900, letterSpacing: "0.06em", background: selectedVenueSummary.masterDigest?.source === "bank-master" ? "rgba(236,253,245,0.9)" : "rgba(255,255,255,0.82)", color: selectedVenueSummary.masterDigest?.source === "bank-master" ? "#047857" : "#7a8090", border: selectedVenueSummary.masterDigest?.source === "bank-master" ? "1px solid #a7f3d0" : "1px solid #ebe3f3" }}>会場別マスター分析：{selectedVenueSummary.masterDigest?.source === "bank-master" ? "反映済み" : "未作成"}</span>
                       <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "9999px", padding: "6px 11px", fontSize: "10px", fontWeight: 900, letterSpacing: "0.06em", background: selectedVenueSummary.reviewSummaryDigest?.source === "review-summary" ? "rgba(236,253,245,0.9)" : "rgba(255,255,255,0.82)", color: selectedVenueSummary.reviewSummaryDigest?.source === "review-summary" ? "#047857" : "#7a8090", border: selectedVenueSummary.reviewSummaryDigest?.source === "review-summary" ? "1px solid #a7f3d0" : "1px solid #ebe3f3" }}>Summary学習メモ：{selectedVenueSummary.reviewSummaryDigest?.source === "review-summary" ? "反映済み" : "未作成"}</span>
@@ -12787,171 +11451,7 @@ if (
                       ))}
                     </div>
                   </div>
-                  {selectedPredictionMaterialRace ? (
-                    <div style={{ borderRadius: "20px", border: "1px solid #e5dcf2", background: "linear-gradient(135deg, rgba(250,247,255,0.94) 0%, rgba(246,250,255,0.94) 100%)", padding: "13px 15px" }}>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", marginBottom: "10px" }}>
-                        <div style={{ fontSize: "11px", fontWeight: 900, letterSpacing: "0.1em", color: "#6d4fc2" }}>KURARI EX反映状況</div>
-                        {(selectedKurariExRiderStatus === "loading" || selectedKurariExMatchupStatus === "loading") ? (
-                          <span style={{ fontSize: "10px", fontWeight: 800, color: "#7a8090" }}>詳細データ確認中</span>
-                        ) : null}
-                      </div>
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "8px" }}>
-                        {[
-                          {
-                            label: "EX信頼度",
-                            value: selectedKurariExConfidence.rank,
-                            color: selectedKurariExConfidence.tone === "strong"
-                              ? "#047857"
-                              : selectedKurariExConfidence.tone === "medium"
-                                ? "#a15c08"
-                                : "#b42345",
-                          },
-                          {
-                            label: "登録選手別EXACT",
-                            value: `${selectedKurariExReflectionSummary.matchedRiderCount}/${selectedKurariExReflectionSummary.totalRiderCount}`,
-                            color: selectedKurariExReflectionSummary.totalRiderCount === 0
-                              ? "#7a8090"
-                              : selectedKurariExReflectionSummary.matchedRiderCount === selectedKurariExReflectionSummary.totalRiderCount
-                                ? "#047857"
-                                : selectedKurariExReflectionSummary.matchedRiderCount === 0
-                                  ? "#b42345"
-                                  : "#a15c08",
-                          },
-                          { label: "実戦根拠", value: `${selectedKurariExReflectionSummary.practicalCount}人`, color: "#276b59" },
-                          { label: "LOW SAMPLE", value: `${selectedKurariExReflectionSummary.lowSampleCount}人`, color: "#a15c08" },
-                          { label: "素材蓄積中", value: `${selectedKurariExReflectionSummary.identityOnlyCount}人`, color: "#6d4fc2" },
-                          { label: "MATCHUP EX", value: `${selectedKurariExReflectionSummary.matchupReflectedCount}組反映`, color: "#276b59" },
-                        ].map((item) => (
-                          <div key={item.label} style={{ borderRadius: "14px", border: "1px solid rgba(226, 216, 241, 0.9)", background: "rgba(255,255,255,0.82)", padding: "9px 11px" }}>
-                            <div style={{ fontSize: "9px", fontWeight: 900, letterSpacing: "0.08em", color: "#7b889b", marginBottom: "4px" }}>{item.label}</div>
-                            <div style={{ fontSize: "14px", fontWeight: 900, color: item.color }}>{item.value}</div>
-                          </div>
-                        ))}
-                      </div>
-                      <div style={{
-                        marginTop: "9px",
-                        borderRadius: "12px",
-                        padding: "8px 10px",
-                        fontSize: "10px",
-                        fontWeight: 700,
-                        lineHeight: 1.65,
-                        background: selectedKurariExConfidence.tone === "strong"
-                          ? "rgba(236,253,245,0.86)"
-                          : selectedKurariExConfidence.tone === "medium"
-                            ? "rgba(255,251,235,0.88)"
-                            : "rgba(255,241,242,0.88)",
-                        color: selectedKurariExConfidence.tone === "strong"
-                          ? "#276b59"
-                          : selectedKurariExConfidence.tone === "medium"
-                            ? "#8a5208"
-                            : "#9f3858",
-                      }}>
-                        {selectedKurariExConfidence.label}：{selectedKurariExConfidence.reason}
-                      </div>
-                      <div style={{ marginTop: "9px", borderTop: "1px solid rgba(226, 216, 241, 0.9)", paddingTop: "9px" }}>
-                        <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.08em", color: "#6d4fc2", marginBottom: "7px" }}>KURARI EX紐付け監査</div>
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: "7px" }}>
-                          {[
-                            { label: "登録番号一致", value: `${selectedKurariExLinkAudit.registrationMatchCount}人`, color: "#047857", background: "rgba(236,253,245,0.9)", border: "#a7f3d0" },
-                            { label: "名前一致 / 補助一致", value: `${selectedKurariExLinkAudit.nameMatchCount}人`, color: "#7c4aa5", background: "rgba(250,245,255,0.92)", border: "#e1d1f2" },
-                            { label: "未解決", value: `${selectedKurariExLinkAudit.unresolvedCount}人`, color: selectedKurariExLinkAudit.unresolvedCount > 0 ? "#b45309" : "#64748b", background: selectedKurariExLinkAudit.unresolvedCount > 0 ? "rgba(255,247,237,0.94)" : "rgba(248,250,252,0.9)", border: selectedKurariExLinkAudit.unresolvedCount > 0 ? "#fed7aa" : "#e2e8f0" },
-                            { label: "曖昧候補", value: "未取得", color: "#64748b", background: "rgba(248,250,252,0.9)", border: "#e2e8f0" },
-                          ].map((item) => (
-                            <span key={item.label} style={{ display: "inline-flex", alignItems: "center", gap: "5px", borderRadius: "9999px", padding: "6px 9px", fontSize: "9px", fontWeight: 900, color: item.color, background: item.background, border: `1px solid ${item.border}` }}>
-                              {item.label}：{item.value}
-                            </span>
-                          ))}
-                        </div>
-                        {selectedKurariExLinkAudit.unresolvedRiders.length > 0 ? (
-                          <div style={{ marginTop: "7px", fontSize: "10px", fontWeight: 700, color: "#b45309", lineHeight: 1.6 }}>
-                            未解決選手：{selectedKurariExLinkAudit.unresolvedRiders.join(" / ")}
-                          </div>
-                        ) : null}
-                      </div>
-                      <div style={{ marginTop: "9px", borderTop: "1px solid rgba(226, 216, 241, 0.9)", paddingTop: "9px" }}>
-                        <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.08em", color: "#6d4fc2", marginBottom: "6px" }}>
-                          ライン役割メモ：{selectedKurariExRoleMaterial.ready ? "反映済み" : "未反映"}
-                        </div>
-                        <div style={{ fontSize: "10px", fontWeight: 700, color: selectedKurariExRoleMaterial.ready ? "#526072" : "#a15c08", lineHeight: 1.6 }}>
-                          {selectedKurariExRoleMaterial.ready
-                            ? `先行役 ${selectedKurariExRoleMaterial.lineHeadCount}人 / 番手 ${selectedKurariExRoleMaterial.lineSecondCount}人 / 3番手以降 ${selectedKurariExRoleMaterial.lineThirdOrLaterCount}人 / 単騎 ${selectedKurariExRoleMaterial.soloCount}人`
-                            : "並び未取得、または安全に解釈できないため役割判定なし"}
-                        </div>
-                      </div>
-                      <div style={{ marginTop: "9px", borderTop: "1px solid rgba(226, 216, 241, 0.9)", paddingTop: "9px" }}>
-                        <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.08em", color: "#6d4fc2", marginBottom: "5px" }}>
-                          役割別成績：{selectedKurariExRoleStatsMaterial.status === "ready"
-                            ? "反映済み"
-                            : selectedKurariExRoleStatsMaterial.status === "partial"
-                              ? "一部反映"
-                              : "未反映"}
-                        </div>
-                        <div style={{ fontSize: "10px", fontWeight: 700, color: selectedKurariExRoleStatsMaterial.status === "missing" ? "#a15c08" : "#526072", lineHeight: 1.6 }}>
-                          {selectedKurariExRoleStatsMaterial.status === "ready"
-                            ? "先頭 / 番手 / 3番手以降 / 単騎"
-                            : selectedKurariExRoleStatsMaterial.status === "partial"
-                              ? `LOW SAMPLE ${selectedKurariExRoleStatsMaterial.lowSampleCount}人 / 未蓄積 ${selectedKurariExRoleStatsMaterial.missingCount}人`
-                              : "並び未取得、または保存済みbyRole成績なし"}
-                        </div>
-                      </div>
-                      <div style={{ marginTop: "9px", borderTop: "1px solid rgba(226, 216, 241, 0.9)", paddingTop: "9px" }}>
-                        <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.08em", color: "#6d4fc2", marginBottom: "5px" }}>
-                          天候別成績：{selectedKurariExWeatherMaterial.status === "ready"
-                            ? "反映済み"
-                            : selectedKurariExWeatherMaterial.status === "partial"
-                              ? "一部反映"
-                              : selectedKurariExWeatherMaterial.weatherKey
-                                ? "未蓄積"
-                                : "未反映"}
-                        </div>
-                        <div style={{ fontSize: "10px", fontWeight: 700, color: selectedKurariExWeatherMaterial.status === "missing" ? "#a15c08" : "#526072", lineHeight: 1.6 }}>
-                          {selectedKurariExWeatherMaterial.status === "ready"
-                            ? `対象：${selectedKurariExWeatherMaterial.weatherLabel} / 晴れ・曇り・雨・雪は保存済み実績のみ`
-                            : selectedKurariExWeatherMaterial.status === "partial"
-                              ? `対象：${selectedKurariExWeatherMaterial.weatherLabel} / LOW SAMPLE ${selectedKurariExWeatherMaterial.lowSampleCount}人 / 未蓄積 ${selectedKurariExWeatherMaterial.missingCount}人`
-                              : "過去天気の後付けなし / 未保存天候はfake補完なし"}
-                        </div>
-                      </div>
-                      <div style={{ marginTop: "9px", borderTop: "1px solid rgba(226, 216, 241, 0.9)", paddingTop: "9px" }}>
-                        <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.08em", color: "#6d4fc2", marginBottom: "5px" }}>
-                          条件別成績：{selectedKurariExConditionMaterial.status === "ready"
-                            ? "反映済み"
-                            : selectedKurariExConditionMaterial.status === "partial"
-                              ? "一部反映"
-                              : "未反映"}
-                        </div>
-                        <div style={{ fontSize: "10px", fontWeight: 700, color: selectedKurariExConditionMaterial.status === "missing" ? "#a15c08" : "#526072", lineHeight: 1.6 }}>
-                          {selectedKurariExConditionMaterial.status === "ready"
-                            ? "周長 / 時間帯 / グレード / レース種目（保存済みのみ）"
-                            : "未保存条件はfake補完なし"}
-                        </div>
-                      </div>
-                      <div style={{ marginTop: "9px", borderTop: "1px solid rgba(226, 216, 241, 0.9)", paddingTop: "9px" }}>
-                        <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.08em", color: "#6d4fc2", marginBottom: "5px" }}>
-                          戦法イベント：ルール固定済み
-                        </div>
-                        <div style={{ fontSize: "10px", fontWeight: 700, color: "#7a5a14", lineHeight: 1.6 }}>
-                          {KURARI_EX_TACTIC_EVENT_RULES_UI_SUMMARY}
-                        </div>
-                      </div>
-                      <div style={{ marginTop: "9px", borderTop: "1px solid rgba(226, 216, 241, 0.9)", paddingTop: "9px" }}>
-                        <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.08em", color: "#6d4fc2", marginBottom: "5px" }}>
-                          データ棚卸し：確認済み
-                        </div>
-                        <div style={{ fontSize: "10px", fontWeight: 700, color: "#526072", lineHeight: 1.6 }}>
-                          {KURARI_EX_DATA_INVENTORY_UI_SUMMARY}
-                        </div>
-                      </div>
-                      <div style={{ marginTop: "9px", borderTop: "1px solid rgba(226, 216, 241, 0.9)", paddingTop: "9px" }}>
-                        <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.08em", color: "#6d4fc2", marginBottom: "5px" }}>
-                          蓄積ルール：固定済み
-                        </div>
-                        <div style={{ fontSize: "10px", fontWeight: 700, color: "#7a5a14", lineHeight: 1.6 }}>
-                          {KURARI_EX_ACCUMULATION_RULES_UI_SUMMARY}
-                        </div>
-                      </div>
-                    </div>
-                  ) : null}
+
                 </div>
                 <div style={{ marginBottom: "10px", fontSize: "10px", color: "#8b94a5", lineHeight: 1.7 }}>出力ファイル名: {predictionExportFileName}</div>
                 <div style={{ borderRadius: "28px", border: "1px solid #e7def3", background: "linear-gradient(180deg, rgba(252,251,255,0.99) 0%, rgba(247,248,252,0.98) 100%)", padding: "16px", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.74)" }}>
@@ -12987,7 +11487,7 @@ if (
                     <div style={{ fontSize: "28px", fontWeight: 900, color: "#081224", marginBottom: "8px", lineHeight: 1.15 }}>GPT予想貼り付け欄</div>
                     <div style={{ fontSize: "13px", color: "#526072", lineHeight: 1.9 }}>GPTから返ってきた予想文を貼り付けて保存します。保存した予想はReview側の振り返りやKURARI EX連携に利用します。</div>
                   </div>
-                  {predictionSlotStatus ? <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "9999px", padding: "6px 10px", fontSize: "10px", fontWeight: 900, background: "#f2ecfb", color: "#7a67b8", border: "1px solid #e0d6f4", whiteSpace: "nowrap" }}>{predictionSlotStatus}</span> : null}
+                  {predictionSlotStatus || selectedPredictionSaveBlocked ? <span role="status" style={{ minWidth: 0, overflowWrap: "anywhere", padding: "6px 10px", fontSize: "12px", fontWeight: 900, color: "#7a67b8" }}>{selectedPredictionSaveBlocked ? "保存不整合：このRは集計・出力から除外しています" : predictionSlotStatus}</span> : null}
                 </div>
                 <div style={{ display: "grid", gap: "14px" }}>
                   <div
@@ -13084,7 +11584,7 @@ if (
                     <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.14em", color: "#7b8a9d", marginBottom: "8px" }}>保存済みプレビュー</div>
                     <div style={{ whiteSpace: "pre-wrap", fontSize: "12px", lineHeight: 1.9, color: "#526072", maxHeight: "220px", overflow: "auto" }}>{selectedSavedPredictionSlot?.predictionText || "このレースの保存済み予想はまだありません。"}</div>
                   </div>
-                  
+
                 </div>
               </article>
               </div>

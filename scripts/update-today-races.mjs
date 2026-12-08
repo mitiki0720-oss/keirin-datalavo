@@ -2632,18 +2632,27 @@ function extractKdreamsPreviousRaceResultsMap(html) {
   return resultMap;
 }
 
+function findKdreamsStatsTable(html, headerPattern) {
+  const dom = load(html);
+  const table = dom("table.racecard_table").toArray().find(element =>
+    dom(element).find("th").toArray().some(cell => headerPattern.test(cleanCellText(dom(cell).text()))));
+  return table ? dom.html(table) : "";
+}
+
 function extractKdreamsYearlyStatsMap(html) {
-  const tableHtml = matchOne(html, [
-    /(<table[^>]*class="racecard_table none"[^>]*>[\s\S]*?<th colspan="16">\s*年間勝利度数\s*<\/th>[\s\S]*?<\/table>)/i,
-  ]);
+  const tableHtml = findKdreamsStatsTable(html, /^年間勝利度数$/u);
   const statsMap = new Map();
-  const stageLabels = ["決勝", "一般", "予2", "予1"];
+  const table = load(tableHtml);
+  const stageLabels = table('th[colspan="4"]').toArray().map(cell => cleanCellText(table(cell).text()));
+  if (stageLabels.length !== 4 || new Set(stageLabels).size !== 4 || stageLabels.some(label => !label)) return statsMap;
 
   extractKdreamsRacecardRows(tableHtml).forEach(({ carNo, cells }) => {
-    if (cells.length < 26) return;
+    const metaIndex = cells.findIndex(cell => /\/\d+\/\d+/.test(String(cell).replace(/\s+/g, "")));
+    const statsStart = metaIndex + 5;
+    if (metaIndex < 0 || cells.length < statsStart + 16) return;
     const stageStats = {};
     stageLabels.forEach((label, index) => {
-      const offset = 10 + (index * 4);
+      const offset = statsStart + (index * 4);
       stageStats[label] = {
         wins: cells[offset] ?? "",
         seconds: cells[offset + 1] ?? "",
@@ -2653,7 +2662,7 @@ function extractKdreamsYearlyStatsMap(html) {
     });
 
     statsMap.set(carNo, buildKdreamsStatsSummary({
-      score: cells[9] ?? "",
+      score: cells[metaIndex + 4] ?? "",
       wins: sumKdreamsNumericCells(stageLabels.map((label) => stageStats[label].wins)),
       seconds: sumKdreamsNumericCells(stageLabels.map((label) => stageStats[label].seconds)),
       thirds: sumKdreamsNumericCells(stageLabels.map((label) => stageStats[label].thirds)),
@@ -2666,21 +2675,21 @@ function extractKdreamsYearlyStatsMap(html) {
 }
 
 function extractKdreamsSameTrackYearlyStatsMap(html) {
-  const tableHtml = matchOne(html, [
-    /(<table[^>]*class="racecard_table none"[^>]*>[\s\S]*?<th colspan="4">同走路年間勝利度数【([^】]+)】<\/th>[\s\S]*?<\/table>)/i,
-  ]);
+  const tableHtml = findKdreamsStatsTable(html, /^同走路年間勝利度数【[^】]+】$/u);
   const trackLength = matchOne(tableHtml, [/同走路年間勝利度数【([^】]+)】/i]);
   const statsMap = new Map();
 
   extractKdreamsRacecardRows(tableHtml).forEach(({ carNo, cells }) => {
-    if (cells.length < 14) return;
+    const metaIndex = cells.findIndex(cell => /\/\d+\/\d+/.test(String(cell).replace(/\s+/g, "")));
+    const statsStart = metaIndex + 5;
+    if (metaIndex < 0 || cells.length < statsStart + 4) return;
     statsMap.set(carNo, buildKdreamsStatsSummary({
       trackLength,
-      score: cells[9] ?? "",
-      wins: cells[10] ?? "",
-      seconds: cells[11] ?? "",
-      thirds: cells[12] ?? "",
-      losses: cells[13] ?? "",
+      score: cells[metaIndex + 4] ?? "",
+      wins: cells[statsStart] ?? "",
+      seconds: cells[statsStart + 1] ?? "",
+      thirds: cells[statsStart + 2] ?? "",
+      losses: cells[statsStart + 3] ?? "",
     }));
   });
 
@@ -2688,19 +2697,19 @@ function extractKdreamsSameTrackYearlyStatsMap(html) {
 }
 
 function extractKdreamsLocalFiveYearStatsMap(html) {
-  const tableHtml = matchOne(html, [
-    /(<table[^>]*class="racecard_table none"[^>]*>[\s\S]*?<th colspan="4">当所5年<\/th>[\s\S]*?<\/table>)/i,
-  ]);
+  const tableHtml = findKdreamsStatsTable(html, /^当所5年$/u);
   const statsMap = new Map();
 
   extractKdreamsRacecardRows(tableHtml).forEach(({ carNo, cells }) => {
-    if (cells.length < 14) return;
+    const metaIndex = cells.findIndex(cell => /\/\d+\/\d+/.test(String(cell).replace(/\s+/g, "")));
+    const statsStart = metaIndex + 5;
+    if (metaIndex < 0 || cells.length < statsStart + 4) return;
     statsMap.set(carNo, buildKdreamsStatsSummary({
-      score: cells[9] ?? "",
-      wins: cells[10] ?? "",
-      seconds: cells[11] ?? "",
-      thirds: cells[12] ?? "",
-      losses: cells[13] ?? "",
+      score: cells[metaIndex + 4] ?? "",
+      wins: cells[statsStart] ?? "",
+      seconds: cells[statsStart + 1] ?? "",
+      thirds: cells[statsStart + 2] ?? "",
+      losses: cells[statsStart + 3] ?? "",
     }));
   });
 
@@ -2711,9 +2720,7 @@ function extractKdreamsRiders(html) {
   const statsTableHtml = matchOne(html, [
     /(<table[^>]*class="racecard_table[^\"]*"[^>]*>[\s\S]*?<th colspan="14">直近4ヶ月の成績<\/th>[\s\S]*?<\/table>)/i,
   ]);
-  const commentTableHtml = matchOne(html, [
-    /(<table[^>]*class="racecard_table none"[^>]*>[\s\S]*?<th class="bdr_r">選手コメント<\/th>[\s\S]*?<\/table>)/i,
-  ]);
+  const commentTableHtml = findKdreamsStatsTable(html, /^選手コメント$/u);
   const riders = [];
   const commentByCarNo = new Map();
   const previousRaceResultsByCarNo = extractKdreamsPreviousRaceResultsMap(html);
@@ -2808,6 +2815,17 @@ function extractKdreamsRiders(html) {
       winRate: cells[winRateIndex] ?? "",
       quinellaRate: cells[quinellaRateIndex] ?? "",
       trifectaRate: cells[trifectaRateIndex] ?? "",
+      recentStats: {
+        period: "直近4ヶ月",
+        starts,
+        wins: cells[winsIndex] ?? "",
+        seconds: cells[secondsIndex] ?? "",
+        thirds: cells[thirdsIndex] ?? "",
+        losses: cells[losesIndex] ?? "",
+        winRate: cells[winRateIndex] ?? "",
+        quinellaRate: cells[quinellaRateIndex] ?? "",
+        trifectaRate: cells[trifectaRateIndex] ?? "",
+      },
       gearRatio: cells[gearRatioIndex] ?? "",
       totalScore: cells[scoreIndex] ?? "",
       comment: commentByCarNo.get(carNo) ?? "",
@@ -2851,7 +2869,7 @@ function createEmptyRaceDetail(raceNo, sourceNote) {
   };
 }
 
-async function fetchKdreamsRaceDetail(slug, kdreamsRaceId, raceNo, saveSample = false) {
+async function fetchKdreamsRaceDetail(slug, kdreamsRaceId, raceNo, saveSample = false, context = {}) {
   if (!slug || !kdreamsRaceId) {
     return createEmptyRaceDetail(raceNo, "kdreams racedetail unavailable");
   }
@@ -2888,9 +2906,25 @@ async function fetchKdreamsRaceDetail(slug, kdreamsRaceId, raceNo, saveSample = 
   }
 
   const title = extractKdreamsRaceTitle(html);
-  const riders = extractKdreamsRiders(html);
+  const fetchedAt = new Date().toISOString();
+  const riders = extractKdreamsRiders(html).map(rider => ({
+    ...rider,
+    supplementarySource: { name: "kdreams:racedetail", type: "unknown", url, fetchedAt },
+  }));
   const isGirls = /ガールズ|女子|L級|Ｌ級/i.test(title) || riders.some((rider) => /^L[12]$/i.test(rider.grade));
   const lineupData = extractKdreamsLineupFromForecast(html, raceNo, isGirls);
+  const observedDateParts = html.match(/class="kaisai-detail_contents-header"[^>]*>\s*(\d{4})年(\d{2})月(\d{2})日/u);
+  const observedDate = observedDateParts ? observedDateParts.slice(1, 4).join("-") : "";
+  const observedVenueCode = /^\d{16}$/u.test(String(kdreamsRaceId)) ? String(kdreamsRaceId).slice(0, 2) : "";
+  if ((context.date && observedDate !== context.date)
+    || (context.venueCode && observedVenueCode !== String(context.venueCode))
+    || Number(String(kdreamsRaceId).slice(-2)) !== Number(raceNo)) {
+    return createEmptyRaceDetail(raceNo, `kdreams racedetail identity/date mismatch: ${url}`);
+  }
+  const lineupObservation = lineupData.lineup && observedDate && observedVenueCode
+    && Number(String(kdreamsRaceId).slice(-2)) === Number(raceNo)
+    ? { date: observedDate, venueCode: observedVenueCode, raceNo, provider: "kdreams", fetchedAt }
+    : null;
   const raceOperation = normalizeOperationStatus(`${title} ${stripTags(html).slice(0, 3000)}`, "scheduled");
   const baseSourceNote = lineupData.lineup
     ? `kdreams racedetail=${url} / lineFallback: kdreams lineup accepted`
@@ -2919,6 +2953,12 @@ async function fetchKdreamsRaceDetail(slug, kdreamsRaceId, raceNo, saveSample = 
     title,
     lineup: lineupData.lineup,
     kdreamsLineupRaw: lineupData.rawText,
+    date: observedDate,
+    venueCode: observedVenueCode,
+    lineupObservation,
+    sourceName: "kdreams:racedetail",
+    sourceType: "unknown",
+    sourceFetchedAt: fetchedAt,
     ...createOperationFields("race", raceOperation, "kdreams:racedetail", `${getJstNowParts().isoDateTime}+09:00`),
     isGirls,
     sourceNote: appendUniqueNote(appendUniqueNote(baseSourceNote, riderFallbackNote), missingRiderNote),
@@ -3212,6 +3252,7 @@ function mergeRaceDetailWithFallback(primary, fallback) {
   const safeFallback = fallback ?? createEmptyRaceDetail(primary?.raceNo ?? 0, "fallback unavailable");
   const primaryHasData = hasMeaningfulRaceData(safePrimary);
   const fallbackHasData = hasMeaningfulRaceData(safeFallback);
+  const kdreamsLineupOwner = safePrimary.kdreamsLineupRaw ? safePrimary : safeFallback;
 
   const merged = {
     raceNo: safePrimary.raceNo ?? safeFallback.raceNo,
@@ -3225,6 +3266,12 @@ function mergeRaceDetailWithFallback(primary, fallback) {
     winticketLineupRaw: safePrimary.winticketLineupRaw || safeFallback.winticketLineupRaw,
     netkeirinLineupRaw: safePrimary.netkeirinLineupRaw || safeFallback.netkeirinLineupRaw,
     kdreamsLineupRaw: safePrimary.kdreamsLineupRaw || safeFallback.kdreamsLineupRaw,
+    date: kdreamsLineupOwner.date || "",
+    venueCode: kdreamsLineupOwner.venueCode || "",
+    lineupObservation: kdreamsLineupOwner.lineupObservation ?? null,
+    sourceName: safePrimary.sourceName || safeFallback.sourceName || "",
+    sourceType: safePrimary.sourceType || safeFallback.sourceType || "unknown",
+    sourceFetchedAt: safePrimary.sourceFetchedAt || safeFallback.sourceFetchedAt || "",
     raceOperationStatus: safePrimary.raceOperationStatus || safeFallback.raceOperationStatus || "unknown",
     raceOperationLabel: safePrimary.raceOperationLabel || safeFallback.raceOperationLabel || "",
     raceOperationReason: safePrimary.raceOperationReason || safeFallback.raceOperationReason || "",
@@ -4455,6 +4502,7 @@ async function main() {
               detailLink?.raceId,
               raceNo,
               !savedKdreamsSample,
+              { date: todayIso, venueCode: venue.venueCode },
             )
           : createEmptyRaceDetail(raceNo, "kdreams racedetail disabled by source policy");
         const netkeirinRace = SOURCE_POLICY.netkeirin

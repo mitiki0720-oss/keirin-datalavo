@@ -27,7 +27,9 @@ import {
   type ReviewRacePerformance,
 } from "../lib/reviewPerformanceMetrics";
 import { buildReviewRaceSourceUnion } from "../lib/reviewRaceSourceUnion";
+import { visiblePredictionRecords, type PredictionSlotSaveState } from "../lib/predictionSlotSave";
 type PredictionSlotRecord = {
+  saveState?: PredictionSlotSaveState;
   raceKey: string;
   raceId: string;
   venue: string;
@@ -712,6 +714,7 @@ function normalizeReviewPredictionSlotRecord(record: Partial<PredictionSlotRecor
     raceNumber: Number.isFinite(raceNumber) ? raceNumber : 0,
     predictionText: record.predictionText ?? "",
     predictionJson: record.predictionJson,
+    saveState: record.saveState,
     savedAt: getReviewFallbackSavedAt(date, record.savedAt),
   };
 }
@@ -807,7 +810,7 @@ function loadPredictionSlots() {
   if (typeof window === "undefined") return {} as Record<string, PredictionSlotRecord>;
   const parsed = safeJsonParse<Record<string, Partial<PredictionSlotRecord>>>(window.localStorage.getItem(PREDICTION_SLOT_STORAGE_KEY), {});
   const normalized = Object.fromEntries(
-    Object.entries(parsed).map(([key, value]) => [
+    Object.entries(visiblePredictionRecords(parsed, window.localStorage)).map(([key, value]) => [
       key,
       normalizeReviewPredictionSlotRecord(value),
     ]),
@@ -819,7 +822,7 @@ function loadPredictionResults() {
   if (typeof window === "undefined") return {} as Record<string, PredictionResultRecord>;
   const parsed = safeJsonParse<Record<string, Partial<PredictionResultRecord>>>(window.localStorage.getItem(PREDICTION_RESULT_STORAGE_KEY), {});
   const normalized = Object.fromEntries(
-    Object.entries(parsed).map(([key, value]) => [key, normalizeReviewPredictionResultRecord(value)]),
+    Object.entries(visiblePredictionRecords(parsed, window.localStorage)).map(([key, value]) => [key, normalizeReviewPredictionResultRecord(value)]),
   ) as Record<string, PredictionResultRecord>;
   return normalized;
 }
@@ -2033,7 +2036,7 @@ function getReviewPredictionExportText(race: Pick<VenueReviewRace, "predictionTe
 }
 
 function resolveReviewRacePerformance(
-  slot: Pick<PredictionSlotRecord, "predictionText" | "predictionJson"> | undefined,
+  slot: Pick<PredictionSlotRecord, "predictionText" | "predictionJson" | "saveState"> | undefined,
   resultRecord: PredictionResultRecord | undefined,
   feedRace: PredictionRaceItem | undefined,
 ): ReviewRacePerformanceView {
@@ -2070,6 +2073,7 @@ function resolveReviewRacePerformance(
     resultOrder,
     payoutByBetType,
     manualActualInvestment: resultRecord?.investmentSource === "manual" ? resultRecord.investment : undefined,
+    validatedPrediction: slot?.saveState === "validated",
   });
 }
 
@@ -2292,11 +2296,13 @@ function buildResultCopy(
       ? "予想未保存 / 的中・収支未判定"
       : isReviewAllRefundRace(race.feedRace)
       ? REVIEW_ALL_REFUND_HIT_LABEL
+      : resolvedMetrics.classification.purchaseDecision === "hold" ? "予想保留・通常精算対象外"
+      : resolvedMetrics.classification.warnings.includes("manual-investment-skip-conflict") ? "購入記録と予想が不一致・精算保留"
       : hitStatus === "purchase-hit"
         ? "実購入的中"
         : hitStatus === "shadow-hit"
           ? "影目のみHIT"
-          : resolvedMetrics.classification.explicitSkip
+                          : resolvedMetrics.classification.explicitSkip
             ? "SKIP / 購入なし"
           : hitStatus === "miss"
             ? "不的中"
@@ -2542,7 +2548,10 @@ export default function ReviewPage() {
     ? (isTodaySelected ? "LIVE WORKBENCH" : isYesterdaySelected ? "YESTERDAY WORKBENCH" : "HISTORICAL WORKBENCH")
     : "FILE ARCHIVE";
   const slotMap = useMemo(
-    () => mergeReviewPredictionSlots(publicSlotMap, localSlotMap),
+    () => {
+      const merged = mergeReviewPredictionSlots(publicSlotMap, localSlotMap);
+      return typeof window === "undefined" ? merged : visiblePredictionRecords(merged, window.localStorage);
+    },
     [localSlotMap, publicSlotMap],
   );
 
@@ -3677,6 +3686,10 @@ export default function ReviewPage() {
                         ? { label: getReviewRefundLabel(race.performance), color: "#687080", background: "rgba(119,128,145,0.07)", border: "rgba(119,128,145,0.2)" }
                         : hasUnverifiedReviewRefund(race.feedRace)
                           ? { label: "返還情報未照合・精算保留", color: "#687080", background: "rgba(119,128,145,0.07)", border: "rgba(119,128,145,0.2)" }
+                        : race.performance.classification.purchaseDecision === "hold"
+                          ? { label: "予想保留", color: "#687080", background: "rgba(119,128,145,0.07)", border: "rgba(119,128,145,0.2)" }
+                        : race.performance.classification.warnings.includes("manual-investment-skip-conflict")
+                          ? { label: "購入記録不一致・精算保留", color: "#687080", background: "rgba(119,128,145,0.07)", border: "rgba(119,128,145,0.2)" }
                         : race.performance.status === "purchase-hit"
                         ? { label: "実購入的中", color: "#166b4f", background: "rgba(38,153,106,0.11)", border: "rgba(38,153,106,0.3)" }
                         : race.performance.status === "shadow-hit"

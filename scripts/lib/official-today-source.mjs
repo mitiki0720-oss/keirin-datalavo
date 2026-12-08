@@ -113,6 +113,8 @@ export function officialEntryToTodayRider(entry) {
     style: clean(entry.style),
     score: entry.score == null ? "" : String(entry.score),
     s: entry.stats?.startCount == null ? "" : String(entry.stats.startCount),
+    h: entry.stats?.homeCount == null ? "" : String(entry.stats.homeCount),
+    hSource: entry.stats?.homeCount == null ? "" : "KEIRIN.JP:JSJ006",
     b: entry.stats?.backCount == null ? "" : String(entry.stats.backCount),
     nige: entry.stats?.escapeCount == null ? "" : String(entry.stats.escapeCount),
     escape: entry.stats?.escapeCount == null ? "" : String(entry.stats.escapeCount),

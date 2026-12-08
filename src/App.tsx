@@ -1,9 +1,7 @@
 ﻿import { useEffect, useState } from "react";
 import AnalysisMaterialPage from "./pages/AnalysisMaterialPage";
 import DashboardPage from "./pages/DashboardPage";
-import ExDataPage from "./pages/ExDataPage";
 import MobileDashboardPage from "./pages/MobileDashboardPage";
-import MonthlyReviewPage from "./pages/MonthlyReviewPage";
 import PredictionPage from "./pages/PredictionPage";
 import RacesPage from "./pages/RacesPage";
 import ReviewPage from "./pages/ReviewPage";
@@ -80,14 +78,6 @@ export default function App() {
 
   if (route.startsWith("mobile-dashboard")) {
     return <MobileDashboardPage />;
-  }
-
-  if (route.startsWith("ex-data-page")) {
-    return <ExDataPage />;
-  }
-
-  if (route.startsWith("monthly-review-page")) {
-    return <MonthlyReviewPage />;
   }
 
   if (route.startsWith("races-page")) {

@@ -1,5 +1,9 @@
 export type KeirinPredictionGrade = "A" | "B" | "C";
-export type KeirinPurchaseDecision = "BUY" | "VALUE_BUY" | "SKIP";
+export type KeirinPurchaseDecision = "BUY" | "VALUE_BUY" | "SKIP" | "HOLD" | "HOLD_DB_ACCESS";
+
+export type KeirinPredictionHoldStatus = "HOLD" | "HOLD_DB_ACCESS";
+export const isKeirinPredictionHold = (value: unknown): value is KeirinPredictionHoldStatus =>
+  value === "HOLD" || value === "HOLD_DB_ACCESS";
 export type KeirinCanonicalTicketSection = "purchase" | "shadow";
 
 export type KeirinCanonicalTicket = {
@@ -20,6 +24,7 @@ export type KeirinCanonicalPredictionBlock = {
   metadataRaceNumber?: number;
   raceSelectGrade?: KeirinPredictionGrade;
   purchaseDecision?: KeirinPurchaseDecision;
+  holdStatus?: KeirinPredictionHoldStatus;
   purchasePoints?: number;
   investmentYen?: number;
   purchaseTickets: KeirinCanonicalTicket[];
@@ -46,6 +51,41 @@ const getSectionBounds = (lines: string[], header: string) => {
   const end = lines.findIndex((line, index) => index > start && /^【[^】]+】$/u.test(line));
   return { start, end: end < 0 ? lines.length : end };
 };
+
+const readSingleField = (lines: string[], field: string) => {
+  const pattern = new RegExp(`^${field}[ \\t]*:[ \\t]*(.*)$`, "iu");
+  const values = lines.flatMap((line) => {
+    const match = line.match(pattern);
+    return match ? [match[1].toUpperCase()] : [];
+  });
+  return values.length === 1 ? values[0] : undefined;
+};
+
+function readV11HoldStatus(lines: string[]): KeirinPredictionHoldStatus | undefined {
+  const entries = getSectionBounds(lines, "出走表");
+  const memo = getSectionBounds(lines, "設計メモ");
+  if (!entries || !memo || entries.start >= memo.start
+    || lines.filter((line) => line === "【設計メモ】").length !== 1) return;
+  const preamble = lines.slice(0, entries.start);
+  const planFields = { raceSelectGrade: "C", purchaseDecision: "SKIP", purchasePoints: "0", investmentYen: "0" };
+  if (!Object.entries(planFields).every(([field, expected]) =>
+    readSingleField(preamble, field) === expected && readSingleField(lines, field) === expected)) return;
+
+  const notes = lines.slice(memo.start + 1, memo.end);
+  if (readSingleField(notes, "DB_ACCESS") === "HOLD_DB_ACCESS") return "HOLD_DB_ACCESS";
+  if (readSingleField(notes, "predictionStatus") === "HOLD") return "HOLD";
+}
+
+export function isKeirinPredictionHeld(
+  value: unknown,
+  plan?: { purchaseDecision?: unknown; holdStatus?: unknown },
+) {
+  if (isKeirinPredictionHold(plan?.purchaseDecision)
+    || (plan?.purchaseDecision === "SKIP" && isKeirinPredictionHold(plan.holdStatus))) return true;
+  const text = normalizeText(value);
+  if (/^purchaseDecision[ \t]*:[ \t]*HOLD(?:_DB_ACCESS)?[ \t]*$/imu.test(text)) return true;
+  return readV11HoldStatus(text.split("\n").map((line) => line.trim())) !== undefined;
+}
 
 const parseTicketSection = (
   lines: string[],
@@ -114,7 +154,7 @@ export function parseKeirinCanonicalPredictionBlock(value: unknown): KeirinCanon
   const venue = text.match(/^venue\s*:\s*(.+?)\s*$/imu)?.[1]?.trim();
   const metadataRaceNumber = Number(text.match(/^race\s*:\s*(\d{1,2})R\s*$/imu)?.[1]);
   const grade = text.match(/^raceSelectGrade\s*:\s*(A|B|C)\s*$/imu)?.[1]?.toUpperCase() as KeirinPredictionGrade | undefined;
-  const decision = text.match(/^purchaseDecision\s*:\s*(BUY|VALUE_BUY|SKIP)\s*$/imu)?.[1]?.toUpperCase() as KeirinPurchaseDecision | undefined;
+  const decision = text.match(/^purchaseDecision[ \t]*:[ \t]*(BUY|VALUE_BUY|SKIP|HOLD|HOLD_DB_ACCESS)[ \t]*$/imu)?.[1]?.toUpperCase() as KeirinPurchaseDecision | undefined;
   const purchasePoints = parseIntegerField(text, "purchasePoints");
   const investmentYen = parseIntegerField(text, "investmentYen");
   const headerRaceNumber = Number(headerMatch?.[3]);
@@ -124,7 +164,7 @@ export function parseKeirinCanonicalPredictionBlock(value: unknown): KeirinCanon
     if (!date) errors.push("date-missing-or-invalid");
     if (!venue) errors.push("venue-missing");
     if (!Number.isInteger(metadataRaceNumber) || metadataRaceNumber <= 0) errors.push("race-missing-or-invalid");
-    if (!grade) errors.push("raceSelectGrade-missing-or-invalid");
+    if (!grade && !isKeirinPredictionHold(decision)) errors.push("raceSelectGrade-missing-or-invalid");
     if (!decision) errors.push("purchaseDecision-missing-or-invalid");
     if (purchasePoints === undefined) errors.push("purchasePoints-missing-or-invalid");
     if (investmentYen === undefined) errors.push("investmentYen-missing-or-invalid");
@@ -149,8 +189,8 @@ export function parseKeirinCanonicalPredictionBlock(value: unknown): KeirinCanon
     if (purchaseKeys.has(key)) errors.push(`purchase-shadow-overlap:${key}`);
   });
 
-  if (decision === "SKIP") {
-    if (grade !== "C") errors.push("skip-grade-mismatch");
+  if (decision === "SKIP" || isKeirinPredictionHold(decision)) {
+    if (decision === "SKIP" && grade !== "C") errors.push("skip-grade-mismatch");
     if (purchasePoints !== 0) errors.push("skip-purchase-points");
     if (investmentYen !== 0) errors.push("skip-investment-yen");
     if (purchaseTickets.length > 0) errors.push("skip-has-purchase-tickets");
@@ -171,12 +211,55 @@ export function parseKeirinCanonicalPredictionBlock(value: unknown): KeirinCanon
     metadataRaceNumber: Number.isInteger(metadataRaceNumber) ? metadataRaceNumber : undefined,
     raceSelectGrade: grade,
     purchaseDecision: decision,
+    holdStatus: isKeirinPredictionHold(decision) ? decision : readV11HoldStatus(lines),
     purchasePoints,
     investmentYen,
     purchaseTickets,
     shadowTickets,
     errors,
   };
+}
+
+// New writes require a complete standalone block; old saved originals are not migrated.
+export function validateKeirinPredictionSave(
+  value: string,
+  target: { date: string; venue: string; raceNumber: number },
+) {
+  const text = normalizeText(value).trim().replace(/^```(?:text)?[ \t]*\n([\s\S]*)\n```$/u, "$1");
+  const lines = text.split("\n").map(line => line.trim());
+  const parsed = parseKeirinCanonicalPredictionBlock(text);
+  const errors = [...parsed.errors];
+  const headers = lines.filter(line => /^【\d{4}-\d{2}-\d{2}\s+.+\s+\d{1,2}R】$/u.test(line));
+  if (headers.length !== 1 || lines[0] !== headers[0]) errors.push("single-race-header-required");
+  const metadata = lines.slice(1, lines.indexOf("【出走表】"));
+  for (const field of ["date", "venue", "race", "purchaseDecision", "purchasePoints", "investmentYen"]) {
+    const pattern = new RegExp(`^${field}[ \\t]*:`, "iu");
+    if (metadata.filter(line => pattern.test(line)).length !== 1
+      || lines.filter(line => pattern.test(line)).length !== 1) errors.push(`single-metadata-required:${field}`);
+  }
+  const gradeFields = metadata.filter(line => /^raceSelectGrade[ \t]*:/iu.test(line));
+  if (gradeFields.length > 1 || (!isKeirinPredictionHold(parsed.purchaseDecision) && gradeFields.length !== 1)) {
+    errors.push("single-raceSelectGrade-required");
+  }
+  for (const header of REQUIRED_SECTION_HEADERS) {
+    if (lines.filter(line => line === `【${header}】`).length !== 1) errors.push(`single-section-required:${header}`);
+  }
+  if (lines.some(line => /^```|^(?:【?買い目|【?影目|【?影買い目)/u.test(line)
+    && line !== "【買い目】" && line !== "【影目】")) errors.push("unexpected-ticket-heading");
+  if (parsed.date !== target.date || parsed.venue !== target.venue.normalize("NFKC").trim()
+    || parsed.metadataRaceNumber !== target.raceNumber) errors.push("selected-race-mismatch");
+  if ((parsed.purchaseDecision === "BUY" && parsed.raceSelectGrade !== "A")
+    || (parsed.purchaseDecision === "VALUE_BUY" && parsed.raceSelectGrade !== "B")) errors.push("purchase-grade-mismatch");
+  if (parsed.purchaseTickets.some(ticket => /^影/u.test(ticket.role))) errors.push("shadow-role-in-purchase");
+  for (const section of ["買い目", "影目"]) {
+    const bounds = getSectionBounds(lines, section);
+    const rows = bounds ? lines.slice(bounds.start + 1, bounds.end).filter(Boolean) : [];
+    if (!rows.length || (rows.includes("なし") && rows.length !== 1)) errors.push(`ambiguous-ticket-section:${section}`);
+    const nextHeading = section === "買い目" ? "【影目】" : "【設計メモ】";
+    if (!bounds || lines[bounds.end] !== nextHeading) errors.push(`unexpected-section-boundary:${section}`);
+  }
+  if (parsed.holdStatus && parsed.shadowTickets.length) errors.push("hold-has-shadow-tickets");
+  return { ...parsed, isValid: parsed.isValid && errors.length === 0, errors };
 }
 
 export function buildKeirinPredictionOutputFormatContract(input: {

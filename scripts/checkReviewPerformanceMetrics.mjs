@@ -1,17 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { Buffer } from "node:buffer";
-import ts from "typescript";
-
-const sourceUrl = new URL("../src/lib/reviewPerformanceMetrics.ts", import.meta.url);
-const source = await readFile(sourceUrl, "utf8");
-const compiled = ts.transpileModule(source, {
-  compilerOptions: {
-    module: ts.ModuleKind.ES2022,
-    target: ts.ScriptTarget.ES2022,
-  },
-}).outputText;
-const metrics = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`);
+import * as metrics from "../src/lib/reviewPerformanceMetrics.ts";
 
 const predictionJson = {
   tickets: [

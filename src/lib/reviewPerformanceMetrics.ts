@@ -1,3 +1,5 @@
+import { isKeirinPredictionHeld } from "./keirinPredictionCanonicalFormat.ts";
+
 export type ReviewTicketLike = {
   index?: unknown;
   betType?: unknown;
@@ -30,7 +32,7 @@ export type ReviewTicket = {
 export type ReviewTicketClassification = {
   status: "classified" | "unknown";
   source: "prediction-json-bet-plan" | "pre-race-ticket-snapshot" | "ticket-snapshot" | "prediction-text-explicit" | "unknown";
-  purchaseDecision: "buy" | "value-buy" | "skip" | "unknown";
+  purchaseDecision: "buy" | "value-buy" | "skip" | "hold" | "unknown";
   explicitSkip: boolean;
   purchaseTickets: ReviewTicket[];
   shadowTickets: ReviewTicket[];
@@ -381,6 +383,12 @@ export function classifyReviewTickets(
   predictionJson?: ReviewPredictionJsonLike | null,
   predictionText = "",
 ): ReviewTicketClassification {
+  if (isKeirinPredictionHeld(predictionText, predictionJson?.betPlan)) {
+    return {
+      status: "unknown", source: "unknown", purchaseDecision: "hold", explicitSkip: false,
+      purchaseTickets: [], shadowTickets: [], warnings: ["prediction-on-hold"],
+    };
+  }
   const directTickets = normalizeTickets(predictionJson?.tickets);
   const direct = resolveStructuredPlan(
     predictionJson?.betPlan,
@@ -434,6 +442,7 @@ export function evaluateReviewRacePerformance(input: {
   resultOrder?: string;
   payoutByBetType?: Partial<Record<ReviewTicket["betType"], number>>;
   manualActualInvestment?: number;
+  validatedPrediction?: boolean;
 }): ReviewRacePerformance {
   const classification = classifyReviewTickets(input.predictionJson, input.predictionText);
   const base = {
@@ -443,7 +452,11 @@ export function evaluateReviewRacePerformance(input: {
     matchedPurchaseTickets: [] as ReviewTicket[],
     matchedShadowTickets: [] as ReviewTicket[],
   };
-  if (!input.settled) return { ...base, status: "pending" };
+  if (input.validatedPrediction && classification.explicitSkip && (input.manualActualInvestment ?? 0) > 0) {
+    return { ...base, status: "pending",
+      classification: { ...classification, warnings: [...classification.warnings, "manual-investment-skip-conflict"] } };
+  }
+  if (!input.settled || classification.purchaseDecision === "hold") return { ...base, status: "pending" };
   if (classification.status === "unknown") return { ...base, status: "unknown" };
 
   const unitStakeYen = classification.unitStakeYen ?? 100;
