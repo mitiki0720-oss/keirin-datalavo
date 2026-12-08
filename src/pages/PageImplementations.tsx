@@ -4317,6 +4317,7 @@ export const mergePredictionTodayFeedsPreserveRichData = (feeds: PredictionToday
     : feeds;
   const [firstFeed, ...restFeeds] = mergeFeeds;
   const merged: PredictionTodayFeed = {
+    source: firstFeed.source,
     generatedAt: firstFeed.generatedAt,
     date: firstFeed.date,
     venues: [...(firstFeed.venues ?? [])],
@@ -4510,6 +4511,7 @@ export const buildPredictionExportText = ({
     "candidateCount: null（素材段階は候補未作成。予想出力時は購入候補＋影候補の実数を整数で記載し、18固定で補完しない）",
     "finalizationRequired: true",
     "購入予定は実投票・購入完了の証拠ではありません。実投票の確認とは分離してください。",
+    "公式に中止・全返還が確認されたRは予想対象外です。買い目・通常着順・的中／不的中・通常損失を生成しないでください。",
     ...(rookieRaceLabel ? [`レース区分: ${rookieRaceLabel}`] : []),
     "",
     "[B. KDreams 並び予想 / 周回予想]",
@@ -8688,7 +8690,7 @@ function buildPredictionKdreamsLineupExport(race?: PredictionRaceItem | null) {
       : race?.isGirls && parsed.orderLabel
         ? ["- ライン区切り: 周回予想のみ。ライン区切りなし"]
         : parsed.orderLabel
-          ? ["- ライン区切り: 未掲載"]
+          ? [`- ライン区切り: 未確認${kdreamsRaw && parsed.groupedGroups.length > 1 ? `。取得済みKDreams rawの区切り候補: ${parsed.groupedGroups.join(" / ")}（取得日時・同一性未照合、公式確定ラインではない）` : ""}`]
           : []),
     ...(shouldShowRookieNote ? [`- ${rookieNote}`] : []),
   ].join("\n");
@@ -8728,7 +8730,7 @@ function buildPredictionHistoricalRaceLine(item: PredictionRiderHistoricalRaceIt
       item.place,
       item.agari ? `上がり${item.agari}` : "",
     ].filter(Boolean).join(" / ");
-  return `- ${index + 1}走前: ${normalizePredictionExportValue(summary, "未取得")}`;
+  return `- 取得元掲載順${index + 1}: ${normalizePredictionExportValue(summary, "未取得")}（年月日・開催Rの時系列未照合。直近順位ではない）`;
 }
 
 function buildPredictionRiderProfileLine(context: PredictionExportRiderContext) {
@@ -8813,8 +8815,8 @@ function buildPredictionRecentPerformanceExport(contexts: PredictionExportRiderC
     const previousRaceSummary = normalizePredictionMaterialValue(context.rider.previousRaceSummary, "");
     const previousRaceLines = (context.rider.previousRaceResults ?? []).map((item, index) => buildPredictionHistoricalRaceLine(item, index));
     const sectionLines = [
-      ...(comment ? [`- コメント: ${comment}`] : []),
-      ...(previousRaceSummary ? [`- 前回出走要約: ${previousRaceSummary}`] : []),
+      ...(comment ? [`- コメント: ${comment}`] : ["- コメント: 未取得（取得元の未掲載とは断定しない）"]),
+      ...(previousRaceSummary ? [`- 取得元成績要約（掲載順・時系列未照合）: ${previousRaceSummary}`] : []),
       ...(previousRaceLines.length > 0 ? ["- 前回出走レース成績:", ...previousRaceLines] : []),
     ];
 

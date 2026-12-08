@@ -617,6 +617,12 @@ function hasKdreamsRiderMaterial(rider) {
   );
 }
 
+function hasCurrentKdreamsMaterial(race) {
+  return Array.isArray(race?.riders) && race.riders.length > 0
+    && race.riders.every(rider => rider.kdreamsMaterialVersion === 2
+      && rider.supplementarySource?.fetchedAt && rider.recentStats);
+}
+
 function hasKdreamsRiderIdentity(rider) {
   if (!rider || typeof rider !== "object") return false;
 
@@ -711,6 +717,9 @@ function preferBetterRiders(primary, fallback) {
     return primaryValidIdentityCount > fallbackValidIdentityCount ? primaryRiders : fallbackRiders;
   }
   const primaryScore = scoreRiderMaterial(primaryRiders);
+  const current = riders => riders.every(rider => rider.kdreamsMaterialVersion === 2
+    && rider.supplementarySource?.fetchedAt && rider.recentStats);
+  if (current(primaryRiders) !== current(fallbackRiders)) return current(primaryRiders) ? primaryRiders : fallbackRiders;
   const fallbackScore = scoreRiderMaterial(fallbackRiders);
   if (primaryScore !== fallbackScore) return primaryScore > fallbackScore ? primaryRiders : fallbackRiders;
   return primaryRiders.length >= fallbackRiders.length ? primaryRiders : fallbackRiders;
@@ -899,6 +908,7 @@ function isRaceLineupCheckedOrComplete(race) {
 }
 
 function isRaceRiderDetailCheckedOrComplete(race) {
+  if (SOURCE_POLICY.kdreams && !hasCurrentKdreamsMaterial(race)) return false;
   if (Array.isArray(race?.riders) && race.riders.some((rider) => hasSubstantiveRiderDetail(rider))) {
     if (
       !SOURCE_POLICY.kdreams
@@ -1009,6 +1019,8 @@ function shouldFetchLineupForRace(race, venue, updatePhase) {
 function shouldFetchRiderDetailForRace(race, venue, updatePhase) {
   if (!isVenueInPhaseSession(venue, updatePhase)) return false;
   const riderMissing =
+    (SOURCE_POLICY.kdreams && !hasCurrentKdreamsMaterial(race))
+    ||
     !Array.isArray(race?.riders)
     || !race.riders.some((rider) => hasSubstantiveRiderDetail(rider))
     || hasLineupRiderShortage(race)
@@ -2909,6 +2921,7 @@ async function fetchKdreamsRaceDetail(slug, kdreamsRaceId, raceNo, saveSample = 
   const fetchedAt = new Date().toISOString();
   const riders = extractKdreamsRiders(html).map(rider => ({
     ...rider,
+    kdreamsMaterialVersion: 2,
     supplementarySource: { name: "kdreams:racedetail", type: "unknown", url, fetchedAt },
   }));
   const isGirls = /ガールズ|女子|L級|Ｌ級/i.test(title) || riders.some((rider) => /^L[12]$/i.test(rider.grade));
