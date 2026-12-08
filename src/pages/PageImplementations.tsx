@@ -9618,7 +9618,7 @@ export function PredictionPage() {
   const [publishedPredictionDates, setPublishedPredictionDates] = useState<string[]>([]);
   const [copyStatus, setCopyStatus] = useState("");
   const [predictionBatchRange, setPredictionBatchRange] = useState<PredictionBatchRangePreset>("1-7");
-  const [pendingPredictionBatchCopyRange, setPendingPredictionBatchCopyRange] = useState<PredictionBatchRangePreset | null>(null);
+  const predictionCopyAttemptRef = useRef(0);
   const [predictionBatchCopyStatus, setPredictionBatchCopyStatus] = useState("");
   const [savedPredictionSlots, setSavedPredictionSlots] = useState<PredictionSlotMap>(() => loadStoredPredictionSlots());
   const [savedPredictionResults, setSavedPredictionResults] = useState<PredictionResultMap>(() => loadStoredPredictionResults());
@@ -10857,13 +10857,23 @@ selectedWeatherFallbackText
   useEffect(() => {
     if (!selectedPredictionMaterialVenue) return;
     setPredictionBatchRange(predictionBatchCopyRanges[0]?.id ?? "1-7");
-    setPendingPredictionBatchCopyRange(null);
-    setPredictionBatchCopyStatus("");
   }, [predictionBatchCopyRanges, selectedPredictionMaterialVenue?.id]);
 
+  const predictionCopyScope = `${predictionFeed?.date ?? ""}:${selectedVenue?.id ?? ""}:${selectedRace?.raceNo ?? ""}`;
+  useEffect(() => {
+    predictionCopyAttemptRef.current += 1;
+    setCopyStatus("");
+    setPredictionBatchCopyStatus("");
+    return () => { predictionCopyAttemptRef.current += 1; };
+  }, [predictionCopyScope]);
+
+  const predictionBatchInput = useMemo(
+    () => ({ predictionFeed, selectedPredictionMaterialVenue, selectedPredictionMaterialRace, selectedVenueGradeLabel, selectedVenueSummary, selectedWeather, selectedWeatherFallbackText, weatherByRace, weatherStatusByRace, predictionRegistrationIdentityCandidates }),
+    [predictionFeed, selectedPredictionMaterialVenue, selectedPredictionMaterialRace, selectedVenueGradeLabel, selectedVenueSummary, selectedWeather, selectedWeatherFallbackText, weatherByRace, weatherStatusByRace, predictionRegistrationIdentityCandidates],
+  );
   const predictionBatchMaterial = useMemo(
-    () => buildPredictionBatchExportText({ predictionFeed, selectedPredictionMaterialVenue, selectedPredictionMaterialRace, predictionBatchRange, selectedVenueGradeLabel, selectedVenueSummary, selectedWeather, selectedWeatherFallbackText, weatherByRace, weatherStatusByRace, predictionRegistrationIdentityCandidates }),
-    [predictionFeed, selectedPredictionMaterialVenue, selectedPredictionMaterialRace, predictionBatchRange, selectedVenueGradeLabel, selectedVenueSummary, selectedWeather, selectedWeatherFallbackText, weatherByRace, weatherStatusByRace, predictionRegistrationIdentityCandidates],
+    () => buildPredictionBatchExportText({ ...predictionBatchInput, predictionBatchRange }),
+    [predictionBatchInput, predictionBatchRange],
   );
   const gptExportLineCount = useMemo(() => gptExportText.split(/\r?\n/).length, [gptExportText]);
   const gptExportCharCount = useMemo(() => gptExportText.length, [gptExportText]);
@@ -10881,34 +10891,42 @@ selectedWeatherFallbackText
 
   const predictionSlotSaveStateLabel = selectedSavedPredictionSlot ? "保存済み" : "未保存";
 
-  const handlePredictionCopy = async () => {
+  const hasMatchingMaterialVenue = Boolean(predictionFeed?.date === TODAY && selectedVenue
+    && selectedPredictionMaterialVenue
+    && normalizePredictionVenueName(selectedVenue.venue) === normalizePredictionVenueName(selectedPredictionMaterialVenue.venue)
+    && getPredictionVenueCode(selectedVenue) === getPredictionVenueCode(selectedPredictionMaterialVenue));
 
+  const writeMaterialToClipboard = async (text: string, setStatus: (status: string) => void, success: string) => {
+    const attempt = ++predictionCopyAttemptRef.current;
+    setStatus("");
     try {
-      await navigator.clipboard.writeText(gptExportText);
-      setCopyStatus("コピーしました");
+      // Invoke within the click handler, before yielding browser user activation.
+      await navigator.clipboard.writeText(text);
+      if (attempt === predictionCopyAttemptRef.current) setStatus(success);
     } catch {
-      setCopyStatus("コピーに失敗しました");
+      if (attempt === predictionCopyAttemptRef.current) setStatus("コピーに失敗しました。再試行してください。");
     }
+  };
+
+  const handlePredictionCopy = () => {
+    if (!hasMatchingMaterialVenue || !selectedRace || selectedRace.raceNo !== selectedPredictionMaterialRace.raceNo
+      || !gptExportText.trim()) {
+      predictionCopyAttemptRef.current += 1;
+      setCopyStatus("当日の選択レースの素材がありません");
+      return;
+    }
+    void writeMaterialToClipboard(gptExportText, setCopyStatus, "コピーしました");
   };
 
   const handlePredictionBatchCopy = (range: PredictionBatchRangePreset) => {
-    setPredictionBatchCopyStatus("");
-    setPredictionBatchRange(range);
-    setPendingPredictionBatchCopyRange(range);
-  };
-
-  const handleLegacyPredictionBatchCopy = async () => {
-
-    if (predictionBatchMaterial.raceCount === 0) {
+    const material = buildPredictionBatchExportText({ ...predictionBatchInput, predictionBatchRange: range });
+    if (!hasMatchingMaterialVenue || !predictionBatchCopyRanges.some(item => item.id === range) || material.raceCount === 0) {
+      predictionCopyAttemptRef.current += 1;
       setPredictionBatchCopyStatus("対象範囲にレースがありません");
       return;
     }
-    try {
-      await navigator.clipboard.writeText(predictionBatchMaterial.text);
-      setPredictionBatchCopyStatus("まとめ素材をコピーしました");
-    } catch {
-      setPredictionBatchCopyStatus("まとめ素材のコピーに失敗しました");
-    }
+    setPredictionBatchRange(range);
+    void writeMaterialToClipboard(material.text, setPredictionBatchCopyStatus, "まとめ素材をコピーしました");
   };
 
   const handlePredictionDownload = () => {
@@ -11361,6 +11379,15 @@ selectedWeatherFallbackText
                 </div>
 
                 <div>
+                  <button
+                    type="button"
+                    onClick={handlePredictionCopy}
+                    disabled={!hasMatchingMaterialVenue || !selectedRace}
+                    style={{ border: "1px solid #d8cbed", borderRadius: "9999px", padding: "12px 16px", background: "#fff", color: "#4f328b", fontSize: "12px", fontWeight: 900, marginBottom: "12px" }}
+                  >
+                    {selectedRace ? `${selectedRace.raceNo}Rの素材をコピー` : "単R素材をコピー"}
+                  </button>
+                  {copyStatus && <div role="status" style={{ marginBottom: "12px", color: "#4f328b", fontSize: "12px" }}>{copyStatus}</div>}
                   <div style={{ marginBottom: "9px", fontSize: "10px", fontWeight: 900, letterSpacing: "0.14em", color: "#745ab4" }}>COPY RANGE</div>
                   <div style={{ display: "grid", gridTemplateColumns: predictionBatchCopyRanges.length > 1 && !isPredictionCompactLayout ? "repeat(2, minmax(0, 1fr))" : "1fr", gap: "10px" }}>
                     {predictionBatchCopyRanges.map((range) => (
@@ -11368,8 +11395,7 @@ selectedWeatherFallbackText
                         key={range.id}
                         type="button"
                         onClick={() => handlePredictionBatchCopy(range.id)}
-                        disabled={pendingPredictionBatchCopyRange !== null}
-                        style={{ minWidth: 0, border: "none", borderRadius: "9999px", padding: "14px 16px", background: "linear-gradient(135deg, #5f46a8 0%, #405fc5 100%)", color: "#fff", fontSize: "12px", fontWeight: 900, letterSpacing: "0.03em", cursor: pendingPredictionBatchCopyRange ? "wait" : "pointer", opacity: pendingPredictionBatchCopyRange ? 0.64 : 1, boxShadow: "0 14px 26px rgba(73, 64, 153, 0.18)" }}
+                        style={{ minWidth: 0, border: "none", borderRadius: "9999px", padding: "14px 16px", background: "linear-gradient(135deg, #5f46a8 0%, #405fc5 100%)", color: "#fff", fontSize: "12px", fontWeight: 900, letterSpacing: "0.03em", cursor: "pointer", boxShadow: "0 14px 26px rgba(73, 64, 153, 0.18)" }}
                       >
                         {range.startR}R〜{range.endR}Rをコピー
                       </button>
@@ -11643,7 +11669,7 @@ selectedWeatherFallbackText
                   <textarea readOnly value={predictionBatchMaterial.text} style={{ width: "100%", minHeight: "520px", maxHeight: "760px", borderRadius: "20px", border: "1px solid #e3dcf1", background: "rgba(255,255,255,0.96)", padding: "19px 21px", resize: "vertical", fontSize: "12.5px", lineHeight: 1.95, color: "#334155", outline: "none", fontFamily: '"SFMono-Regular", "Consolas", "BIZ UDPGothic", monospace' }} />
                 </div>
 
-                <button type="button" onClick={handleLegacyPredictionBatchCopy} disabled={predictionBatchMaterial.raceCount === 0} style={{ width: "fit-content", minWidth: "190px", border: "none", borderRadius: "9999px", padding: "14px 22px", background: "linear-gradient(135deg, #5f46a8 0%, #405fc5 100%)", color: "#fff", fontSize: "13px", fontWeight: 900, letterSpacing: "0.05em", cursor: predictionBatchMaterial.raceCount > 0 ? "pointer" : "not-allowed", opacity: predictionBatchMaterial.raceCount > 0 ? 1 : 0.5, boxShadow: "0 14px 28px rgba(73, 64, 153, 0.2)" }}>まとめてコピー</button>
+                <button type="button" onClick={() => handlePredictionBatchCopy(predictionBatchRange)} disabled={predictionBatchMaterial.raceCount === 0} style={{ width: "fit-content", minWidth: "190px", border: "none", borderRadius: "9999px", padding: "14px 22px", background: "linear-gradient(135deg, #5f46a8 0%, #405fc5 100%)", color: "#fff", fontSize: "13px", fontWeight: 900, letterSpacing: "0.05em", cursor: predictionBatchMaterial.raceCount > 0 ? "pointer" : "not-allowed", opacity: predictionBatchMaterial.raceCount > 0 ? 1 : 0.5, boxShadow: "0 14px 28px rgba(73, 64, 153, 0.2)" }}>まとめてコピー</button>
               </article>)}
 
           </section>

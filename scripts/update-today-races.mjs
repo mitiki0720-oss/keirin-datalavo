@@ -4100,7 +4100,8 @@ function extractOfficialAllRefundPayoutItems(officialRace) {
   return items;
 }
 
-async function loadOfficialAllRefundRaceMap(todayIso) {
+async function loadOfficialAllRefundRaceMap(todayIso, validatedPayload) {
+  if (validatedPayload) return buildOfficialAllRefundRaceMap(todayIso, validatedPayload);
   let payload = null;
 
   try {
@@ -4108,22 +4109,40 @@ async function loadOfficialAllRefundRaceMap(todayIso) {
   } catch {
     return new Map();
   }
-  if (payload?.date !== todayIso) return new Map();
+  return buildOfficialAllRefundRaceMap(todayIso, payload);
+}
 
+function buildOfficialAllRefundRaceMap(todayIso, payload) {
   const map = new Map();
+  if (payload?.date !== todayIso || payload?.source?.provider !== "KEIRIN.JP" || payload.errorCount !== 0) return map;
+  const seen = new Set();
+  const payoutGroups = ["quinella", "exacta", "trio", "trifecta", "wide", "bracketQuinella", "bracketExacta"];
 
   for (const venue of payload?.venues ?? []) {
     const venueName = normalizeOfficialRefundVenueName(venue?.venueName ?? venue?.name ?? venue?.venue ?? "");
-    if (!venueName) continue;
+    const venueCode = String(venue?.venueCode ?? "");
+    if (!venueName || venue.date !== todayIso || !/^\d{2}$/u.test(venueCode)) return new Map();
 
     for (const race of venue?.races ?? []) {
       const raceNo = Number(race?.raceNumber ?? race?.raceNo ?? race?.no ?? 0);
-      if (!Number.isFinite(raceNo) || raceNo <= 0) continue;
+      const key = venueCode + ":" + raceNo;
+      if (!Number.isInteger(raceNo) || raceNo < 1 || raceNo > 12 || seen.has(key)) return new Map();
+      seen.add(key);
 
       const refundPayouts = extractOfficialAllRefundPayoutItems(race);
       if (refundPayouts.length === 0) continue;
-
-      map.set(venueName + ":" + raceNo, {
+      if (race.operationStatus !== "cancelled" || race.officialPublicationState?.kind !== "cancelled"
+        || race.resultStatus !== "pending" || race.resultVisible !== false || race.resultCode !== 0
+        || race.finishOrder?.length !== 0 || race.payout2tan !== null || race.payout3tan !== null) continue;
+      const cancellationNote = String(race.officialPublicationState.note ?? "").normalize("NFKC");
+      if (![...cancellationNote.matchAll(/(\d+(?:\s*[,、・]\s*\d+)*)\s*(?:レース|R)\s*は中止(?:となりました|となります|です)?[。.]?/gu)]
+        .some(match => match[1].split(/\s*[,、・]\s*/u).map(Number).includes(raceNo))) continue;
+      if (!payoutGroups.every(group => {
+        const rows = race.payouts[group], row = rows?.[0];
+        return Array.isArray(rows) && rows.length === 1 && row?.combination === "" && row?.payoutYen === null
+          && ["【全返還】", "【未発売】"].includes(row.payoutDisplay);
+      })) continue;
+      map.set(key, {
         venueName,
         raceNo,
         payouts: refundPayouts,
@@ -4148,26 +4167,32 @@ function applyOfficialAllRefundResults(payload, allRefundRaceMap) {
 
   for (const venue of payload.venues) {
     const venueName = normalizeOfficialRefundVenueName(venue?.venue ?? venue?.venueName ?? venue?.name ?? "");
-    if (!venueName || !Array.isArray(venue.races)) continue;
+    const venueCode = String(venue?.venueCode ?? "");
+    if (!venueName || !/^\d{2}$/u.test(venueCode) || !Array.isArray(venue.races)) continue;
 
     for (const race of venue.races) {
       const raceNo = Number(race?.raceNo ?? race?.raceNumber ?? race?.no ?? 0);
       if (!Number.isFinite(raceNo) || raceNo <= 0) continue;
 
-      const refund = allRefundRaceMap.get(venueName + ":" + raceNo);
-      if (!refund) continue;
+      const refund = allRefundRaceMap.get(venueCode + ":" + raceNo);
+      if (!refund || refund.venueName !== venueName || isOfficialResultOnHold(race)
+        || (race.resultStatus === "confirmed" && race.raceOperationSource === "KEIRIN.JP:JSJ012")) continue;
 
       const nextPayouts = refund.payouts.length > 0 ? refund.payouts : [
         { betType: "\u5168\u8ced\u5f0f", combination: ALL_REFUND_TEXT, payout: ALL_REFUND_TEXT, popularity: null },
       ];
 
-      race.resultStatus = "confirmed";
+      Object.assign(race, createPendingRaceResultData(race.resultNote));
+      race.raceOperationStatus = "cancelled";
+      race.raceOperationLabel = "レース中止・全返還";
+      race.raceOperationSource = "KEIRIN.JP:JSJ012";
       race.resultNote = appendNote(race.resultNote, ALL_REFUND_NOTE);
       race.payouts = nextPayouts;
 
       race.result = {
         ...(race.result ?? {}),
-        status: "confirmed",
+        status: "pending",
+        reviewSettlementEligible: false,
         finishOrder: [],
         kimarite: "",
         secondKimarite: "",
@@ -4710,7 +4735,7 @@ async function main() {
     venues,
   };
 
-  const allRefundRaceMap = await loadOfficialAllRefundRaceMap(todayIso);
+  const allRefundRaceMap = await loadOfficialAllRefundRaceMap(todayIso, officialResults);
   const allRefundOverlay = applyOfficialAllRefundResults(payload, allRefundRaceMap);
   const allRefundAppliedCount = allRefundOverlay.appliedCount;
 
@@ -4861,7 +4886,7 @@ async function main() {
 
 const entrypoint = debugKdreamsOdds ? runKdreamsOddsDebug : main;
 
-export const todayUpdateTestApi = { resolveUpdatePhase, shouldFetchLineupForRace, shouldFetchRiderDetailForRace, shouldFetchOddsForRace, shouldFetchResultForRace, applyOfficialResultToRace, mergeRaceDetailWithFallback };
+export const todayUpdateTestApi = { resolveUpdatePhase, shouldFetchLineupForRace, shouldFetchRiderDetailForRace, shouldFetchOddsForRace, shouldFetchResultForRace, applyOfficialResultToRace, mergeRaceDetailWithFallback, buildOfficialAllRefundRaceMap, applyOfficialAllRefundResults };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) entrypoint().catch((error) => {
   console.error(error);

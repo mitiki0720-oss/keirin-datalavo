@@ -176,14 +176,36 @@ export async function fetchExpectedListData({ url = listUrl, now = new Date(), t
 
 const PAYOUT_GROUPS = ["WH2HaraiGakuDispItemSubData", "WT2HaraiGakuDispItemSubData", "SH2HaraiGakuDispItemSubData", "ST2HaraiGakuDispItemSubData", "RH3HaraiGakuDispItemSubData", "RT3HaraiGakuDispItemSubData", "WHaraiGakuDispItemSubData"];
 
-function validateUnrankedContext({ raceNumber, date, venueCode, entries, detail }) {
+function validateRaceHeader({ raceNumber, date, venueCode, entries, detail }) {
   const header = detail?.C0201data;
-  if (!isIsoDate(date) || !Number.isInteger(raceNumber) || raceNumber < 1 || raceNumber > 12
-    || entries?.resultCd !== 0 || detail?.resultCd !== 0 || normalizeDate(header?.selKaisai) !== date
-    || clean(header?.selKjyoCd) !== venueCode || integerValue(header?.selRaceNo) !== raceNumber
-    || clean(entries?.bKeirinjyoCd) !== venueCode) throw new Error("OFFICIAL_RESULT_RACE_IDENTITY_MISMATCH");
+  const code = value => /^\d{2}$/u.test(clean(value)) ? clean(value) : null;
+  const resultCode = value => Number.isInteger(value) ? value : null;
+  const fieldRows = [
+    ["target.date", "valid ISO date", isIsoDate(date) ? "valid ISO date" : null],
+    ["target.raceNumber", "1–12 integer", Number.isInteger(raceNumber) && raceNumber >= 1 && raceNumber <= 12 ? "1–12 integer" : null],
+    ["JSJ006.resultCd", 0, resultCode(entries?.resultCd)],
+    ["JSJ001.resultCd", 0, resultCode(detail?.resultCd)],
+    ["JSJ001.selKaisai", date, normalizeDate(header?.selKaisai) || null],
+    ["JSJ001.selKjyoCd", venueCode, code(header?.selKjyoCd)],
+    ["JSJ001.selRaceNo", raceNumber, integerValue(header?.selRaceNo)],
+    ["JSJ006.bKeirinjyoCd", venueCode, code(entries?.bKeirinjyoCd)],
+  ];
+  const mismatches = fieldRows.filter(([, expected, actual]) => expected !== actual)
+    .map(([field, expected, actual]) => ({ field, expected, actual }));
+  if (mismatches.length) throw Object.assign(new Error("OFFICIAL_RESULT_RACE_IDENTITY_MISMATCH"), { mismatches });
+  return header;
+}
+
+function validateUnrankedContext(context) {
+  const { entries } = context;
+  const header = validateRaceHeader(context);
   const starters = entries.sensyuTypeInfo, details = header?.C0201racedtl?.C0201sensyu;
-  if (!Array.isArray(starters) || !starters.length || !Array.isArray(details) || starters.length !== details.length) throw new Error("OFFICIAL_RESULT_RIDER_COUNT_MISMATCH");
+  if (!Array.isArray(starters) || !starters.length || !Array.isArray(details) || starters.length !== details.length) {
+    throw Object.assign(new Error("OFFICIAL_RESULT_RIDER_COUNT_MISMATCH"), { mismatches: [{
+      field: "JSJ006/JSJ001.riderCount", entries: Array.isArray(starters) ? starters.length : null,
+      detail: Array.isArray(details) ? details.length : null,
+    }] });
+  }
   const byCar = new Map(details.map(row => [clean(row.carNum), clean(row.numPlayer)]));
   const cars = new Set(), registrations = new Set();
   if (byCar.size !== details.length) throw new Error("OFFICIAL_RESULT_DETAIL_DUPLICATE");
@@ -194,6 +216,29 @@ function validateUnrankedContext({ raceNumber, date, venueCode, entries, detail 
     cars.add(car); registrations.add(registration);
   }
   return header;
+}
+
+function validateCancelledRows(rows, entries) {
+  const starters = new Map(entries.sensyuTypeInfo.map(row => [clean(row.syaban), row]));
+  const seen = new Set();
+  const name = value => clean(value).normalize("NFKC").replace(/\s/gu, "");
+  for (const row of rows) {
+    const car = clean(row?.syaban), starter = starters.get(car);
+    if (!starter || seen.has(car) || clean(row.sensyuRegistNo) !== clean(starter.sensyuRegistNo)
+      || name(row.sensyuName) !== name(starter.sensyuName)) {
+      throw Object.assign(new Error("OFFICIAL_CANCELLED_ROW_IDENTITY_MISMATCH"), { mismatches: [{
+        field: "JSJ012.hiddenRowIdentity", car: /^[1-9]$/u.test(car) ? car : null,
+        entryExists: Boolean(starter), duplicate: seen.has(car),
+        registrationMatches: Boolean(starter && clean(row.sensyuRegistNo) === clean(starter.sensyuRegistNo)),
+        nameMatches: Boolean(starter && name(row.sensyuName) === name(starter.sensyuName)),
+      }] });
+    }
+    const states = row.kojinStateItemSubData;
+    if (["tyaku", "tyakusa", "agari", "kimarite", "BH"].some(key => clean(row[key]))
+      || !Array.isArray(states) || states.length !== 1 || clean(states[0]?.kojinState) !== "欠場"
+      || clean(states[0]?.tyakuNote)) throw new Error("OFFICIAL_CANCELLED_ROW_FORMAT_INVALID");
+    seen.add(car);
+  }
 }
 
 function classifyUnrankedPublication(context) {
@@ -240,6 +285,21 @@ export function validateOfficialResultIdentity({ raceNumber, date, venueCode, da
   if (data?.resultCd !== 0 || typeof data.tyakujyunDispFlg !== "boolean" || typeof data.haraiGakuDispFlg !== "boolean"
     || (data.tyakujyunItemSubData != null && !Array.isArray(data.tyakujyunItemSubData))) throw new Error("OFFICIAL_RESULT_RESPONSE_INVALID");
   const rows = data.tyakujyunItemSubData ?? [];
+  if (!data.tyakujyunDispFlg && rows.length) {
+    const context = { raceNumber, date, venueCode, data, entries, detail };
+    if (data.haraiGakuDispFlg && data.syabanItemDispFlg === false) {
+      const state = classifyUnrankedPublication(context);
+      if (state.kind === "cancelled") {
+        validateCancelledRows(rows, entries);
+        return state;
+      }
+    } else {
+      validateRaceHeader(context);
+    }
+    throw Object.assign(new Error("OFFICIAL_RESULT_RACE_IDENTITY_MISMATCH"), {
+      mismatches: [{ field: "JSJ012.tyakujyunDispFlg", expected: true, actual: false, rowCount: rows.length }],
+    });
+  }
   if (!data.haraiGakuDispFlg && data.haraiGakuSubData && Object.values(data.haraiGakuSubData).some(value => Array.isArray(value) && value.length)) throw new Error("OFFICIAL_UNPUBLISHED_PAYOUT_CONTRADICTION");
   if (!rows.length) {
     const refundOnly = data.haraiGakuDispFlg && data.haraiGakuSubData
@@ -253,10 +313,7 @@ export function validateOfficialResultIdentity({ raceNumber, date, venueCode, da
     if (refundOnly && (date || entries || detail)) validateUnrankedContext({ raceNumber, date, venueCode, entries, detail });
     return;
   }
-  const header = detail?.C0201data;
-  if (!data.tyakujyunDispFlg || entries?.resultCd !== 0 || detail?.resultCd !== 0
-    || normalizeDate(header?.selKaisai) !== date || clean(header?.selKjyoCd) !== venueCode
-    || integerValue(header?.selRaceNo) !== raceNumber || clean(entries?.bKeirinjyoCd) !== venueCode) throw new Error("OFFICIAL_RESULT_RACE_IDENTITY_MISMATCH");
+  const header = validateRaceHeader({ raceNumber, date, venueCode, entries, detail });
   const starters = Array.isArray(entries.sensyuTypeInfo) ? entries.sensyuTypeInfo : [];
   const detailRows = header?.C0201racedtl?.C0201sensyu;
   if (!starters.length || !Array.isArray(detailRows) || starters.length !== rows.length || detailRows.length !== rows.length) throw new Error("OFFICIAL_RESULT_RIDER_COUNT_MISMATCH");
@@ -314,7 +371,7 @@ function firstUsablePayout(rows) {
 }
 
 export function createRaceResult(raceNumber, raceMeta, data, publicationState) {
-  const finishOrder = Array.isArray(data.tyakujyunItemSubData)
+  const finishOrder = publicationState?.kind !== "cancelled" && Array.isArray(data.tyakujyunItemSubData)
     ? data.tyakujyunItemSubData.map((row) => {
         const rank = clean(row.tyaku);
 
@@ -416,7 +473,7 @@ function createErrorRace(raceNumber, message) {
   };
 }
 
-function reportRaceError(raceId, apiType, error) {
+function reportRaceError(raceId, apiType, error, values = []) {
   const reason = clean(error instanceof Error ? error.message : String(error));
   const category = /IDENTITY|MISMATCH|DUPLICATE/u.test(reason) ? "IDENTITY_MISMATCH"
     : /request failed: \d{3}/u.test(reason) ? "HTTP_ERROR"
@@ -424,7 +481,12 @@ function reportRaceError(raceId, apiType, error) {
         : error instanceof SyntaxError ? "RESPONSE_PARSE_ERROR"
           : error instanceof TypeError ? "NETWORK_ERROR"
             : /^OFFICIAL_/u.test(reason) ? "RESPONSE_CONTRADICTION" : "UNKNOWN_ERROR";
-  console.error(JSON.stringify({ event: "official-result-error", raceId, apiType, category, reason }));
+  const sources = values.flatMap(value => {
+    const record = rawResponses.get(value);
+    return record ? [{ type: record.type, status: record.status, fetchedAt: record.fetchedAt, sha256: record.sha256 }] : [];
+  });
+  console.error(JSON.stringify({ event: "official-result-error", raceId, apiType, category, reason,
+    ...(error?.mismatches ? { mismatches: error.mismatches } : {}), ...(sources.length ? { sources } : {}) }));
 }
 
 export function raceResultSignature(race) {
@@ -615,13 +677,12 @@ export async function fetchVenue(venue, { targetDate = expectedDate || jstDate()
       continue;
     }
 
-    let apiType = "JSJ012";
+    let apiType = "JSJ012", resultData, entries, detail;
     try {
-      const resultData = await fetchImpl(
+      resultData = await fetchImpl(
         buildJsonUrl(raceParameter, "JSJ012"),
       );
 
-      let entries, detail;
       if ((Array.isArray(resultData.tyakujyunItemSubData) && resultData.tyakujyunItemSubData.length)
         || resultData.haraiGakuDispFlg === true) {
         apiType = "JSJ006";
@@ -651,7 +712,7 @@ export async function fetchVenue(venue, { targetDate = expectedDate || jstDate()
       }, normalized);
       races.push(normalized);
     } catch (error) {
-      reportRaceError(`${targetDate}:${clean(venue.naibuKeirinCd)}:${raceNumber}`, apiType, error);
+      reportRaceError(`${targetDate}:${clean(venue.naibuKeirinCd)}:${raceNumber}`, apiType, error, [resultData, entries, detail]);
       races.push(
         createErrorRace(
           raceNumber,
