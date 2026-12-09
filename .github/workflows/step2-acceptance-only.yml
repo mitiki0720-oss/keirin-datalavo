@@ -6,169 +6,74 @@ on:
 permissions:
   contents: read
 jobs:
-  browser:
+  integrated-preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      PIN_MAIN: 9fec6fdb6a8db05cdf50b9f530be6859ddc9fc0d
+      PIN_DRAFT: b6f92dd90ce972b00b2a8609de6df71245d83510
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b6f92dd90ce972b00b2a8609de6df71245d83510
+          ref: 9fec6fdb6a8db05cdf50b9f530be6859ddc9fc0d
+          fetch-depth: 0
           persist-credentials: false
+      - name: Integrate pinned trees locally only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PIN_MAIN"
+          git cat-file -e "$PIN_DRAFT^{commit}"
+          git -c user.name=acceptance-only -c user.email=acceptance-only@example.invalid merge --no-commit --no-ff "$PIN_DRAFT"
+          echo "INTEGRATED_TREE $(git write-tree)"
+          test -z "$(git ls-files -u)"
+          for file in today.generated.json keirin-jp-entries.generated.json keirin-jp-results.generated.json; do
+            p="public/data/races/$file"
+            expected="$(git rev-parse "$PIN_MAIN:$p")"
+            actual="$(git hash-object "$p")"
+            test "$actual" = "$expected"
+            echo "MAIN_FEED_PRESERVED $p $actual"
+          done
+          test "$(git diff --cached --name-only "$PIN_MAIN" | wc -l)" -eq 27
+          git diff --cached --name-only "$PIN_MAIN" | sort > /tmp/actual-paths
+          git diff --name-only "$(git merge-base "$PIN_MAIN" "$PIN_DRAFT")" "$PIN_DRAFT" | sort > /tmp/draft-paths
+          diff -u /tmp/draft-paths /tmp/actual-paths
+          while IFS= read -r p; do
+            test "$(git rev-parse "$PIN_DRAFT:$p")" = "$(git hash-object "$p")"
+          done < /tmp/actual-paths
+          echo "DRAFT_27_PATHS_BYTE_IDENTICAL"
+          echo "WORKFLOW_FILES"
+          git ls-tree -r --name-only "$PIN_MAIN" .github/workflows
+          echo "DEPLOYMENT_CONTRACT"
+          git grep -n -E 'deploy-pages|upload-pages-artifact|branches:|workflow_dispatch|git push|build:github|pages: write|id-token: write|concurrency:' "$PIN_MAIN" -- .github/workflows || true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm ci
-      - run: npm run build:github
-      - name: Install test-only browser dependency
-        run: |
-          npm install --no-save --package-lock=false playwright
-          npx playwright install --with-deps chromium
-      - name: Actual browser isolated historical fixture smoke
+      - name: Integrated native build
+        run: npm run build:github
+      - name: Integrated regression on current main feeds
         shell: bash
         run: |
-          cat > step2-browser-test.mjs <<'JS'
-          import assert from "node:assert/strict";
-          import fs from "node:fs/promises";
-          import { createHash } from "node:crypto";
-          import { chromium } from "playwright";
-          const read=async p=>JSON.parse(await fs.readFile(p,"utf8"));
-          const today=await read("public/data/races/today.generated.json");
-          const official=await read("public/data/races/keirin-jp-entries.generated.json");
-          const venue=today.venues.find(v=>v.venueCode==="81"), ov=official.venues.find(v=>v.venueCode==="81");
-          const date=today.date, origin="http://127.0.0.1:4173", url=origin+"/keirin-datalavo/#prediction-page";
-          const clock=new Date("2026-12-09T07:03:40.823Z"), slotKey="kurari-data-labo-prediction-slots", resultKey="kurari-data-labo-prediction-results";
-          const browser=await chromium.launch({headless:true});
-          let failed=0;
-          const fixture=(n,shadow=0,reference=false)=>{
-           const rr=ov.races.find(r=>Number(r.raceNumber)===n), cars=rr.entries.map(r=>String(r.carNo));
-           const combos=cars.flatMap(a=>cars.flatMap(b=>cars.filter(c=>new Set([a,b,c]).size===3).map(c=>[a,b,c].join("-")))).slice(0,shadow);
-           return ["【"+date+" "+venue.venue+" "+n+"R】","date: "+date,"venue: "+venue.venue,"race: "+n+"R","raceSelectGrade: C","purchaseDecision: SKIP","purchasePoints: 0","investmentYen: 0","【出走表】", "R_KEY: "+key(n),cols30.join(" | "),...rr.entries.map(r=>fixtureRow(r,n).join(" | ")),"TEST_ONLY source metadata: sourceID per row; period/denominator/time 未取得; HOLD_PERIOD; HOLD_ASOF","【並び】","TEST_ONLY","【展開】","TEST_ONLY","【買い目】","なし","【影目】",...(shadow?combos.map((c,i)=>String(i+1).padStart(2,"0")+" | 3連単 | "+c+" | 影"):["なし"]),"【設計メモ】","projectRuleVersion: v1.2","analysisStatus: "+(reference?"INSUFFICIENT":"COMPLETE"),"analysisTimeClass: PRE_START","evaluationEligibility: "+(reference?"REFERENCE_ONLY":"PRE_ELIGIBLE"),"analysisGrade: C","DB_ACCESS: "+(reference?"HOLD_DB_ACCESS":"DB_READ_OK"),"DB_ID: 1n4iw7orNxBa9kZd-O4NzCw8U4tPkzjFj4HJNhT3hQis","INDEX: RESEARCH_ONLY_NOT_USED","oddsQuality: UNAVAILABLE","weatherApplicability: INDOOR_NA","predictionStatus: "+(reference?"HOLD":"READY"),"candidateCount: "+shadow,"reasonCodes: TEST_ONLY"].join("\n");
-          };
-          const sha=text=>createHash("sha256").update(text,"utf8").digest("hex");
-          const unknown="未取得";
-          const cols30="車番|選手名|登録番号|登録番号source|登録番号status|府県|年齢|期|級班|出走状態|脚質|競走得点|ギア|B|H|S|逃|捲|差|マ|勝率%|2連対率%|3着内率%|出走数|1着回数|2着回数|3着回数|着外回数|数値期間ID|sourceID".split("|");
-          const schema=[
-          "R_KEY DATE VENUE R CLASS FINISH_TOP3 HIT_T3 HIT_T2 HEAD12_MATCH THIRD_CAR_CANDIDATE THIRD_PAIR_IN_T3 MISS_TAGS WEATHER_OBS_TYPE WIND_MS VERIFIED_STATUS MISSING_FIELDS",
-          "R_KEY CAR REG_NO RIDER_NAME_RAW GRADE_RAW PREF_RAW TERM_RAW AGE_RAW STYLE_RAW ROSTER_STATUS PRED_LINE_GROUP PRED_LINE_ROLE SCORE B_COUNT H_COUNT S_COUNT ESCAPE_COUNT MAKURI_COUNT SASHI_COUNT MARK_COUNT STARTS FIRST_COUNT SECOND_COUNT THIRD_COUNT OTHER_COUNT WIN_RATE_PCT TOP2_RATE_PCT TOP3_RATE_PCT RECENT_RESULTS_RAW PRED_SOURCE_ID PRED_CREATED_JST PRED_ASOF_STATUS ID_GATE NUMERIC_GATE MISSING_FIELDS",
-          "R_KEY CAR REG_NO RIDER_NAME_RAW FINISH_RANK RIDER_STATUS FINISH_RAW MARGIN_RAW LAST_LAP_SEC WIN_STYLE_RAW RESULT_S_FLAG RESULT_H_FLAG RESULT_B_FLAG RESULT_SOURCE_ID OFFICIAL_SOURCE_ID ID_GATE RESULT_GATE MISSING_FIELDS",
-          "R_KEY CAR STAGE FIELD VALUE_RAW VALUE_NORMALIZED UNIT PERIOD_RAW PERIOD_START PERIOD_END DENOMINATOR_RAW SOURCE_ID LOCATOR SOURCE_TIME_JST ASOF_STATUS VALUE_GATE NOTE"
-          ].map(x=>x.split(" "));
-          const fields={STYLE_RAW:10,SCORE:11,B_COUNT:13,H_COUNT:14,S_COUNT:15,ESCAPE_COUNT:16,MAKURI_COUNT:17,SASHI_COUNT:18,MARK_COUNT:19,WIN_RATE_PCT:20,TOP2_RATE_PCT:21,TOP3_RATE_PCT:22,STARTS:23,FIRST_COUNT:24,SECOND_COUNT:25,THIRD_COUNT:26,OTHER_COUNT:27};
-          const fixtureRow=(r,n)=>[String(r.carNo),r.name,r.registrationNo,"TEST_ONLY_SOURCE","SOURCE_ID_PRESENT",r.prefecture??unknown,unknown,r.graduationTerm??unknown,unknown,"出走・欠場なし","両","100.25","3.92","0",unknown,"2","0","1","2","0","10.0","20.0","30.0","10","1","1","1","7","TEST_PERIOD_UNKNOWN","TEST_P"+n+"_"+r.carNo];
-          const roster=n=>ov.races.find(r=>Number(r.raceNumber)===n).entries;
-          const key=n=>date+"|kokura|"+String(n).padStart(2,"0");
-          // Test receiver, not production importer. Only explicit cells of this fixture are mapped.
-          function receive(records,reference){
-            assert.deepEqual(records.map(r=>r.raceNumber),[2,3]);
-            assert(records.every(r=>r.independentSeal===false&&r.formalStatisticsAuthorized===false&&r.actualStakeYen===null));
-            assert(reference.includes("evaluationEligibility: REFERENCE_ONLY"));
-            const agg=[],pred=[],result=[],ev=[];
-            for(const record of records){
-              const n=record.raceNumber,k=key(n),raw=record.predictionText;
-              assert.equal(raw,fixture(n,n===3?18:0)); assert.equal(sha(raw),sha(fixture(n,n===3?18:0)));
-              const lines=raw.split("\n"),header=lines.indexOf(cols30.join(" | ")),end=lines.indexOf("【並び】");
-              assert(header>=0&&end>header);const rows=lines.slice(header+1,end).filter(l=>/^[1-9] \| /.test(l)).map(l=>l.split(" | "));
-              assert.equal(rows.length,roster(n).length);
-              assert(raw.includes("R_KEY: "+k));assert(raw.includes("TEST_ONLY source metadata"));
-              assert.equal(new Set(rows.map(r=>r[0])).size,rows.length);
-              for(const [i,row] of rows.entries()){
-                assert.equal(row.length,30);assert.match(row[2],/^\d{6}$/);
-                assert.deepEqual(row,fixtureRow(roster(n)[i],n));
-                const p={R_KEY:k,CAR:row[0],REG_NO:row[2],RIDER_NAME_RAW:row[1],GRADE_RAW:row[8],PREF_RAW:row[5],TERM_RAW:row[7],AGE_RAW:row[6],ROSTER_STATUS:row[9],PRED_SOURCE_ID:row[29],PRED_ASOF_STATUS:"NO_EXPLICIT_TIME",ID_GATE:"SOURCE_ID_PRESENT",NUMERIC_GATE:"HOLD_PERIOD;HOLD_ASOF",MISSING_FIELDS:"H_COUNT;PERIOD_START;PERIOD_END;PRED_CREATED_JST"};
-                for(const [f,j] of Object.entries(fields)){
-                  p[f]=row[j];if(row[j]===unknown)continue;
-                  ev.push({R_KEY:k,CAR:row[0],STAGE:"PRED",FIELD:f,VALUE_RAW:row[j],VALUE_NORMALIZED:row[j],UNIT:f.endsWith("_PCT")?"%":f==="STYLE_RAW"?"対象外":f==="SCORE"?"点":"回",PERIOD_RAW:unknown,PERIOD_START:unknown,PERIOD_END:unknown,DENOMINATOR_RAW:unknown,SOURCE_ID:row[29],LOCATOR:"line "+(lines.indexOf(row.join(" | "))+1)+" col "+(j+1),SOURCE_TIME_JST:unknown,ASOF_STATUS:"NO_EXPLICIT_TIME",VALUE_GATE:"HOLD_PERIOD;HOLD_ASOF",NOTE:"TEST_ONLY"});
-                }
-                pred.push(p);
-              }
-              agg.push({R_KEY:k,DATE:date,VENUE:venue.venue,R:n+"R",CLASS:unknown,HIT_T3:"判定不能",HIT_T2:"対象外",HEAD12_MATCH:"対象外",THIRD_CAR_CANDIDATE:"対象外",THIRD_PAIR_IN_T3:"対象外",MISS_TAGS:"TEST_ONLY;HOLD_ASOF",WEATHER_OBS_TYPE:unknown,VERIFIED_STATUS:"未確認",MISSING_FIELDS:"実結果;独立封印"});
-            }
-            // Separate result-only fixture: no fabricated prediction rows and no PRED backfill.
-            const resultRaw="TEST_ONLY RESULT_ONLY\nR_KEY: "+key(4)+"\n1 | 000001 | TEST_ONLY_RIDER | 1 | 正常\n2 | 未取得 | TEST_ONLY_RIDER_2 | 未取得 | 欠場";
-            for(const l of resultRaw.split("\n").slice(2)){
-              const [car,id,name,rank,status]=l.split(" | ");
-              result.push({R_KEY:key(4),CAR:car,REG_NO:id,RIDER_NAME_RAW:name,FINISH_RANK:rank,RIDER_STATUS:status,FINISH_RAW:l,RESULT_SOURCE_ID:"TEST_R4",ID_GATE:id===unknown?"HOLD_ID_MISSING":"SOURCE_ID_PRESENT",RESULT_GATE:"HOLD_EXCEPTION",MISSING_FIELDS:"独立公式;全着順"});
-            }
-            agg.push({R_KEY:key(4),DATE:date,VENUE:venue.venue,R:"4R",CLASS:unknown,HIT_T3:"予想なし",HIT_T2:"予想なし",VERIFIED_STATUS:"未確認",MISSING_FIELDS:"予想;全着順"});
-            const tables=[agg,pred,result,ev];
-            const encode=(rows,i)=>[schema[i].join("\t"),...rows.map(r=>schema[i].map(k=>r[k]??unknown).join("\t"))].join("\r\n");
-            const heads=["【集計取込TSV】","【選手別事前数値TSV】","【選手別実着順TSV】","【数値出典TSV】"];
-            const summary="\uFEFF"+heads.map((h,i)=>h+"\r\n"+encode(tables[i],i)).join("\r\n")+"\r\n【DB引継ぎメタ】\r\nTEST_ONLY NO_DB_IMPORT\r\n";
-            const decoded=Buffer.from(summary,"utf8").toString("utf8").replace(/^\uFEFF/,"").split("\r\n");
-            for(let i=0;i<4;i++){const start=decoded.indexOf(heads[i]);assert.deepEqual(decoded[start+1].split("\t"),schema[i]);const finish=decoded.findIndex((l,j)=>j>start&&l.startsWith("【"));const rows=decoded.slice(start+2,finish);assert.equal(rows.length,tables[i].length);assert(rows.every(l=>l.split("\t").length===schema[i].length));}
-            assert.equal(new Set(agg.map(x=>x.R_KEY)).size,3);
-            assert(pred.every(r=>r.R_KEY!==key(4)&&r.H_COUNT===unknown&&r.B_COUNT==="0"));
-            assert(result.every(r=>r.R_KEY===key(4)));
-            assert(ev.every(e=>e.STAGE==="PRED"&&e.VALUE_GATE.includes("HOLD_ASOF")));
-            for(const p of pred)for(const f of Object.keys(fields))if(p[f]!==unknown)assert(ev.some(e=>e.R_KEY===p.R_KEY&&e.CAR===p.CAR&&e.FIELD===f&&e.VALUE_RAW===p[f]));
-            const unique=(rows,keys)=>new Set(rows.map(r=>JSON.stringify(keys.map(k=>r[k])))).size===rows.length;
-            assert(unique(pred,["R_KEY","CAR"]));assert(unique(result,["R_KEY","CAR"]));assert(unique(ev,["R_KEY","CAR","STAGE","FIELD","SOURCE_ID","LOCATOR"]));
-            assert.equal(records.filter(r=>r.formalStatisticsAuthorized).length,0);
-            console.log("RECEIVER TEST_ONLY "+JSON.stringify({widths:schema.map(x=>x.length),rows:tables.map(x=>x.length),scope:"2 saved pred R + 1 result-only R; same-R reference kept separate",formal:0,rawHashes:records.map(r=>sha(r.predictionText))}));
-          }
-          
-          for(const [label,viewport] of [["desktop",{width:1440,height:1000}],["mobile",{width:390,height:844}]]){
-           const ctx=await browser.newContext({viewport,timezoneId:"Asia/Tokyo",acceptDownloads:true,permissions:["clipboard-read","clipboard-write"]});
-           await ctx.route("**/*",route=>route.request().url().startsWith(origin+"/")?route.continue():route.abort());
-           const page=await ctx.newPage();await page.clock.setFixedTime(clock);page.setDefaultTimeout(7000);
-           const errors=[];let referenceRaw="";page.on("pageerror",e=>errors.push(String(e)));
-           const check=async(name,fn)=>{try{await fn();console.log("BROWSER PASS "+label+" "+name)}catch(e){failed++;console.log("BROWSER FAIL "+label+" "+name+" "+String(e).slice(0,1000));}};
-           const button=name=>page.getByRole("button",{name,exact:typeof name==="string"});
-           const readSlots=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)||"{}"),slotKey);
-           const draft=page.getByPlaceholder(/ここにGPTの予想文を貼り付け/);
-           const chooseRace=async n=>{const time=venue.races.find(r=>r.raceNo===n).time;await button(new RegExp("^"+n+"R\\s+"+time+"$")).click();await button(n+"Rの素材をコピー").waitFor();};
-           const download=async name=>{const [d]=await Promise.all([page.waitForEvent("download",{timeout:7000}),button(name).click()]);assert.equal(await d.failure(),null);return {filename:d.suggestedFilename(),text:await fs.readFile(await d.path(),"utf8")};};
-           await check("load fixed snapshot and choose Kokura 2R",async()=>{
-            await page.goto(url);await page.locator("body").waitFor();console.log("BROWSER DIAG "+label+" "+(await page.locator("body").innerText()).slice(0,1200));await button(/小倉.*開催/).first().click();await chooseRace(2);
-           });
-           if(!(await button("2Rの素材をコピー").count())){console.log("BROWSER BLOCKED "+label+" "+(await page.locator("body").innerText()).slice(0,1800));await ctx.close();continue;}
-           await check("single actual clipboard",async()=>{
-            await button("2Rの素材をコピー").click();await page.getByText("コピーしました",{exact:true}).waitFor();
-            const text=await page.evaluate(()=>navigator.clipboard.readText());
-            assert(text.includes("対象会場: 小倉"));assert(text.includes("必須対象R: 2R"));
-            assert(text.includes("公式投票締切JST:"));assert(text.includes("INDOOR_NA"));
-           });
-           await check("range actual clipboard",async()=>{
-            const b=button(/^\d+R〜\d+Rをコピー$/).first();const name=await b.innerText();await b.click();await page.getByText("まとめ素材をコピーしました",{exact:true}).waitFor();
-            const text=await page.evaluate(()=>navigator.clipboard.readText());const m=name.match(/(\d+)R〜(\d+)R/);assert(m);
-            const nums=Array.from({length:Number(m[2])-Number(m[1])+1},(_,i)=>Number(m[1])+i);
-            assert(text.includes("必須対象R: "+nums.map(n=>n+"R").join(", ")));
-            assert.deepEqual([...text.matchAll(/^【(\d+)R】\s*$/gm)].map(m=>+m[1]),nums);
-           });
-           await check("raw draft TXT exact",async()=>{const raw=fixture(2);await draft.fill(raw);const d=await download("貼付原文TXT（未検証）");assert(d.filename.includes("-raw-draft-"));assert.equal(d.text,raw);assert.equal(Object.keys(await readSlots()).length,0);});
-           await check("C zero real browser save and reload",async()=>{
-            const raw=fixture(2);await draft.fill(raw);await button("判定・保存／別TXT").click();
-            await page.getByText(/事前予定原本を保存しました/).waitFor();
-            const key="prediction-slot:"+venue.raceIds[1], map=await readSlots();assert.equal(map[key].predictionText,raw);
-            assert.equal(map[key].saveEvidence.independentSeal,false);assert.equal(map[key].predictionJson.tickets.length,0);
-            await page.reload();await button("判断・保存証拠JSON（別保管）").waitFor();assert.equal((await readSlots())[key].predictionText,raw);
-           });
-           await check("sidecar real download C zero only",async()=>{
-            const d=await download("判断・保存証拠JSON（別保管）"),j=JSON.parse(d.text);
-            assert(d.filename.startsWith("keirin-local-paper-plan-evidence-"));assert.equal(j.recordCount,1);assert.equal(j.zeroTicketSkipCount,1);
-            assert.equal(j.records[0].predictionText,fixture(2));assert.equal(j.records[0].formalStatisticsAuthorized,false);
-            assert.equal(await button("当日予想JSONを書き出す").isDisabled(),true);
-           });
-           await check("reference TXT cannot overwrite saved C",async()=>{
-            await button(/小倉.*開催/).first().click();await chooseRace(2);const before=await readSlots();const raw=fixture(2,0,true);await draft.fill(raw);
-            const d=await download("判定・保存／別TXT");assert(d.filename.includes("-reference-"));assert.equal(d.text,raw);assert.equal(sha(d.text),sha(raw));referenceRaw=d.text;assert.deepEqual(await readSlots(),before);
-           });
-           await check("C shadow test save plus daily JSON download",async()=>{
-            await chooseRace(3);const raw=fixture(3,18);await draft.fill(raw);await button("判定・保存／別TXT").click();await page.getByText(/事前予定原本を保存しました/).waitFor();
-            const d=await download("当日予想JSONを書き出す"),j=JSON.parse(d.text);assert.equal(j.schemaVersion,1);assert.equal(j.raceCount,1);
-            assert.equal(j.items[0].raceNumber,3);assert.equal(j.items[0].preRaceSnapshot.ticketSnapshot.betPlan.structuredPurchaseCount,0);assert.equal(j.items[0].preRaceSnapshot.ticketSnapshot.betPlan.structuredShadowCount,18);
-            const a=JSON.parse((await download("判断・保存証拠JSON（別保管）")).text);assert.equal(a.recordCount,2);assert.equal(a.zeroTicketSkipCount,1);
-            assert.equal(await page.evaluate(key=>Object.keys(JSON.parse(localStorage.getItem(key)||"{}")).length,resultKey),0);
-           });
-           await check("30-column raw SHA and isolated receiver handoff",async()=>{const d=await download("判断・保存証拠JSON（別保管）"),j=JSON.parse(d.text);receive(j.records,referenceRaw);});
-           await check("no uncaught page error",async()=>assert.deepEqual(errors,[]));
-           await ctx.close();
-          }
-          await browser.close();if(failed)process.exitCode=1;
-          
-          JS
-          npm run preview -- --mode github --host 127.0.0.1 --port 4173 > /tmp/step2-preview.log 2>&1 &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
-          for i in {1..30}; do curl -fsS http://127.0.0.1:4173/keirin-datalavo/ >/dev/null && break; sleep 1; done
-          node step2-browser-test.mjs
+          failed=0
+          for script in check-keirin-odds-acquisition check-prediction-save-routing check-prediction-slot-save check-prediction-archive-routing check-official-prediction-save-timing check-local-paper-plan-sidecar check-prediction-copy-range check-index08-research-envelope check-prediction-v12-material-source; do
+            echo "=== $script ==="
+            if node "scripts/$script.mjs"; then echo "SCRIPT PASS $script"; else echo "SCRIPT FAIL $script"; failed=1; fi
+          done
+          exit "$failed"
+      - name: Delivery asset boundary and feed readback
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          for prefix in data/monthly-review data/analytics/kurari-ex/race-risk data/analytics/kurari-ex/history data/analytics/kurari-ex/prediction-failure-guidance data/analytics/kurari-ex-result-trend-lab-history; do
+            test ! -e "dist/$prefix"
+            echo "RETIRED ASSET ABSENT $prefix"
+          done
+          for file in today.generated.json keirin-jp-entries.generated.json keirin-jp-results.generated.json; do
+            p="public/data/races/$file"
+            test "$(git hash-object "$p")" = "$(git rev-parse "$PIN_MAIN:$p")"
+            cmp "$p" "dist/data/races/$file"
+            echo "DELIVERY_FEED_IDENTICAL $file"
+          done
+          echo "NO_PUSH_NO_DEPLOY"
