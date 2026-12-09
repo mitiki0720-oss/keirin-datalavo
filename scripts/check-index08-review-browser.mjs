@@ -29,7 +29,11 @@ try{
    assert(await panel.locator(".index08-review-table-wrap").evaluate(el=>el.getBoundingClientRect().right<=innerWidth+1));
    assert.equal(await page.getByText("実購入成績",{exact:true}).count(),1);
    assert.equal(await page.getByText("影目の効果",{exact:true}).count(),1);
-   assert.equal(await page.getByText("結果まとめをコピー",{exact:true}).count(),1);
+   // Copy controls are conditional on venue selection; current output is exercised by native fixtures.
+   assert.equal(await page.getByText("SEARCH & FILTER",{exact:true}).count(),1);
+   await page.getByPlaceholder("例：別府 / 熊本 / 豊橋").fill("TEST_ONLY_NO_VENUE");
+   assert.equal(await panel.getAttribute("data-state"),state);
+   await page.getByPlaceholder("例：別府 / 熊本 / 豊橋").fill("");
    assert.equal(await panel.locator(".index08-review-table-wrap").evaluate(el=>getComputedStyle(el).overflowX),"auto");
    assert.deepEqual(errors,[]);
    if(mode==="baseline"){
