@@ -63,3 +63,32 @@ test("fenced CRLF accepted and original untouched",()=>{
  assert.equal(classify(raw).route,"FORMAL_SLOT");
  assert(raw.startsWith("\x60\x60\x60text\r\n"));
 });
+
+ // v1.2 §10-A / P22a,d: synthetic text only, never a real forecast.
+ const malformedV12 = [
+  ["duplicate grade in memo", fixture({extra:"raceSelectGrade: C"}), "v12-single-raceSelectGrade-required"],
+  ["duplicate grade in entries", fixture().replace("【出走表】","【出走表】\nraceSelectGrade: C"), "v12-single-raceSelectGrade-required"],
+  ["grade absent", fixture().replace("raceSelectGrade: C\n",""), "v12-single-raceSelectGrade-required"],
+  ["swapped date and venue", fixture().replace("date: 2026-12-09\nvenue: TEST_ONLY","venue: TEST_ONLY\ndate: 2026-12-09"), "v12-fixed-metadata-order"],
+  ["swapped grade and decision", fixture().replace("raceSelectGrade: C\npurchaseDecision: SKIP","purchaseDecision: SKIP\nraceSelectGrade: C"), "v12-fixed-metadata-order"],
+  ["extra heading in entries", fixture().replace("【出走表】","【出走表】\n【追加見出し】"), "v12-unexpected-standalone-heading"],
+  ["extra heading in development", fixture().replace("【展開】","【展開】\n【追加見出し】"), "v12-unexpected-standalone-heading"],
+  ["extra heading in memo", fixture({extra:"【追加見出し】"}), "v12-unexpected-standalone-heading"],
+  ["extra research ticket heading", fixture({extra:"【INDEX研究】"}), "v12-unexpected-standalone-heading"],
+  ["new metadata without version still checked", fixture({omit:["projectRuleVersion"],extra:"raceSelectGrade: C"}), "v12-single-raceSelectGrade-required"],
+ ];
+ for (const [label,raw,reason] of malformedV12) test("v1.2 rejects "+label,()=>{
+   const result=classify(raw);
+   assert.equal(result.route,"INVALID");
+   assert(result.reasons.includes(reason),JSON.stringify(result));
+ });
+ test("v1.2 accepts section-local prose heading and preserves candidate count",()=>{
+   const raw=fixture({shadow:2,extra:"■補足（研究参照なし）"});
+   const result=classify(raw);
+   assert.equal(result.route,"FORMAL_SLOT");
+   assert.equal(result.metadata.candidateCount,"2");
+ });
+ test("legacy structure remains a review route and is not migrated",()=>{
+   const raw=fixture({legacy:true}).replace("date: 2026-12-09\nvenue: TEST_ONLY","venue: TEST_ONLY\ndate: 2026-12-09")+"\nraceSelectGrade: C\n【追加見出し】";
+   assert.equal(classify(raw).route,"LEGACY_UNCHANGED");
+ });
