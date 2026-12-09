@@ -1,7 +1,8 @@
 ﻿import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { raceScheduleData } from "../data/raceScheduleData";
 import { buildPhysicalBankLines, resolvePhysicalBank, type BankWeatherApplicability } from "../lib/physicalBankMaster";
-import { derivePredictionSaveContext, makePredictionArchive, planPredictionWrite, isNonformalV12Text, type PredictionArchiveKind } from "../lib/predictionArchiveRouting";
+import { makePredictionArchive, planPredictionWrite, isNonformalV12Text, type PredictionArchiveKind } from "../lib/predictionArchiveRouting";
+import { resolveOfficialSaveTiming, verifyPredictionRoster, verifyLocalPlanMetadata, verifyLocalPlanOdds, type OfficialTimingFeed } from "../lib/officialPredictionSaveTiming";
 import { isOfficialResultOnHold } from "../lib/officialResultConflict.mjs";
 import { useRef } from "react";
 import type { DailyMetricItem } from "../types/dailyMetrics";
@@ -327,6 +328,7 @@ export type PredictionRaceItem = {
   date?: string;
   venueCode?: string;
   time?: string;
+  officialSchedule?: NonNullable<ReturnType<typeof resolveOfficialSaveTiming>["schedule"]> | null;
   title?: string;
   lineup?: string;
   charilotoLineupRaw?: string;
@@ -698,6 +700,7 @@ export type PredictionSlotRecord = {
   raceNumber: number;
   predictionText: string;
   predictionJson?: StructuredPrediction;
+  saveEvidence?: NonNullable<ReturnType<typeof resolveOfficialSaveTiming>["evidence"]> & { rosterMatched: true; oddsSnapshotMatched: boolean; dbDeclarationOnly: true; scope: "LOCAL_PAPER_PLAN" };
   savedAt: string;
   saveState?: PredictionSlotSaveState;
 };
@@ -2538,7 +2541,7 @@ export const normalizePredictionVenueAlias = (value?: string | null) => {
   return normalized;
 };
 
-type KeirinJpEntriesFeed = {
+type KeirinJpEntriesFeed = OfficialTimingFeed & {
   date?: string;
   venues?: Array<{
     date?: string;
@@ -2645,7 +2648,9 @@ const enrichPredictionFeedWithKeirinJpEntries = (
           registrationNoTrustStatus: "official-entry-match",
         };
       });
-      return { ...race, riders };
+      const schedule = resolveOfficialSaveTiming(entriesFeed, {date:feed.date,venue:venue.venue,venueCode,raceNumber:race.raceNo,scheduledStart:race.time,nowMs:Date.now(),resultKnown:false,cancelled:false,operationBlocked:false}).schedule;
+      if (schedule) changed = true;
+      return { ...race, riders, officialSchedule:schedule };
     });
     return { ...venue, races };
   });
@@ -4572,6 +4577,8 @@ export const buildPredictionExportText = ({
     `グレード: ${normalizePredictionExportValue(gradeLabel, "グレード情報なし")}`,
     `race_id: ${raceIdLabel}`,
     `レースタイトル: ${raceTitleLabel}`,
+    `公式投票締切JST: ${exportRace.officialSchedule?.deadlineJst ?? "未確認"}（KEIRIN.JP掲載値・実発売状態の証明ではない）`,
+    `公式締切取得記録: ${formatPredictionEvidenceTimestamp(exportRace.officialSchedule?.sourceFetchedAt)} / 一覧取得URL: ${exportRace.officialSchedule?.sourceUrl ?? "未取得"}`,
     `公式出走表取得記録: ${formatPredictionEvidenceTimestamp(feed?.source?.officialEntriesFetchCompletedAt)}（予想確定時刻・実投票時刻ではない）`,
     `公式出走表生成記録: ${formatPredictionEvidenceTimestamp(feed?.source?.officialEntriesGeneratedAt)}（取得完了時刻で代用しない）`,
     "【予想出力の固定契約】",
@@ -11118,7 +11125,20 @@ selectedWeatherFallbackText
     const target = {date:predictionFeed.date,venue:selectedVenue.venue,raceNumber:selectedRace.raceNo};
     const raceKey = selectedPredictionSlotRaceKey;
     try {
-      const outcome = await withPredictionWriteLock(() => {
+      const outcome = await withPredictionWriteLock(async () => {
+        const fetchFresh = async <T,>(url:string):Promise<T|null> => {
+          try {
+            const response=await fetch(url+"?t="+Date.now(),{cache:"no-store",signal:AbortSignal.timeout(10000)});
+            return response.ok?await response.json() as T:null;
+          } catch { return null; }
+        };
+        const [official, currentFeed] = await Promise.all([fetchFresh<OfficialTimingFeed>(PREDICTION_KEIRIN_JP_ENTRIES_DATA_URL),fetchFresh<PredictionTodayFeed>(PREDICTION_TODAY_DATA_URL)]);
+        const matchingVenues = currentFeed?.date===target.date ? currentFeed.venues.filter(v=>v.venueCode===selectedVenue.venueCode&&normalizePredictionVenueName(v.venue)===normalizePredictionVenueName(target.venue)) : [];
+        const currentVenue = matchingVenues.length===1?matchingVenues[0]:undefined;
+        const matchingRaces = currentVenue?.races.filter(r=>r.raceNo===target.raceNumber)??[];
+        const currentRace = matchingRaces.length===1?matchingRaces[0]:undefined;
+        const currentRaceId = currentVenue && currentRace ? getPredictionRaceIdForVenue(currentVenue,currentRace):"";
+        const selectedRaceId = getPredictionRaceIdForVenue(selectedVenue,selectedRace);
         let existingOriginal = false, exactOriginal = false, storageReadable = true, resultKnown = false;
         try {
           const readMap = (key: string): Record<string, unknown> => {
@@ -11143,22 +11163,36 @@ selectedWeatherFallbackText
           });
           if (readPredictionSaveGuards(window.localStorage).pending.has(raceKey)) storageReadable=false;
         } catch { storageReadable=false; }
-        const context = derivePredictionSaveContext({
-          date:target.date, scheduledStart:selectedRace.time, nowMs:Date.now(),
-          resultKnown:resultKnown || selectedRace.resultStatus === "confirmed" || Boolean(selectedRace.resultTop3?.length) || selectedRace.raceOperationStatus === "finished",
-          // Do not treat postponement/suspension or an unverified label as confirmed cancellation.
-          cancelled: (selectedRace.raceOperationStatus === "cancelled" && Boolean(selectedRace.raceOperationSource))
-            || (selectedVenue.venueOperationStatus === "cancelled" && Boolean(selectedVenue.venueOperationSource)),
-        });
-        // Existing feed has no independently verified sale cutoff or quality review.
-        // No new formal writes until the acquisition/verification adapter is approved.
-        const plan = planPredictionWrite(raw,target,context,{storageReadable,existingOriginal,exactOriginal,independentlyReviewed:false});
-        if (plan.action !== "formal") return plan;
-        return {action:"invalid" as const,reasons:["FORMAL_WRITE_ADAPTER_NOT_VERIFIED"]};
+        const known=(race?:PredictionRaceItem|null)=>Boolean(race&&(race.resultStatus==="confirmed"||race.result?.status==="confirmed"||race.resultTop3?.length||race.raceOperationStatus==="finished"));
+        const cancelled=Boolean((currentRace?.raceOperationStatus==="cancelled"&&currentRace.raceOperationSource==="KEIRIN.JP:JSJ012")||(currentVenue?.venueOperationStatus==="cancelled"&&currentVenue.venueOperationSource?.startsWith("KEIRIN.JP:")));
+        const blocked=!currentRace||!currentVenue||!currentRaceId||currentRaceId!==selectedRaceId||
+          currentRace.time!==selectedRace.time||currentRace.raceOperationStatus!=="scheduled"||
+          isPredictionRaceExcludedByOperation(currentVenue,currentRace)||isPredictionRaceExcludedByOperation(selectedVenue,selectedRace)||
+          getJstOperationalDate()!==target.date||draftOperationalDateRef.current!==target.date;
+        const timing = resolveOfficialSaveTiming(official,{...target,venueCode:String(selectedVenue.venueCode??""),scheduledStart:selectedRace.time,nowMs:Date.now(),resultKnown:resultKnown||known(selectedRace)||known(currentRace),cancelled,operationBlocked:blocked});
+        const rosterMatched=verifyPredictionRoster(raw,target,timing.roster);
+        const metadataMatched=verifyLocalPlanMetadata(raw);
+        const oddsSnapshot=currentRace?.preRaceOddsSnapshot;
+        const oddsText=currentRace?buildPredictionOddsExport(currentRace,target.date,selectedVenue.venueCode):"";
+        const oddsQuality=oddsText.match(/^- oddsQuality: (\S+)/m)?.[1]??"UNAVAILABLE";
+        const oddsMatched=verifyLocalPlanOdds(raw,target,{quality:oddsQuality,observedAt:(oddsSnapshot?.oddsObservation??currentRace?.oddsObservation)?.fetchedAt,cutoffJst:timing.evidence?.deadlineJst,checkedAt:timing.evidence?.checkedAt,combinations:(oddsSnapshot?.oddsTrifecta??currentRace?.oddsTrifecta??[]).map(o=>o.combination)});
+        const plan=planPredictionWrite(raw,target,timing.context,{storageReadable,existingOriginal,exactOriginal,independentlyReviewed:Boolean(timing.evidence&&rosterMatched&&metadataMatched&&oddsMatched)});
+        if(plan.action!=="formal")return {...plan,reasons:[...plan.reasons,...timing.reasons,...(!rosterMatched?["ROSTER_NOT_MATCHED"]:[]),...(!metadataMatched?["DB_OR_INDEX_DECLARATION_MISMATCH"]:[]),...(!oddsMatched?["ODDS_SNAPSHOT_NOT_MATCHED"]:[])]};
+        if(!timing.evidence||!rosterMatched||!metadataMatched||!oddsMatched||Date.now()>=Date.parse(timing.evidence.deadlineJst))return {action:"archive" as const,kind:"late-review" as const,reasons:["CUTOFF_OR_QUALITY_RECHECK_FAILED"]};
+        const savedAt=new Date().toISOString();
+        const outcome=saveValidatedPredictionSlot(window.localStorage,{...target,raceKey,raceId:currentRaceId,predictionText:raw,savedAt,saveEvidence:{...timing.evidence,checkedAt:savedAt,rosterMatched:true,oddsSnapshotMatched:oddsMatched,dbDeclarationOnly:true,scope:"LOCAL_PAPER_PLAN"}});
+        return {action:"write-result" as const,result:outcome,reasons:outcome.errors};
       });
-      if (outcome.action === "archive") {
+      if (outcome.action === "write-result") {
+        setSavedPredictionSlots(loadStoredPredictionSlots());
+        setSavedPredictionResults(loadStoredPredictionResults());
+        if(outcome.result.status==="saved") {
+          if(draftStateRef.current.raceKey===raceKey&&draftStateRef.current.text===raw)discardPredictionDraftBackup();
+          setPredictionSlotStatus("事前予定原本を保存しました（紙上評価用・実投票／独立封印ではありません）");
+        } else setPredictionSlotStatus("正式保存未完了："+outcome.result.status+"。貼付原文は保持しています");
+      } else if (outcome.action === "archive") {
         downloadPredictionArchive(raw,target,outcome.kind);
-        setPredictionSlotStatus("別TXTのダウンロードを開始しました（"+outcome.kind+"）。保存先を確認してください。正式原本・成績は変更していません");
+        setPredictionSlotStatus("別TXTのダウンロードを開始しました（"+outcome.kind+" / "+outcome.reasons.join(" / ")+"）。保存先を確認してください。正式原本・成績は変更していません");
       } else if (outcome.action === "unchanged") {
         setPredictionSlotStatus("同一原本を保持しています。変更していません");
       } else {
