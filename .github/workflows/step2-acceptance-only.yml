@@ -12,19 +12,28 @@ jobs:
     env:
       PIN_MAIN: 9fec6fdb6a8db05cdf50b9f530be6859ddc9fc0d
       PIN_DRAFT: b6f92dd90ce972b00b2a8609de6df71245d83510
+      PIN_COMMON: 00c5816198ee62f898603d95e14f4fde41468dad
     steps:
       - uses: actions/checkout@v4
         with:
           ref: 9fec6fdb6a8db05cdf50b9f530be6859ddc9fc0d
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: Integrate pinned trees locally only
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$PIN_MAIN"
+          git fetch --no-tags --depth=1 origin "$PIN_DRAFT" "$PIN_COMMON"
           git cat-file -e "$PIN_DRAFT^{commit}"
-          git -c user.name=acceptance-only -c user.email=acceptance-only@example.invalid merge --no-commit --no-ff "$PIN_DRAFT"
+          git cat-file -e "$PIN_COMMON^{commit}"
+          git diff --name-only "$PIN_COMMON" "$PIN_MAIN" | sort > /tmp/main-paths
+          git diff --name-only "$PIN_COMMON" "$PIN_DRAFT" | sort > /tmp/draft-paths
+          test "$(wc -l < /tmp/main-paths)" -eq 3
+          test "$(wc -l < /tmp/draft-paths)" -eq 27
+          test -z "$(comm -12 /tmp/main-paths /tmp/draft-paths)"
+          git read-tree -m -u "$PIN_COMMON" "$PIN_MAIN" "$PIN_DRAFT"
+          echo "DISJOINT_THREE_TREE_MERGE"
           echo "INTEGRATED_TREE $(git write-tree)"
           test -z "$(git ls-files -u)"
           for file in today.generated.json keirin-jp-entries.generated.json keirin-jp-results.generated.json; do
@@ -36,7 +45,6 @@ jobs:
           done
           test "$(git diff --cached --name-only "$PIN_MAIN" | wc -l)" -eq 27
           git diff --cached --name-only "$PIN_MAIN" | sort > /tmp/actual-paths
-          git diff --name-only "$(git merge-base "$PIN_MAIN" "$PIN_DRAFT")" "$PIN_DRAFT" | sort > /tmp/draft-paths
           diff -u /tmp/draft-paths /tmp/actual-paths
           while IFS= read -r p; do
             test "$(git rev-parse "$PIN_DRAFT:$p")" = "$(git hash-object "$p")"
