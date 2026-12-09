@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -36,8 +36,9 @@ jobs:
         run: cmp public/data/index08-research/review-baseline.json dist/data/index08-research/review-baseline.json
       - name: Install isolated browser test tooling
         run: |
-          npm install --no-save --package-lock=false playwright@1.56.1
-          npx playwright install --with-deps chromium
+          npm install --prefix "$RUNNER_TEMP/index08-browser" --no-save --package-lock=false playwright@1.56.1
+          "$RUNNER_TEMP/index08-browser/node_modules/.bin/playwright" install --with-deps chromium
+          ln -s "$RUNNER_TEMP/index08-browser/node_modules/playwright" node_modules/playwright
       - name: Browser smoke (built GitHub-base preview, no deployment)
         run: |
           npm run preview -- --mode github --host 127.0.0.1 --port 4173 --strictPort > /tmp/index08-vite.log 2>&1 &
