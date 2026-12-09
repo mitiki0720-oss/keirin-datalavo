@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  acceptance:
+  browser:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -18,58 +18,91 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - name: Native TypeScript and Vite
-        run: npm run build:github
-      - name: Prediction acceptance checks
-        if: always()
+      - run: npm run build:github
+      - name: Install test-only browser dependency
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+      - name: Actual browser isolated historical fixture smoke
         shell: bash
         run: |
-          set +e
-          failed=0
-          for test in check-keirin-odds-acquisition check-prediction-copy-range check-prediction-save-routing check-prediction-archive-routing check-official-prediction-save-timing check-prediction-slot-save check-local-paper-plan-sidecar check-index08-research-envelope check-keirin-prediction-gpt-material check-keirin-daily-predictions check-prediction-page-gpt-material-source-contract check-prediction-retention check-prediction-retention-integration check-mobile-prediction-labels; do
-            echo "::group::$test"
-            node "scripts/$test.mjs"
-            status=$?
-            echo "$test exit=$status"
-            echo "::endgroup::"
-            if [ "$status" != 0 ]; then failed=1; fi
-          done
-          exit "$failed"
-      - name: JSON checker with real daily payload and explicit date
-        if: always()
-        shell: bash
-        run: |
-          set -e
-          file=$(find public/data/predictions/daily -type f -name '*.json' ! -name 'index.generated.json' | sort | tail -1)
-          test -n "$file"
-          target_date=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).date)' "$file")
-          node scripts/check-keirin-prediction-json.mjs --file "$file" --date "$target_date"
-      - name: Detailed source contract audit
-        if: always()
-        run: node scripts/audit-prediction-page-gpt-material-source-contract.mjs
-  baseline:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 2e007875df6ae661edc67d096430e896323c6f9f
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - name: Same legacy checks on pre-STEP2 base
-        shell: bash
-        run: |
-          set +e
-          failed=0
-          for test in check-keirin-prediction-gpt-material check-prediction-page-gpt-material-source-contract audit-prediction-page-gpt-material-source-contract; do
-            echo "::group::$test baseline"
-            node "scripts/$test.mjs"
-            status=$?
-            echo "$test baseline exit=$status"
-            echo "::endgroup::"
-            if [ "$status" != 0 ]; then failed=1; fi
-          done
-          exit "$failed"
+          cat > step2-browser-test.mjs <<'JS'
+          import assert from "node:assert/strict";
+          import fs from "node:fs/promises";
+          import { chromium } from "playwright";
+          const read=async p=>JSON.parse(await fs.readFile(p,"utf8"));
+          const today=await read("public/data/races/today.generated.json");
+          const official=await read("public/data/races/keirin-jp-entries.generated.json");
+          const venue=today.venues.find(v=>v.venueCode==="81"), ov=official.venues.find(v=>v.venueCode==="81");
+          const date=today.date, origin="http://127.0.0.1:4173", url=origin+"/keirin-datalavo/#prediction-page";
+          const clock=new Date("2026-12-09T07:03:40.823Z"), slotKey="kurari-data-labo-prediction-slots", resultKey="kurari-data-labo-prediction-results";
+          const browser=await chromium.launch({headless:true});
+          let failed=0;
+          const fixture=(n,shadow=0,reference=false)=>{
+           const rr=ov.races.find(r=>Number(r.raceNumber)===n), cars=rr.entries.map(r=>String(r.carNo));
+           const combos=cars.flatMap(a=>cars.flatMap(b=>cars.filter(c=>new Set([a,b,c]).size===3).map(c=>[a,b,c].join("-")))).slice(0,shadow);
+           return ["【"+date+" "+venue.venue+" "+n+"R】","date: "+date,"venue: "+venue.venue,"race: "+n+"R","raceSelectGrade: C","purchaseDecision: SKIP","purchasePoints: 0","investmentYen: 0","【出走表】",...rr.entries.map(r=>[r.carNo,r.name,r.registrationNo,...Array.from({length:27},(_,i)=>i===6?"出走・欠場なし":"TEST_ONLY")].join(" | ")),"【並び】","TEST_ONLY","【展開】","TEST_ONLY","【買い目】","なし","【影目】",...(shadow?combos.map((c,i)=>String(i+1).padStart(2,"0")+" | 3連単 | "+c+" | 影"):["なし"]),"【設計メモ】","projectRuleVersion: v1.2","analysisStatus: "+(reference?"INSUFFICIENT":"COMPLETE"),"analysisTimeClass: PRE_START","evaluationEligibility: "+(reference?"REFERENCE_ONLY":"PRE_ELIGIBLE"),"analysisGrade: C","DB_ACCESS: "+(reference?"HOLD_DB_ACCESS":"DB_READ_OK"),"DB_ID: 1n4iw7orNxBa9kZd-O4NzCw8U4tPkzjFj4HJNhT3hQis","INDEX: RESEARCH_ONLY_NOT_USED","oddsQuality: UNAVAILABLE","weatherApplicability: INDOOR_NA","predictionStatus: "+(reference?"HOLD":"READY"),"candidateCount: "+shadow,"reasonCodes: TEST_ONLY"].join("\n");
+          };
+          for(const [label,viewport] of [["desktop",{width:1440,height:1000}],["mobile",{width:390,height:844}]]){
+           const ctx=await browser.newContext({viewport,timezoneId:"Asia/Tokyo",acceptDownloads:true,permissions:["clipboard-read","clipboard-write"]});
+           await ctx.route("**/*",route=>route.request().url().startsWith(origin+"/")?route.continue():route.abort());
+           const page=await ctx.newPage();await page.clock.setFixedTime(clock);page.setDefaultTimeout(15000);
+           const errors=[];page.on("pageerror",e=>errors.push(String(e)));
+           const check=async(name,fn)=>{try{await fn();console.log("BROWSER PASS "+label+" "+name)}catch(e){failed++;console.log("BROWSER FAIL "+label+" "+name+" "+String(e).slice(0,1000));}};
+           const button=name=>page.getByRole("button",{name,exact:typeof name==="string"});
+           const readSlots=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)||"{}"),slotKey);
+           const draft=page.getByPlaceholder(/ここにGPTの予想文を貼り付け/);
+           const chooseRace=async n=>{const time=venue.races.find(r=>r.raceNo===n).time;await button(new RegExp("^"+n+"R\\s+"+time+"$")).click();await button(n+"Rの素材をコピー").waitFor();};
+           const download=async name=>{const [d]=await Promise.all([page.waitForEvent("download",{timeout:15000}),button(name).click()]);assert.equal(await d.failure(),null);return {filename:d.suggestedFilename(),text:await fs.readFile(await d.path(),"utf8")};};
+           await check("load fixed snapshot and choose Kokura 2R",async()=>{
+            await page.goto(url);await button(/小倉.*開催/).first().click();await chooseRace(2);
+           });
+           await check("single actual clipboard",async()=>{
+            await button("2Rの素材をコピー").click();await page.getByText("コピーしました",{exact:true}).waitFor();
+            const text=await page.evaluate(()=>navigator.clipboard.readText());
+            assert(text.includes("対象会場: 小倉"));assert(text.includes("必須対象R: 2R"));
+            assert(text.includes("公式投票締切JST:"));assert(text.includes("INDOOR_NA"));
+           });
+           await check("range actual clipboard",async()=>{
+            const b=button(/^\d+R〜\d+Rをコピー$/).first();const name=await b.innerText();await b.click();await page.getByText("まとめ素材をコピーしました",{exact:true}).waitFor();
+            const text=await page.evaluate(()=>navigator.clipboard.readText());const m=name.match(/(\d+)R〜(\d+)R/);assert(m);
+            const nums=Array.from({length:Number(m[2])-Number(m[1])+1},(_,i)=>Number(m[1])+i);
+            assert(text.includes("必須対象R: "+nums.map(n=>n+"R").join(", ")));
+            assert.deepEqual([...text.matchAll(/^【(\d+)R】\s*$/gm)].map(m=>+m[1]),nums);
+           });
+           await check("raw draft TXT exact",async()=>{const raw=fixture(2);await draft.fill(raw);const d=await download("貼付原文TXT（未検証）");assert(d.filename.includes("-raw-draft-"));assert.equal(d.text,raw);assert.equal(Object.keys(await readSlots()).length,0);});
+           await check("C zero real browser save and reload",async()=>{
+            const raw=fixture(2);await draft.fill(raw);await button("判定・保存／別TXT").click();
+            await page.getByText(/事前予定原本を保存しました/).waitFor();
+            const key="prediction-slot:"+venue.raceIds[1], map=await readSlots();assert.equal(map[key].predictionText,raw);
+            assert.equal(map[key].saveEvidence.independentSeal,false);assert.equal(map[key].predictionJson.tickets.length,0);
+            await page.reload();await button("判断・保存証拠JSON（別保管）").waitFor();assert.equal((await readSlots())[key].predictionText,raw);
+           });
+           await check("sidecar real download C zero only",async()=>{
+            const d=await download("判断・保存証拠JSON（別保管）"),j=JSON.parse(d.text);
+            assert(d.filename.startsWith("keirin-local-paper-plan-evidence-"));assert.equal(j.recordCount,1);assert.equal(j.zeroTicketSkipCount,1);
+            assert.equal(j.records[0].predictionText,fixture(2));assert.equal(j.records[0].formalStatisticsAuthorized,false);
+            assert.equal(await button("当日予想JSONを書き出す").isDisabled(),true);
+           });
+           await check("reference TXT cannot overwrite saved C",async()=>{
+            await button(/小倉.*開催/).first().click();await chooseRace(2);const before=await readSlots();const raw=fixture(2,0,true);await draft.fill(raw);
+            const d=await download("判定・保存／別TXT");assert(d.filename.includes("-reference-"));assert.equal(d.text,raw);assert.deepEqual(await readSlots(),before);
+           });
+           await check("C shadow test save plus daily JSON download",async()=>{
+            await chooseRace(3);const raw=fixture(3,18);await draft.fill(raw);await button("判定・保存／別TXT").click();await page.getByText(/事前予定原本を保存しました/).waitFor();
+            const d=await download("当日予想JSONを書き出す"),j=JSON.parse(d.text);assert.equal(j.schemaVersion,1);assert.equal(j.raceCount,1);
+            assert.equal(j.items[0].raceNumber,3);assert.equal(j.items[0].preRaceSnapshot.ticketSnapshot.betPlan.structuredPurchaseCount,0);assert.equal(j.items[0].preRaceSnapshot.ticketSnapshot.betPlan.structuredShadowCount,18);
+            const a=JSON.parse((await download("判断・保存証拠JSON（別保管）")).text);assert.equal(a.recordCount,2);assert.equal(a.zeroTicketSkipCount,1);
+            assert.equal(await page.evaluate(key=>Object.keys(JSON.parse(localStorage.getItem(key)||"{}")).length,resultKey),0);
+           });
+           await check("no uncaught page error",async()=>assert.deepEqual(errors,[]));
+           await ctx.close();
+          }
+          await browser.close();if(failed)process.exitCode=1;
+          
+          JS
+          npm run preview -- --host 127.0.0.1 --port 4173 > /tmp/step2-preview.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:4173/keirin-datalavo/ >/dev/null && break; sleep 1; done
+          node step2-browser-test.mjs
