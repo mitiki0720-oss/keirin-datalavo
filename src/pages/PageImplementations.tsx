@@ -30,6 +30,8 @@ import {
   PREDICTION_RESULT_STORAGE_KEY,
   PREDICTION_SLOT_STORAGE_KEY,
   readPredictionSaveGuards,
+  clearSavedPredictionRace,
+  isPredictionSlotCleared,
   visiblePredictionRecords,
   visiblePredictionResults,
   writePredictionSlotAndResult,
@@ -697,6 +699,7 @@ export type PredictionWeatherData = {
 };
 
 export type PredictionSlotRecord = {
+  predictionClearedAt?: string;
   raceKey: string;
   raceId: string;
   venue: string;
@@ -1150,7 +1153,8 @@ export const loadStoredPredictionSlots = (): PredictionSlotMap => {
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return visiblePredictionRecords(parsed as PredictionSlotMap, window.localStorage);
+    return Object.fromEntries(Object.entries(visiblePredictionRecords(parsed as PredictionSlotMap, window.localStorage))
+      .filter(([,record]) => !isPredictionSlotCleared(record)));
   } catch {
     return {};
   }
@@ -10525,6 +10529,11 @@ const resolvedPredictionSourceText = useMemo(
     predictionDraftEditRaceKeyRef.current = null;
     const { text, raceKey } = draftStateRef.current;
     try {
+      const rawSlots = JSON.parse(window.localStorage.getItem(PREDICTION_SLOT_STORAGE_KEY) ?? "{}");
+      if (isPredictionSlotCleared(rawSlots?.[selectedPredictionSlotRaceKey])) {
+        setPredictionSlotDraft("");
+        return;
+      }
       if (raceKey === selectedPredictionSlotRaceKey && text.trim()
         && readPredictionSaveGuards(window.localStorage).pending.has(raceKey)) return;
     } catch { /* Retain the draft when the source storage cannot be read. */
@@ -11140,6 +11149,7 @@ selectedWeatherFallbackText
             return value as Record<string, unknown>;
           };
           const matches = (key:string, value:unknown) => {
+            if (isPredictionSlotCleared(value)) return false;
             if (key === raceKey) return true;
             if (!value || typeof value !== "object") return false;
             const row = value as Partial<PredictionSlotRecord>;
@@ -11195,9 +11205,26 @@ selectedWeatherFallbackText
     }
   };
 
-  const handlePredictionSlotClear = () => {
-    if (predictionSlotDraft.trim() && predictionSlotDraft !== (selectedSavedPredictionSlot?.predictionText ?? "")
-      && !window.confirm("未保存の貼付原文をクリアしますか？ 必要なら先に原文TXTを保管してください。")) return;
+  const handlePredictionSlotClear = async () => {
+    if (!predictionFeed || !selectedVenue || !selectedRace || !selectedPredictionSlotRaceKey) return;
+    let expected: PredictionSlotMap;
+    try {
+      expected = JSON.parse(window.localStorage.getItem(PREDICTION_SLOT_STORAGE_KEY) ?? "{}");
+      if (!expected || typeof expected !== "object" || Array.isArray(expected)) throw Error("Invalid prediction map");
+    } catch {
+      setPredictionSlotStatus("保存状態を確認できないためクリアしていません。原文は保持しています");
+      return;
+    }
+    if (!window.confirm(`${selectedVenue.venue} ${selectedRace.raceNo}Rの貼付欄・保存済み予想をクリアし、Reviewの予想まとめから除外します。結果・手動投資額・他のRは削除しません。よろしいですか？`)) return;
+    const target = {raceKey:selectedPredictionSlotRaceKey,raceId:getPredictionRaceIdForVenue(selectedVenue,selectedRace),date:predictionFeed.date,venue:selectedVenue.venue,raceNumber:selectedRace.raceNo};
+    const outcome = await withPredictionWriteLock(() => clearSavedPredictionRace(window.localStorage,target,expected)).catch(() => "blocked");
+    if (outcome !== "saved") {
+      setPredictionSlotStatus("クリアできませんでした。保存中・不整合・別タブの更新を確認してください。原文は保持しています");
+      return;
+    }
+    setSavedPredictionSlots(loadStoredPredictionSlots());
+    window.dispatchEvent(new Event("kurari:prediction-slots-updated"));
+    if (draftStateRef.current.raceKey !== target.raceKey) return;
     predictionDraftEditRaceKeyRef.current = selectedPredictionSlotRaceKey;
     try {
       const raw = window.sessionStorage.getItem(PREDICTION_SLOT_DRAFT_SESSION_KEY);
@@ -11208,7 +11235,7 @@ selectedWeatherFallbackText
     draftOperationalDateRef.current = getJstOperationalDate();
     draftStateRef.current = { raceKey: selectedPredictionSlotRaceKey, text: "", savedText: selectedSavedPredictionSlot?.predictionText ?? "" };
     setPredictionSlotDraft("");
-    setPredictionSlotStatus("貼付欄のみクリアしました。正式原本・成績は変更していません");
+    setPredictionSlotStatus("このRの予想をクリアしました。Reviewの予想まとめからも除外しました");
   };
 
   const predictionExportFileName = predictionFeed && selectedVenue && selectedRace
@@ -11793,13 +11820,13 @@ selectedWeatherFallbackText
                         cursor: "pointer",
                       }}
                     >
-                      貼付欄クリア
+                      このRの予想をクリア
                     </button>
                   </div>
-                  <div style={{ borderRadius: "20px", border: "1px solid #ece4f6", background: "rgba(255,255,255,0.90)", padding: "14px 16px" }}>
+                  {selectedSavedPredictionSlot && <div style={{ borderRadius: "20px", border: "1px solid #ece4f6", background: "rgba(255,255,255,0.90)", padding: "14px 16px" }}>
                     <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.14em", color: "#7b8a9d", marginBottom: "8px" }}>保存済みプレビュー</div>
                     <div style={{ whiteSpace: "pre-wrap", fontSize: "12px", lineHeight: 1.9, color: "#526072", maxHeight: "220px", overflow: "auto" }}>{selectedSavedPredictionSlot?.predictionText || "このレースの保存済み予想はまだありません。"}</div>
-                  </div>
+                  </div>}
 
                 </div>
               </article>

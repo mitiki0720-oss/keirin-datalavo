@@ -1,15 +1,54 @@
 import { isKeirinPredictionHeld } from "./keirinPredictionCanonicalFormat";
-import { predictionRetentionBlocked, PREDICTION_SLOT_STORAGE_KEY, PREDICTION_RESULT_STORAGE_KEY } from "./predictionRetention";
+import { getJstOperationalDate, predictionRetentionBlocked, PREDICTION_SLOT_STORAGE_KEY, PREDICTION_RESULT_STORAGE_KEY } from "./predictionRetention";
 export { PREDICTION_SLOT_STORAGE_KEY, PREDICTION_RESULT_STORAGE_KEY };
 
 type RaceIdentity = { date?: string; venue?: string; raceNumber?: number };
 type ResultRecord = RaceIdentity & { hitStatus?: string; investment?: number; payout?: number };
 export type PredictionSlotSaveState = "pending" | "validated";
 type SaveSlot = RaceIdentity & {
+  savedAt?: string;
+  predictionClearedAt?: string;
   saveState?: PredictionSlotSaveState;
   predictionText?: string;
   predictionJson?: { betPlan?: { purchaseDecision?: unknown; holdStatus?: unknown } };
 };
+
+export function isPredictionSlotCleared(record: unknown): boolean {
+  if (!record || typeof record !== "object") return false;
+  const row = record as SaveSlot;
+  return row.predictionText === "" && row.predictionJson == null && row.saveState === "validated"
+    && typeof row.predictionClearedAt === "string" && Number.isFinite(Date.parse(row.predictionClearedAt));
+}
+
+// One atomic slot-map write removes the original and its aliases; result/manual values are never written.
+export function clearSavedPredictionRace(
+  storage: Pick<Storage, "getItem" | "setItem">,
+  target: { raceKey: string; raceId: string; date: string; venue: string; raceNumber: number },
+  expected: Record<string, SaveSlot>,
+  now = new Date(),
+): "saved" | "blocked" {
+  try {
+    if (predictionRetentionBlocked(storage) || target.date !== getJstOperationalDate(now)
+      || !target.raceKey || !identity(target) || !Number.isInteger(target.raceNumber)
+      || target.raceNumber < 1 || target.raceNumber > 12) return "blocked";
+    const raw = storage.getItem(PREDICTION_SLOT_STORAGE_KEY);
+    const slots = readMap<SaveSlot>(raw), id = identity(target);
+    const matching = (key: string, value: SaveSlot) => key === target.raceKey || identity(value) === id;
+    const rows = (map: Record<string, SaveSlot>) => Object.entries(map).filter(([key,value]) => matching(key,value)).sort(([a],[b]) => a.localeCompare(b));
+    const current = rows(slots);
+    if (JSON.stringify(current) !== JSON.stringify(rows(expected))) return "blocked";
+    if (current.some(([,value]) => identity(value) !== id || value.saveState === "pending")) return "blocked";
+    const guards = readPredictionSaveGuards(storage);
+    if (guards.isBlocked(target.raceKey,target)) return "blocked";
+    const next = {...slots};
+    current.forEach(([key]) => { delete next[key]; });
+    next[target.raceKey] = {...target, predictionText:"", savedAt:now.toISOString(), predictionClearedAt:now.toISOString(), saveState:"validated"};
+    const value = JSON.stringify(next);
+    if (storage.getItem(PREDICTION_SLOT_STORAGE_KEY) !== raw) return "blocked";
+    storage.setItem(PREDICTION_SLOT_STORAGE_KEY,value);
+    return storage.getItem(PREDICTION_SLOT_STORAGE_KEY) === value ? "saved" : "blocked";
+  } catch { return "blocked"; }
+}
 
 function readMap<T>(raw: string | null): Record<string, T> {
   const value = raw === null ? {} : JSON.parse(raw);
