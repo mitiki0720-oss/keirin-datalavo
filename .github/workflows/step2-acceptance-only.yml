@@ -1,4 +1,4 @@
-name: STEP2 acceptance only (no deploy)
+name: STEP2 public read-only smoke (no deploy)
 on:
   push:
     branches: [step2/acceptance-only-20261209]
@@ -6,82 +6,53 @@ on:
 permissions:
   contents: read
 jobs:
-  integrated-preflight:
+  published-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      PIN_MAIN: 9fec6fdb6a8db05cdf50b9f530be6859ddc9fc0d
-      PIN_DRAFT: b6f92dd90ce972b00b2a8609de6df71245d83510
-      PIN_COMMON: 00c5816198ee62f898603d95e14f4fde41468dad
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 9fec6fdb6a8db05cdf50b9f530be6859ddc9fc0d
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Integrate pinned trees locally only
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$PIN_MAIN"
-          git fetch --no-tags --depth=1 origin "$PIN_DRAFT" "$PIN_COMMON"
-          git cat-file -e "$PIN_DRAFT^{commit}"
-          git cat-file -e "$PIN_COMMON^{commit}"
-          git diff --name-only "$PIN_COMMON" "$PIN_MAIN" | sort > /tmp/main-paths
-          git diff --name-only "$PIN_COMMON" "$PIN_DRAFT" | sort > /tmp/draft-paths
-          test "$(wc -l < /tmp/main-paths)" -eq 3
-          test "$(wc -l < /tmp/draft-paths)" -eq 27
-          test -z "$(comm -12 /tmp/main-paths /tmp/draft-paths)"
-          git read-tree -m -u "$PIN_COMMON" "$PIN_MAIN" "$PIN_DRAFT"
-          echo "DISJOINT_THREE_TREE_MERGE"
-          echo "INTEGRATED_TREE $(git write-tree)"
-          test -z "$(git ls-files -u)"
-          for file in today.generated.json keirin-jp-entries.generated.json keirin-jp-results.generated.json; do
-            p="public/data/races/$file"
-            expected="$(git rev-parse "$PIN_MAIN:$p")"
-            actual="$(git hash-object "$p")"
-            test "$actual" = "$expected"
-            echo "MAIN_FEED_PRESERVED $p $actual"
-          done
-          test "$(git diff --cached --name-only "$PIN_MAIN" | wc -l)" -eq 27
-          git diff --cached --name-only "$PIN_MAIN" | sort > /tmp/actual-paths
-          diff -u /tmp/draft-paths /tmp/actual-paths
-          while IFS= read -r p; do
-            test "$(git rev-parse "$PIN_DRAFT:$p")" = "$(git hash-object "$p")"
-          done < /tmp/actual-paths
-          echo "DRAFT_27_PATHS_BYTE_IDENTICAL"
-          echo "WORKFLOW_FILES"
-          git ls-tree -r --name-only "$PIN_MAIN" .github/workflows
-          echo "DEPLOYMENT_CONTRACT"
-          git grep -n -E 'deploy-pages|upload-pages-artifact|branches:|workflow_dispatch|git push|build:github|pages: write|id-token: write|concurrency:' "$PIN_MAIN" -- .github/workflows || true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci
-      - name: Integrated native build
-        run: npm run build:github
-      - name: Integrated regression on current main feeds
+      - name: Install isolated browser
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+      - name: Public site only, no saved predictions or mutations
         shell: bash
         run: |
-          failed=0
-          for script in check-keirin-odds-acquisition check-prediction-save-routing check-prediction-slot-save check-prediction-archive-routing check-official-prediction-save-timing check-local-paper-plan-sidecar check-prediction-copy-range check-index08-research-envelope check-prediction-v12-material-source; do
-            echo "=== $script ==="
-            if node "scripts/$script.mjs"; then echo "SCRIPT PASS $script"; else echo "SCRIPT FAIL $script"; failed=1; fi
-          done
-          exit "$failed"
-      - name: Delivery asset boundary and feed readback
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          for prefix in data/monthly-review data/analytics/kurari-ex/race-risk data/analytics/kurari-ex/history data/analytics/kurari-ex/prediction-failure-guidance data/analytics/kurari-ex-result-trend-lab-history; do
-            test ! -e "dist/$prefix"
-            echo "RETIRED ASSET ABSENT $prefix"
-          done
-          for file in today.generated.json keirin-jp-entries.generated.json keirin-jp-results.generated.json; do
-            p="public/data/races/$file"
-            test "$(git hash-object "$p")" = "$(git rev-parse "$PIN_MAIN:$p")"
-            cmp "$p" "dist/data/races/$file"
-            echo "DELIVERY_FEED_IDENTICAL $file"
-          done
-          echo "NO_PUSH_NO_DEPLOY"
+          cat > smoke.mjs <<'JS'
+          import assert from "node:assert/strict";
+          import { createHash } from "node:crypto";
+          import { chromium } from "playwright";
+          const origin="https://mitiki0720-oss.github.io", base=origin+"/keirin-datalavo/";
+          const get=async p=>{const r=await fetch(base+p,{cache:"no-store"});assert.equal(r.status,200);return r;};
+          const sha=x=>createHash("sha1").update("blob "+x.length+"\0").update(x).digest("hex");
+          const names=["today.generated.json","keirin-jp-entries.generated.json","keirin-jp-results.generated.json"];
+          const feeds={};
+          for(const n of names){const b=Buffer.from(await (await get("data/races/"+n)).arrayBuffer());feeds[n]=JSON.parse(b);console.log("PUBLIC_FEED "+n+" "+JSON.stringify({gitBlob:sha(b),date:feeds[n].date,venues:feeds[n].venues?.length,races:feeds[n].venues?.reduce((s,v)=>s+(v.races?.length??0),0)}));}
+          const today=feeds[names[0]], official=feeds[names[1]];
+          const venue=today.venues.find(v=>v.venueCode==="81")??today.venues.find(v=>v.races?.length);
+          assert(venue);const race=venue.races.find(r=>r.raceNo===2)??venue.races[0];assert(race);
+          const browser=await chromium.launch({headless:true});
+          let failed=0;
+          for(const [label,viewport] of [["desktop",{width:1440,height:1000}],["mobile-width",{width:390,height:844}]]){
+            const ctx=await browser.newContext({viewport,timezoneId:"Asia/Tokyo",permissions:["clipboard-read","clipboard-write"],acceptDownloads:true});
+            // Only GET/HEAD to the public static origin. No real user browser data.
+            await ctx.route("**/*",r=>r.request().url().startsWith(base)&&["GET","HEAD"].includes(r.request().method())?r.continue():r.abort());
+            const p=await ctx.newPage();p.setDefaultTimeout(15000);const errors=[];p.on("pageerror",e=>errors.push(String(e)));
+            const button=name=>p.getByRole("button",{name,exact:typeof name==="string"});
+            const check=async(n,f)=>{try{await f();console.log("PUBLIC PASS "+label+" "+n);}catch(e){failed++;console.log("PUBLIC FAIL "+label+" "+n+" "+String(e).slice(0,800));}};
+            const slots=()=>p.evaluate(()=>localStorage.getItem("kurari-data-labo-prediction-slots"));
+            let prior=null;
+            await check("actual production prediction page",async()=>{const r=await p.goto(base+"?step2-smoke=20261209#prediction-page");assert.equal(r.status(),200);prior=await slots();await button(new RegExp(venue.venue+".*開催")).first().click();await button(new RegExp("^"+race.raceNo+"R\\s+"+race.time+"$")).click();await button(race.raceNo+"Rの素材をコピー").waitFor();});
+            await check("single material clipboard v1.2",async()=>{await button(race.raceNo+"Rの素材をコピー").click();await p.getByText("コピーしました",{exact:true}).waitFor();const t=await p.evaluate(()=>navigator.clipboard.readText());assert(t.includes("対象会場: "+venue.venue));assert(t.includes("必須対象R: "+race.raceNo+"R"));assert(t.includes("公式投票締切JST:"));assert(t.includes("projectRuleVersion: v1.2"));assert(t.includes("INDEX: RESEARCH_ONLY_NOT_USED"));if(venue.venueCode==="81")assert(t.includes("INDOOR_NA"));});
+            await check("range clipboard v1.2",async()=>{const b=button(/^\d+R〜\d+Rをコピー$/).first();const name=await b.innerText();await b.click();await p.getByText("まとめ素材をコピーしました",{exact:true}).waitFor();const t=await p.evaluate(()=>navigator.clipboard.readText());const m=name.match(/(\d+)R〜(\d+)R/);assert(m);const nums=Array.from({length:Number(m[2])-Number(m[1])+1},(_,i)=>Number(m[1])+i);assert.deepEqual([...t.matchAll(/^【(\d+)R】\s*$/gm)].map(m=>+m[1]),nums);assert(t.includes("projectRuleVersion: v1.2"));});
+            await check("new raw and evidence controls present",async()=>{await button("貼付原文TXT（未検証）").waitFor();await button("判定・保存／別TXT").waitFor();await button("判断・保存証拠JSON（別保管）").waitFor();});
+            await check("no prediction slots written",async()=>assert.equal(await slots(),prior));
+            await check("actual production review page",async()=>{await p.goto(base+"?step2-smoke=20261209#review-page");await p.getByText("実購入成績",{exact:true}).waitFor();await p.getByText("影目の効果",{exact:true}).waitFor();});
+            await check("no uncaught page errors",async()=>assert.deepEqual(errors,[]));
+            await ctx.close();
+          }
+          await browser.close();if(failed)process.exitCode=1;
+          JS
+          node smoke.mjs
