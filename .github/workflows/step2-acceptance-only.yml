@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 35dd162a5521d8d304be393548e417aeaf059f43
+          ref: 50cc8e07f4d768f672588aba15d8afc96e1bcbcb
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -24,8 +24,18 @@ jobs:
         shell: bash
         run: |
           failed=0
-          for script in check-prediction-save-routing check-prediction-slot-save check-prediction-archive-routing check-official-prediction-save-timing check-local-paper-plan-sidecar check-prediction-copy-range check-index08-research-envelope; do
+          for script in check-prediction-save-routing check-prediction-slot-save check-prediction-archive-routing check-official-prediction-save-timing check-local-paper-plan-sidecar check-prediction-copy-range check-index08-research-envelope check-prediction-v12-material-source; do
             echo "=== $script ==="
             if node "scripts/$script.mjs"; then echo "SCRIPT PASS $script"; else echo "SCRIPT FAIL $script"; failed=1; fi
           done
           exit "$failed"
+      - name: Retired assets absent from delivery, current source feeds retained
+        shell: bash
+        run: |
+          for prefix in data/monthly-review data/analytics/kurari-ex/race-risk data/analytics/kurari-ex/history data/analytics/kurari-ex/prediction-failure-guidance data/analytics/kurari-ex-result-trend-lab-history; do
+            test ! -e "dist/$prefix" || { echo "RETIRED ASSET PRESENT $prefix"; exit 1; }
+            echo "RETIRED ASSET ABSENT $prefix"
+          done
+          test -f dist/data/races/today.generated.json
+          test -f dist/data/races/keirin-jp-entries.generated.json
+          echo "CURRENT RACE FEEDS PRESENT"
