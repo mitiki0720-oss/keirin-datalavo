@@ -241,6 +241,23 @@ export function validateKeirinPredictionSave(
   if (gradeFields.length > 1 || (!isKeirinPredictionHold(parsed.purchaseDecision) && gradeFields.length !== 1)) {
     errors.push("single-raceSelectGrade-required");
   }
+  // v1.2 §10-A / P22a,d: strict new-write contract, without changing legacy reads.
+  const isV12Write = lines.some(line => /^(?:projectRuleVersion[ \t]*:[ \t]*v1\.2\b|analysisStatus[ \t]*:|analysisTimeClass[ \t]*:|evaluationEligibility[ \t]*:|analysisGrade[ \t]*:)/iu.test(line));
+  if (isV12Write) {
+    if (gradeFields.length !== 1 || lines.filter(line => /^raceSelectGrade[ \t]*:/iu.test(line)).length !== 1) {
+      errors.push("v12-single-raceSelectGrade-required");
+    }
+    const fixedKeys = ["date", "venue", "race", "raceselectgrade", "purchasedecision", "purchasepoints", "investmentyen"];
+    const orderedKeys = metadata.flatMap(line => {
+      const key = line.match(/^([a-zA-Z]+)[ \t]*:/u)?.[1].toLowerCase();
+      return key && fixedKeys.includes(key) ? [key] : [];
+    });
+    if (orderedKeys.join("|") !== fixedKeys.join("|")) errors.push("v12-fixed-metadata-order");
+    const allowedHeadings = new Set<string>([...REQUIRED_SECTION_HEADERS.map(header => `【${header}】`), headers[0] ?? ""]);
+    if (lines.some(line => /^【[^】]+】$/u.test(line) && !allowedHeadings.has(line))) {
+      errors.push("v12-unexpected-standalone-heading");
+    }
+  }
   for (const header of REQUIRED_SECTION_HEADERS) {
     if (lines.filter(line => line === `【${header}】`).length !== 1) errors.push(`single-section-required:${header}`);
   }
