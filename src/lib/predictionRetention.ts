@@ -9,7 +9,9 @@ const keys = [PREDICTION_SLOT_STORAGE_KEY, PREDICTION_RESULT_STORAGE_KEY] as con
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 type Fields = Record<string, unknown>;
 type Records = Record<string, unknown>;
-type Receipt = { key: string; date: string; slot: string; result: string };
+type PairReceipt = { key: string; date: string; slot: string; result: string; kind?: "pair" };
+type ResultReceipt = { key: string; date: string; result: string; kind: "result-only" };
+type Receipt = PairReceipt | ResultReceipt;
 type Settings = { version: 1; receipts: Receipt[] };
 type Journal = { version: 1; selected: Receipt[] };
 const isObject = (x: unknown): x is Fields => x != null && typeof x === "object" && !Array.isArray(x);
@@ -50,9 +52,11 @@ async function digest(x: unknown) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2,"0")).join("");
 }
 
+const isResultReceipt = (x: Receipt): x is ResultReceipt => x.kind === "result-only";
 const validReceipt = (x: unknown): x is Receipt => isObject(x) && typeof x.key === "string"
-  && isDate(x.date) && typeof x.slot === "string" && /^[a-f0-9]{64}$/.test(x.slot)
-  && typeof x.result === "string" && /^[a-f0-9]{64}$/.test(x.result);
+  && isDate(x.date) && typeof x.result === "string" && /^[a-f0-9]{64}$/.test(x.result)
+  && (x.kind === "result-only" ? !Object.hasOwn(x,"slot")
+    : (x.kind === undefined || x.kind === "pair") && typeof x.slot === "string" && /^[a-f0-9]{64}$/.test(x.slot));
 function readSettings(store: Pick<Store,"getItem">): Settings {
   const raw = store.getItem(PREDICTION_RETENTION_KEY);
   if (!raw) return { version: 1, receipts: [] };
@@ -78,6 +82,29 @@ function pairDate(key: string, slot: unknown, result: unknown) {
   if (new Set(officialIds).size > 1 || officialIds.some(x=>typeof x!=="string" || !/^\d{16}$/.test(x))) return null;
   const id = identity(slot);
   return id && id === identity(result) ? dateOf(slot) : null;
+}
+
+function resultOnlyDate(key: string, result: unknown) {
+  if (!isObject(result) || result.raceKey !== key || !identity(result)
+    || (result.saveState != null && result.saveState !== "validated")) return null;
+  const idFromKey = /^prediction-slot:(\d{16})$/.exec(key)?.[1];
+  const ids = [idFromKey,result.raceId].filter(x=>x != null && x !== "");
+  if (new Set(ids).size > 1 || ids.some(x=>typeof x!=="string" || !/^\d{16}$/.test(x))) return null;
+  if (ids.some(x=>typeof x === "string" && Number(x.slice(-2)) !== result.raceNumber)) return null;
+  const legacy = /^prediction-slot:(\d{4}-\d{2}-\d{2}):(.+):(\d+)$/.exec(key);
+  const venueKey = (value: string) => value.normalize("NFKC").toLowerCase().replace(/競輪場|競輪|\s|[()（）]/gu, "");
+  if (legacy && (legacy[1] !== result.date || Number(legacy[3]) !== result.raceNumber
+    || venueKey(legacy[2]) !== venueKey(result.venue as string))) return null;
+  if (!idFromKey && !legacy) return null;
+  if (idFromKey && Number(idFromKey.slice(-2)) !== result.raceNumber) return null;
+  return dateOf(result);
+}
+
+function receiptMatches(row: Receipt, slots: Records, results: Records) {
+  const slot = slots[row.key], result = results[row.key];
+  return isResultReceipt(row)
+    ? !Object.hasOwn(slots,row.key) && resultOnlyDate(row.key,result) === row.date
+    : pairDate(row.key,slot,result) === row.date;
 }
 
 function duplicateIdentities(slots: Records, results: Records) {
@@ -126,8 +153,8 @@ export function makePredictionBackup(store: Pick<Store,"getItem">,origin: string
     localStorage:Object.fromEntries(keys.map(key=>[key,store.getItem(key)]))});
 }
 
-export async function confirmPredictionBackup(store: Store, input: string, origin: string, day: string) {
-  if (predictionRetentionBlocked(store) || !isDate(day)) throw new Error("Invalid retention state");
+export async function confirmPredictionBackup(store: Store, input: string, origin: string, day?: string) {
+  if (predictionRetentionBlocked(store) || (day !== undefined && !isDate(day))) throw new Error("Invalid retention state");
   const parsed: unknown = JSON.parse(input);
   if (!isObject(parsed) || parsed.origin !== origin || parsed.version !== 1
     || typeof parsed.savedAt !== "string" || !Number.isFinite(Date.parse(parsed.savedAt))
@@ -141,13 +168,20 @@ export async function confirmPredictionBackup(store: Store, input: string, origi
   const [backupSlots,backupResults] = raw.map(parseMap);
   const current = readPair(store);
   const aliases = duplicateIdentities(current.slots,current.results);
+  const backupAliases = duplicateIdentities(backupSlots,backupResults);
   const matches: Receipt[] = [];
-  for (const [key,slot] of Object.entries(current.slots)) {
+  for (const key of new Set([...Object.keys(current.slots),...Object.keys(current.results)])) {
+    const slot = current.slots[key];
     const result = current.results[key];
-    if (pairDate(key,slot,result) !== day || aliases.has(identity(slot)!)) continue;
-    if (pairDate(key,backupSlots[key],backupResults[key]) !== day
+    const resultOnly = !Object.hasOwn(current.slots,key);
+    const date = resultOnly ? resultOnlyDate(key,result) : pairDate(key,slot,result);
+    const id = identity(result);
+    if (!date || (day !== undefined && date !== day) || aliases.has(id!) || backupAliases.has(id!)) continue;
+    const row: Receipt = resultOnly ? {key,date,kind:"result-only",result:await digest(result)}
+      : {key,date,slot:await digest(slot),result:await digest(result)};
+    if (!receiptMatches(row,backupSlots,backupResults)
       || versionText(slot) !== versionText(backupSlots[key]) || versionText(result) !== versionText(backupResults[key])) continue;
-    matches.push({key,date:day,slot:await digest(slot),result:await digest(result)});
+    matches.push(row);
   }
   if (!matches.length) return 0;
   if (keys.some((key,i)=>store.getItem(key)!==current.raw[i])) throw new Error("Prediction maps changed before confirmation");
@@ -171,16 +205,18 @@ export async function previewPredictionRetention(store: Pick<Store,"getItem">, n
     const slot = snapshot.slots[key], result = snapshot.results[key];
     const dates = [slot,result].filter(x=>x !== undefined).map(dateOf);
     if (dates.length && dates.every(date=>date && date>=activeDay)) { retained++; continue; }
-    const date = pairDate(key,slot,result), ack = receipts.get(key);
-    if (!date || date >= activeDay || !ack || ack.date !== date || aliases.has(identity(slot)!)
-      || ack.slot !== await digest(slot) || ack.result !== await digest(result)) { held++; continue; }
+    const ack = receipts.get(key);
+    if (!ack || ack.date >= activeDay || !receiptMatches(ack,snapshot.slots,snapshot.results)
+      || aliases.has(identity(result)!) || (!isResultReceipt(ack) && ack.slot !== await digest(slot))
+      || ack.result !== await digest(result)) { held++; continue; }
     selected.push(ack);
     delete nextSlots[key];
     delete nextResults[key];
   }
   const projected = [JSON.stringify(nextSlots),JSON.stringify(nextResults)];
   const size = (raw: (string|null)[]) => raw.reduce((total,item)=>total+2*(item?.length ?? 0),0);
-  return {activeDay,selected,held,retained,journal:predictionRetentionBlocked(store),beforeSlots:Object.keys(snapshot.slots).length,
+  const resultOnlyCount = selected.filter(isResultReceipt).length;
+  return {activeDay,selected,resultOnlyCount,pairCount:selected.length-resultOnlyCount,held,retained,journal:predictionRetentionBlocked(store),beforeSlots:Object.keys(snapshot.slots).length,
     beforeResults:Object.keys(snapshot.results).length,nextSlots:Object.keys(nextSlots).length,nextResults:Object.keys(nextResults).length,
     beforeBytes:size(snapshot.raw),afterBytes:selected.length?size(projected):size(snapshot.raw),raw:snapshot.raw};
 }
@@ -197,8 +233,10 @@ export async function runPredictionRetention(store: Store,now = new Date()) {
   for (const row of selected) {
     const slot = current.slots[row.key], result = current.results[row.key];
     if (row.date >= today || aliases.has(identity(slot) ?? "") || aliases.has(identity(result) ?? "")
-      || (!running && (!Object.hasOwn(current.slots,row.key) || !Object.hasOwn(current.results,row.key)))
-      || (Object.hasOwn(current.slots,row.key) && (dateOf(slot)!==row.date || await digest(slot)!==row.slot))
+      || (isResultReceipt(row) && Object.hasOwn(current.slots,row.key))
+      || (!running && !receiptMatches(row,current.slots,current.results))
+      || (!isResultReceipt(row) && Object.hasOwn(current.slots,row.key)
+        && (dateOf(slot)!==row.date || await digest(slot)!==row.slot))
       || (Object.hasOwn(current.results,row.key) && (dateOf(result)!==row.date || await digest(result)!==row.result))) {
       throw new Error("Retention recovery requires the archived version");
     }
@@ -231,6 +269,10 @@ export async function runPredictionRetention(store: Store,now = new Date()) {
   try { store.setItem(PREDICTION_RETENTION_KEY,JSON.stringify({version:1,receipts:settings.receipts.filter(x=>!removed.has(x.key))})); }
   catch { /* Already removed; stale receipts cannot authorize a non-matching version. */ }
   return selected.length;
+}
+
+export function canApplyPredictionSnapshot(current: Records, incoming: Records, activeDay: string) {
+  return Object.entries(incoming).every(([key,value]) => Object.hasOwn(current,key) || dateOf(value) === activeDay);
 }
 
 // Build a delta instead of replacing a map from a stale React snapshot in another tab.

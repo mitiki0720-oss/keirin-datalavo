@@ -33,7 +33,7 @@ import {
   type PredictionSlotSaveState,
 } from "../lib/predictionSlotSave";
 import {
-  applyPredictionStorageDelta, getJstOperationalDate, nextJstRetentionBoundary,
+  applyPredictionStorageDelta, canApplyPredictionSnapshot, getJstOperationalDate, nextJstRetentionBoundary,
   predictionRetentionBlocked, predictionRetentionEnabled, PREDICTION_RETENTION_ENABLED, PREDICTION_RETENTION_EVENT, PREDICTION_RETENTION_JOURNAL,
   runPredictionRetention, withPredictionWriteLock,
 } from "../lib/predictionRetention";
@@ -1137,6 +1137,7 @@ export const saveStoredPredictionSlots = (map: PredictionSlotMap, before?: Predi
       window.localStorage.setItem(PREDICTION_SLOT_STORAGE_KEY, JSON.stringify(next));
       return true;
     }
+    if (!canApplyPredictionSnapshot(current as PredictionSlotMap,map,activeDate)) return false;
     const protectedEntries = Object.fromEntries(Object.entries(current).filter(([key, value]) => {
       const date = knownPredictionSlotDate(key, value);
       return date === null || date !== activeDate || guards.isBlocked(key, value as PredictionSlotRecord)
@@ -1302,6 +1303,7 @@ export const saveStoredPredictionResults = (map: PredictionResultMap, before?: P
       window.localStorage.setItem(PREDICTION_RESULT_STORAGE_KEY,JSON.stringify(next));
       return true;
     }
+    if (!canApplyPredictionSnapshot(existing,map,getJstOperationalDate())) return false;
     const protectedResults = Object.fromEntries(Object.entries(existing).filter(([key, value]) => {
       const dated = value && typeof value === "object" && value.raceKey === key
         && typeof value.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.date)
@@ -1756,6 +1758,8 @@ export const mergeGeneratedResultsIntoSavedPredictionResults = (
       raceNo: race.raceNo,
     });
   }
+  // Official results remain available from the feed; do not enrich orphan browser records.
+  continue;
 }
       const generated = resolvePredictionRaceGeneratedResult(feed.date, venue, race, predictionText);
 const needsUpdate = saved.hitStatus === "pending" || !saved.resultOrder;
@@ -1807,22 +1811,6 @@ const needsPayoutResync =
       }
 
       if (!needsUpdate && !needsPayoutResync) continue;
-
-      // Case: has resultOrder but no predictionText → update result fields only, keep hitStatus pending
-      if (!predictionText.trim()) {
-        const generatedMemoNoPred = buildPredictionGeneratedResultMemo(generated, "");
-        const mergedMemoNoPred = mergePredictionResultMemo(saved.memo ?? "", generatedMemoNoPred);
-        nextMap[raceKey] = normalizePredictionResultRecord({
-          ...saved,
-          resultOrder: generated.resultOrder,
-          memo: mergedMemoNoPred,
-          savedAt: new Date().toISOString(),
-        });
-        hasChange = true;
-        updatedCount += 1;
-        pendingCount += 1;
-        continue;
-      }
 
       // Normal path: has predictionText → full resolution
       // Respect manual override; undefined means "auto"
@@ -10005,7 +9993,7 @@ if (!nextSlots[currentKey] && nextSlots[legacyKey]) {
 }
 
         // Result migration
-        if (!nextResults[currentKey] && nextResults[legacyKey]) {
+        if (!nextResults[currentKey] && nextResults[legacyKey] && nextSlots[currentKey]?.predictionText?.trim()) {
           nextResults = { ...nextResults, [currentKey]: { ...nextResults[legacyKey], savedAt: new Date().toISOString() } };
           resultMigrationCount += 1;
           if (ENABLE_PREDICTION_DEBUG_LOGS) {
@@ -10444,6 +10432,7 @@ if (!selectedPredictionSlotRaceKey) return;
 if (!selectedSavedPredictionResult) return;
 if (!selectedSavedPredictionResult.resultOrder) return;
 if (!selectedSavedPredictionResult.resultOrder?.trim()) return;
+if (!selectedPredictionSlotLookup.record?.predictionText?.trim()) return;
 if (!selectedWeather) return;
 
     const nextWeatherActual = convertPredictionWeatherToResultWeatherActual(selectedWeather);
@@ -10482,6 +10471,7 @@ if (current.weatherActual) return;
     savedPredictionResults,
     selectedPredictionSlotRaceKey,
     selectedSavedPredictionResult,
+    selectedPredictionSlotLookup.record?.predictionText,
     selectedWeather,
   ]);
 

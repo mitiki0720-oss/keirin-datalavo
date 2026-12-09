@@ -6,10 +6,11 @@ import {
 } from "../lib/predictionRetention";
 
 type Preview = Pick<Awaited<ReturnType<typeof previewPredictionRetention>>,
-  "activeDay" | "held" | "retained" | "journal" | "beforeSlots" | "beforeResults" | "nextSlots" | "nextResults" | "beforeBytes" | "afterBytes"> & { eligible: number };
+  "activeDay" | "held" | "retained" | "journal" | "pairCount" | "resultOnlyCount" | "beforeSlots" | "beforeResults" | "nextSlots" | "nextResults" | "beforeBytes" | "afterBytes"> & { eligible: number };
 
 export function PredictionRetentionPanel() {
   const [date,setDate] = useState(getJstOperationalDate);
+  const [allDates,setAllDates] = useState(false);
   const [file,setFile] = useState<File>();
   const [kept,setKept] = useState(false);
   const [consent,setConsent] = useState(false);
@@ -21,9 +22,9 @@ export function PredictionRetentionPanel() {
 
   async function refresh() {
     try {
-      const {selected,activeDay,held,retained,journal,beforeSlots,beforeResults,nextSlots,nextResults,beforeBytes,afterBytes}
+      const {selected,activeDay,held,retained,journal,pairCount,resultOnlyCount,beforeSlots,beforeResults,nextSlots,nextResults,beforeBytes,afterBytes}
         = await previewPredictionRetention(window.localStorage);
-      setPreview({eligible:selected.length,activeDay,held,retained,journal,beforeSlots,beforeResults,nextSlots,nextResults,beforeBytes,afterBytes});
+      setPreview({eligible:selected.length,activeDay,held,retained,journal,pairCount,resultOnlyCount,beforeSlots,beforeResults,nextSlots,nextResults,beforeBytes,afterBytes});
       setEnabled(predictionRetentionEnabled(window.localStorage));
     } catch {
       setPreview(undefined);
@@ -69,22 +70,23 @@ export function PredictionRetentionPanel() {
           <button type="button" onClick={download}>保全用JSONを取得</button>
         </div>
         {preview && <div role="status">
-          運用日 {preview.activeDay} ／ 削除候補 {preview.eligible}組 ／ 未保全・不整合 {preview.held}件 ／ 当日・未来 {preview.retained}件
+          運用日 {preview.activeDay} ／ 削除候補 {preview.eligible}件（予想・結果 {preview.pairCount}組／結果のみ {preview.resultOnlyCount}件） ／ 未保全・不整合 {preview.held}件 ／ 当日・未来 {preview.retained}件
           <br />予想 {preview.beforeSlots}→{preview.nextSlots}件、結果 {preview.beforeResults}→{preview.nextResults}件
           <br />推定保存量 {preview.beforeBytes.toLocaleString()}→{preview.afterBytes.toLocaleString()}バイト（2キー、UTF-16換算）
           {preview.journal && <div>整理の復元待ちです。集計・正式出力と書き込みを停止しています。</div>}
           {preview.held > 0 && <div>保全を確認できない旧データは削除しません。</div>}
         </div>}
-        <label>保全対象日 <input type="date" value={date} onChange={event=>{setDate(event.currentTarget.value);setKept(false);}} /></label>
+        <label><input type="checkbox" checked={allDates} onChange={event=>{setAllDates(event.currentTarget.checked);setKept(false);}} /> ファイル内の全日付をまとめて確認</label>
+        <label>保全対象日 <input type="date" disabled={allDates} value={date} onChange={event=>{setDate(event.currentTarget.value);setKept(false);}} /></label>
         <label>保存済みバックアップJSON <input type="file" accept=".json,application/json" onChange={event=>{setFile(event.currentTarget.files?.[0]);setKept(false);}} /></label>
-        <label><input type="checkbox" checked={kept} onChange={event=>setKept(event.currentTarget.checked)} /> 原本TXTとバックアップJSONを私有領域に保管した</label>
-        <button type="button" disabled={!supported || working || !kept || !file || !date}
+        <label><input type="checkbox" checked={kept} onChange={event=>setKept(event.currentTarget.checked)} /> 対象日の予想・結果TXT／summaryと保全JSONを私有領域に保管した</label>
+        <button type="button" disabled={!supported || working || !kept || !file || (!allDates && !date)}
           onClick={()=>void action(async()=>{
             const input=await file!.text();
-            const count=await withPredictionWriteLock(()=>confirmPredictionBackup(window.localStorage,input,location.origin,date));
+            const count=await withPredictionWriteLock(()=>confirmPredictionBackup(window.localStorage,input,location.origin,allDates ? undefined : date));
             setKept(false);
-            return count ? `${count}組の保全を確認しました。` : "一致する予想・結果の組がありません。削除候補には追加していません。";
-          })}>この日の保全を確認</button>
+            return count ? `${count}件の保全を確認しました。` : "一致する予想・結果または単独結果がありません。削除候補には追加していません。";
+          })}>{allDates ? "全日付の保全を確認" : "この日の保全を確認"}</button>
         {!enabled && !preview?.journal && <label><input type="checkbox" checked={consent} onChange={event=>setConsent(event.currentTarget.checked)} /> 対象件数を確認し、別の旧タブを閉じた</label>}
         <button type="button" disabled={!supported || working || (!enabled && !preview?.journal && (!consent || !preview || !preview.eligible))}
           onClick={()=>void action(async()=>{
@@ -110,7 +112,7 @@ export function PredictionRetentionPanel() {
               }
               const count=await runPredictionRetention(window.localStorage);
               window.dispatchEvent(new Event(PREDICTION_RETENTION_EVENT));
-              return `整理完了: ${count}組`;
+              return `整理完了: ${count}件`;
             });
           })}>{preview?.journal ? "安全な復元を再試行" : enabled ? "自動整理を停止" : "保全済みデータの自動整理を開始"}</button>
         {!supported && <div>ブラウザの排他制御を利用できないため、整理は行いません。</div>}
