@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { automaticUpdatePhase } from "./lib/today-update-plan.mjs";
 import { fetchWithRetry } from "./lib/fetch-with-retry.mjs";
-import { classifyOddsPage, classifyRacecardFailure, createOddsAcquisition, hasConflictingTrifectaPrices, reusableVerifiedOdds, validateKdreamsRaceLink, validateTrifectaOdds } from "./lib/odds-acquisition.mjs";
+import { classifyOddsPage, classifyRacecardFailure, createOddsAcquisition, hasConflictingTrifectaPrices, retainPreRaceOddsSnapshot, reusableVerifiedOdds, validateKdreamsRaceLink, validateTrifectaOdds } from "./lib/odds-acquisition.mjs";
 import { assertCurrentDayWriteDate, attachKdreamsDetailLinks, buildOfficialTodayVenues, indexOfficialTodayRaces, indexOfficialTodayResults, isFreshOfficialResultSnapshot, mergeOfficialTodayRiders, officialResultToTodayRace, validateOfficialTodayEntries } from "./lib/official-today-source.mjs";
 import { isOfficialResultOnHold, withOfficialResultHold } from "../src/lib/officialResultConflict.mjs";
 import { probeVenueOfficialSite } from "./lib/venue-official-sources.mjs";
@@ -3217,7 +3217,7 @@ async function fetchKdreamsTrifectaOdds(slug, kdreamsRaceId, context = null) {
         source: "kdreams",
         reason: `fetch failed: ${response.status}`,
         oddsNote: `kdreams odds fetch failed: ${response.status}`,
-        oddsAcquisition: context && createOddsAcquisition({ ...context, status, httpAttempted: true, requestedAt, httpStatus: response.status, reason: `odds HTTP ${response.status}` }),
+        oddsAcquisition: context && createOddsAcquisition({ ...context, status, httpAttempted: true, requestedAt, sourceUrl: url, httpStatus: response.status, reason: `odds HTTP ${response.status}` }),
         matrixCount: 0,
         popularityCount: 0,
       };
@@ -3240,7 +3240,7 @@ async function fetchKdreamsTrifectaOdds(slug, kdreamsRaceId, context = null) {
       oddsNote: accepted
         ? `kdreams odds accepted: count=${oddsData.oddsTrifecta.length} matrix=${oddsData.matrixCount} popular=${oddsData.popularityCount}`
         : `kdreams odds not adopted: ${reason}`,
-      oddsAcquisition: context && createOddsAcquisition({ ...context, status, httpAttempted: true, requestedAt, fetchedAt, httpStatus: response.status, reason }),
+      oddsAcquisition: context && createOddsAcquisition({ ...context, status, httpAttempted: true, requestedAt, fetchedAt, sourceUrl: url, httpStatus: response.status, reason }),
       source: "kdreams",
       reason: accepted ? oddsData.reason : reason,
       matrixCount: oddsData.matrixCount,
@@ -3253,7 +3253,7 @@ async function fetchKdreamsTrifectaOdds(slug, kdreamsRaceId, context = null) {
       source: "kdreams",
       reason: error instanceof Error ? error.message : String(error),
       oddsNote: `kdreams odds ${status}`,
-      oddsAcquisition: context && createOddsAcquisition({ ...context, status, httpAttempted: true, requestedAt, httpStatus: receivedStatus, reason: status }),
+      oddsAcquisition: context && createOddsAcquisition({ ...context, status, httpAttempted: true, requestedAt, sourceUrl: url, httpStatus: receivedStatus, reason: status }),
       matrixCount: 0,
       popularityCount: 0,
     };
@@ -4468,7 +4468,10 @@ async function main() {
         && !hasMojibakeRace(cachedRace, venue.venue)
         && !hasPolicyMismatchSourceNote(cachedRace?.sourceNote);
       const effectiveCachedRace = cachedRaceRefreshReason && !canUseStaleRaceAsFallback ? null : cachedRace;
-      const officialRiderCars = officialRaces.get(`${venue.venueCode}:${raceNo}`)?.entries?.map((entry) => entry.carNo) ?? [];
+      const officialRaceForOdds = officialRaces.get(`${venue.venueCode}:${raceNo}`);
+      const officialRiderCars = officialRaceForOdds?.entries?.map((entry) => entry.carNo) ?? [];
+      const preOddsContext = { date: todayIso, venueCode: venue.venueCode, raceNo, riderCars: officialRiderCars,
+        startTime: officialRaceForOdds?.raceMeta?.startTime };
       const incompleteCacheReason = getReusableFinalRaceSkipReason(cachedRace);
 
       if (!cachedRaceRefreshReason && isReusableFinalRace(cachedRace)
@@ -4499,6 +4502,7 @@ async function main() {
           ...reusableRace,
           oddsAcquisition: createOddsAcquisition({ date: todayIso, venueCode: venue.venueCode, raceNo, phase: updatePhase.phase,
             status: "cached-verified", racecard: racecardObservation, reason: "verified same-race odds reused without new HTTP request" }),
+          preRaceOddsSnapshot: retainPreRaceOddsSnapshot(reusableRace, null, { ...preOddsContext, reusedAt: new Date().toISOString() }),
           ...createOperationFields("race", resolvedOperation, resolvedOperationSource, operationUpdatedAt),
           ...extra,
           riders: Array.isArray(extra.riders) && extra.riders.length ? extra.riders : reusableRace.riders,
@@ -4686,7 +4690,7 @@ async function main() {
         favoriteCombination: hasFreshOdds ? oddsData.favoriteCombination : retainedOdds.favoriteCombination,
         finalTrifectaFavorite: hasFreshOdds ? oddsData.finalTrifectaFavorite : retainedOdds.finalTrifectaFavorite,
         oddsObservation: hasFreshOdds
-          ? { date: todayIso, venueCode: venue.venueCode, raceNo, provider: "kdreams", fetchedAt: oddsData.oddsAcquisition.fetchedAt }
+          ? { date: todayIso, venueCode: venue.venueCode, raceNo, provider: "kdreams", fetchedAt: oddsData.oddsAcquisition.fetchedAt, sourceUrl: oddsData.oddsAcquisition.sourceUrl ?? null }
           : retainedOdds.oddsObservation ?? null,
         oddsAcquisition: oddsData.oddsAcquisition,
         oddsNote: oddsData.oddsNote || detailRace.oddsNote || "",
@@ -4712,6 +4716,9 @@ async function main() {
         ...race,
         ...extra,
         riders: Array.isArray(extra.riders) && extra.riders.length ? extra.riders : race.riders,
+        preRaceOddsSnapshot: retainPreRaceOddsSnapshot(effectiveCachedRace, hasFreshOdds ? race : null, {
+          ...preOddsContext, reusedAt: new Date().toISOString(),
+        }),
       });
       if (officialEntries) fetchedRaces[fetchedRaces.length - 1] = applyOfficialEntryToRace(fetchedRaces[fetchedRaces.length - 1], officialRaces.get(`${venue.venueCode}:${raceNo}`), venue.venue);
       if (officialResults) fetchedRaces[fetchedRaces.length - 1] = applyOfficialResultToRace(fetchedRaces[fetchedRaces.length - 1], officialResultRaces.get(`${venue.venueCode}:${raceNo}`), officialRaces.get(`${venue.venueCode}:${raceNo}`), venue.venue, officialResults.source?.fetchCompletedAt ?? "");
