@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b3beb7b25853da0cfa9e597578f4663513afc580
+          ref: 0248a54866083cb5ac7fd84ceda80d95aa861908
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -26,11 +26,49 @@ jobs:
         run: |
           set +e
           failed=0
-          for test in check-keirin-odds-acquisition check-prediction-copy-range check-prediction-save-routing check-prediction-archive-routing check-official-prediction-save-timing check-prediction-slot-save check-local-paper-plan-sidecar check-index08-research-envelope check-keirin-prediction-gpt-material check-keirin-prediction-json check-keirin-daily-predictions check-prediction-page-gpt-material-source-contract check-prediction-retention check-prediction-retention-integration check-mobile-prediction-labels; do
+          for test in check-keirin-odds-acquisition check-prediction-copy-range check-prediction-save-routing check-prediction-archive-routing check-official-prediction-save-timing check-prediction-slot-save check-local-paper-plan-sidecar check-index08-research-envelope check-keirin-prediction-gpt-material check-keirin-daily-predictions check-prediction-page-gpt-material-source-contract check-prediction-retention check-prediction-retention-integration check-mobile-prediction-labels; do
             echo "::group::$test"
             node "scripts/$test.mjs"
             status=$?
             echo "$test exit=$status"
+            echo "::endgroup::"
+            if [ "$status" != 0 ]; then failed=1; fi
+          done
+          exit "$failed"
+      - name: JSON checker with real daily payload and explicit date
+        if: always()
+        shell: bash
+        run: |
+          set -e
+          file=$(find public/data/predictions/daily -type f -name '*.json' ! -name 'index.generated.json' | sort | tail -1)
+          test -n "$file"
+          target_date=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).date)' "$file")
+          node scripts/check-keirin-prediction-json.mjs --file "$file" --date "$target_date"
+      - name: Detailed source contract audit
+        if: always()
+        run: node scripts/audit-prediction-page-gpt-material-source-contract.mjs
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2e007875df6ae661edc67d096430e896323c6f9f
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Same legacy checks on pre-STEP2 base
+        shell: bash
+        run: |
+          set +e
+          failed=0
+          for test in check-keirin-prediction-gpt-material check-prediction-page-gpt-material-source-contract audit-prediction-page-gpt-material-source-contract; do
+            echo "::group::$test baseline"
+            node "scripts/$test.mjs"
+            status=$?
+            echo "$test baseline exit=$status"
             echo "::endgroup::"
             if [ "$status" != 0 ]; then failed=1; fi
           done
