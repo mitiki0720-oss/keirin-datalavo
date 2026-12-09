@@ -3488,6 +3488,7 @@ export function buildPredictionWeatherExportLines(weather: PredictionWeatherData
   const num = (v?: number | null) => validValue(v) ? String(v) : "未取得";
   return [
     "weatherQuality: " + quality,
+    "時点判定基準: 予報取得完了時刻と予定発走を比較（発表時刻・予報対象時刻では代用しない）",
     "基準時刻: " + formatPredictionWeatherReferenceForExport(weather?.referenceText ?? fallback),
     "予定発走JST: " + date + " " + (raceTime ?? "未確認"),
     "予報対象時刻JST: " + (Number.isFinite(targetMs) ? target + "+09:00" : "未確認"),
@@ -3499,11 +3500,12 @@ export function buildPredictionWeatherExportLines(weather: PredictionWeatherData
     "元リクエスト日時: " + formatPredictionEvidenceTimestamp(weather?.sourceRequestedAt),
     "予報発表・モデル更新日時: 未取得（取得日時で代用しない）",
     "取得URL: " + (weather?.sourceUrl ?? "未取得"),
-    "取得地点: 緯度 " + num(weather?.latitude) + " / 経度 " + num(weather?.longitude) + "（リクエスト地点）",
+    "取得地点: 緯度 " + num(weather?.latitude) + " / 経度 " + num(weather?.longitude) + "（リクエスト地点・地上10mモデル風）",
+    "発走との対象時刻差: " + (Number.isFinite(start) && Number.isFinite(targetMs) ? Math.abs(targetMs-start)/60000 + " 分" : "未確認"),
     "検証理由: " + (reasons.length ? reasons.join(" / ") : "対象日・会場・発走時刻・予報対象時刻・元取得時刻を照合"),
     "天候: " + (usable && fields[0] ? weather!.weatherLabel : "未取得／事前利用不可"),
     "気温: " + (usable && fields[1] ? num(weather?.temperatureC) + " ℃" : "未取得／事前利用不可"),
-    "風速: " + (usable && validWind ? (weather!.windSpeedKmh! / 3.6).toFixed(2) + " m/s（原値 " + num(weather?.windSpeedKmh) + " km/h）" : "未取得／事前利用不可"),
+    "風速: " + (usable && validWind ? (weather!.windSpeedKmh! / 3.6).toFixed(2) + " m/s（原値 " + num(weather?.windSpeedKmh) + " km/h、換算前の原値を保存）" : "未取得／事前利用不可"),
     "風向: " + (usable && validDir ? weather!.windDirectionText + " / " + num(weather?.windDirectionDegrees) + "°（吹いてくる方向）" : "未取得／事前利用不可"),
     "降水: " + (usable && validRain ? num(weather?.precipitationMm) + " mm" : "未取得／事前利用不可"),
     "採用予報: " + (usable ? target + " JST" : "事前採用なし"),
@@ -4583,7 +4585,8 @@ export const buildPredictionExportText = ({
     `グレード: ${normalizePredictionExportValue(gradeLabel, "グレード情報なし")}`,
     `race_id: ${raceIdLabel}`,
     `レースタイトル: ${raceTitleLabel}`,
-    `公式出走表取得記録: ${formatPredictionEvidenceTimestamp(feed?.source?.officialEntriesFetchCompletedAt || feed?.source?.officialEntriesGeneratedAt)}（予想確定時刻・実投票時刻ではない）`,
+    `公式出走表取得記録: ${formatPredictionEvidenceTimestamp(feed?.source?.officialEntriesFetchCompletedAt)}（予想確定時刻・実投票時刻ではない）`,
+    `公式出走表生成記録: ${formatPredictionEvidenceTimestamp(feed?.source?.officialEntriesGeneratedAt)}（取得完了時刻で代用しない）`,
     "【予想出力の固定契約】",
     "ruleVersion: v2026-10",
     "ticketMode: ABC_8_TO_14_SHADOW_VALUE_TRIFECTA",
@@ -8991,9 +8994,7 @@ export function buildPredictionOddsExport(race: PredictionRaceItem, date?: strin
   const observedAt = observation?.fetchedAt ?? "";
   const observedMs = Date.parse(observedAt);
   const validIso = (value: string) => /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/u.test(value) && Number.isFinite(Date.parse(value));
-  const formatTime = (value?: string | null) => value && validIso(value)
-    ? value + " / JST " + new Date(Date.parse(value) + 9 * 3600000).toISOString().replace(/Z$/u, "+09:00")
-    : "未確認";
+  const formatTime = formatPredictionEvidenceTimestamp;
   const plannedStart = date && /^\d{1,2}:\d{2}$/u.test(race.time ?? "")
     ? Date.parse(date + "T" + race.time!.padStart(5, "0") + ":00+09:00") : NaN;
   const originalStart = snapshot && date && /^\d{2}:\d{2}$/u.test(snapshot.scheduledStartTime)
