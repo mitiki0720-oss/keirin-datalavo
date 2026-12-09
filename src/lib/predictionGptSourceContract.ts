@@ -49,6 +49,7 @@ type PredictionGptRiderLike = {
 export type PredictionRegistrationNoSource =
   | "entry"
   | "keirin-jp-entries"
+  | "KEIRIN.JP:JSJ006"
   | "kurari-ex-rider-exact"
   | "kurari-ex-rider-identity"
   | "material-registered-player-card"
@@ -95,38 +96,20 @@ const firstContractValue = (...values: unknown[]) => {
   return "unknown";
 };
 
-const explicitRegistrationNo = (rider: PredictionGptRiderLike) => {
-  for (const value of [
-    rider.registrationNo,
-    rider.registration,
-    rider.registrationNumber,
-    rider.registrationId,
-  ]) {
-    const normalized = contractValue(value);
-    if (normalized !== "null") return normalized;
+// v1.2 §05: only explicit, six-digit string registration fields can establish
+// an ID here. Generic player IDs, unsealed historic EX/card candidates and
+// name matches cannot establish an official current entry. Keep null on doubt.
+export const inspectExplicitPredictionRegistrationNo = (rider: PredictionGptRiderLike) => {
+  const fields = [rider.registrationNo, rider.registration, rider.registrationNumber, rider.registrationId];
+  const present = fields.filter(value => value !== null && value !== undefined
+    && !/^(?:|null|unknown|unavailable|未取得|不明)$/iu.test(String(value).trim()));
+  const values = present.filter((value): value is string => typeof value === "string" && /^\d{6}$/u.test(value));
+  const distinct = new Set(values);
+  if (present.length !== values.length || distinct.size > 1) {
+    return { registrationNo: "null", conflict: true };
   }
-  return "null";
+  return { registrationNo: values[0] ?? "null", conflict: false };
 };
-
-const normalizeIdentityText = (value: unknown) =>
-  String(value ?? "").normalize("NFKC").replace(/[\s　・]/gu, "").trim();
-
-const normalizeIdentityPrefecture = (value: unknown) =>
-  String(value ?? "")
-    .normalize("NFKC")
-    .replace(/[\s　]/gu, "")
-    .replace(/[都道府県]$/u, "")
-    .trim();
-
-const normalizeIdentityTerm = (value: unknown) =>
-  String(value ?? "").normalize("NFKC").replace(/\s|期/gu, "").trim();
-
-const normalizeIdentityClass = (value: unknown) =>
-  String(value ?? "")
-    .normalize("NFKC")
-    .toUpperCase()
-    .replace(/\s|級|班/gu, "")
-    .trim();
 
 const resolveRegistrationNo = (
   rider: PredictionGptRiderLike,
@@ -136,153 +119,25 @@ const resolveRegistrationNo = (
   source: PredictionRegistrationNoSource;
   status: PredictionRegistrationNoTrustStatus;
 } => {
-  const explicit = explicitRegistrationNo(rider);
-  if (explicit !== "null") {
-    const explicitSource = contractValue(rider.registrationNoSource);
-    const explicitStatus = contractValue(
-      rider.registrationNoStatus ?? rider.registrationNoTrustStatus,
-    );
-    return {
-      registrationNo: explicit,
-      source: explicitSource === "keirin-jp-entries"
-        ? "keirin-jp-entries"
-        : "entry",
-      status: explicitStatus === "official-entry-match"
-        ? "official-entry-match"
-        : "explicit-entry-registration",
-    };
+  // Existing candidate shape has no verified date, race identity, source URL
+  // or acquisition timestamp. It is not admissible for current ID completion.
+  void candidates;
+  const explicit = inspectExplicitPredictionRegistrationNo(rider);
+  if (explicit.conflict) return { registrationNo: "null", source: "none", status: "conflict-blocked" };
+  if (explicit.registrationNo === "null") return { registrationNo: "null", source: "none", status: "unavailable" };
+  const explicitSource = contractValue(rider.registrationNoSource);
+  const explicitStatus = contractValue(rider.registrationNoStatus ?? rider.registrationNoTrustStatus);
+  if (["ambiguous-blocked", "conflict-blocked", "unavailable"].includes(explicitStatus)) {
+    return { registrationNo: "null", source: "none", status: explicitStatus as PredictionRegistrationNoTrustStatus };
   }
-
-  const playerName = normalizeIdentityText(rider.fullName || rider.name);
-  if (!playerName) {
-    return { registrationNo: "null", source: "none", status: "unavailable" };
-  }
-  const sameNameCandidates = candidates.filter(
-    (candidate) => normalizeIdentityText(candidate.playerName) === playerName,
-  );
-  if (sameNameCandidates.length === 0) {
-    return { registrationNo: "null", source: "none", status: "unavailable" };
-  }
-  if (
-    sameNameCandidates.some((candidate) =>
-      candidate.ambiguous
-      || candidate.sameNameCandidate
-      || candidate.fuzzyMatched
-    )
-  ) {
-    return {
-      registrationNo: "null",
-      source: "none",
-      status: "ambiguous-blocked",
-    };
-  }
-
-  const distinctNameRegistrationNos = new Set(
-    sameNameCandidates
-      .map((candidate) => contractValue(candidate.registrationNo))
-      .filter((registrationNo) => registrationNo !== "null"),
-  );
-  if (distinctNameRegistrationNos.size > 1) {
-    return {
-      registrationNo: "null",
-      source: "none",
-      status: "ambiguous-blocked",
-    };
-  }
-
-  const riderPrefecture = normalizeIdentityPrefecture(rider.prefecture);
-  const riderTerm = normalizeIdentityTerm(rider.term);
-  const riderClass = normalizeIdentityClass(rider.className || rider.grade);
-  const riderCarNo = contractValue(rider.carNo);
-  let conflictDetected = false;
-  const safeCandidates = sameNameCandidates.filter((candidate) => {
-    const registrationNo = contractValue(candidate.registrationNo);
-    const candidatePrefecture = normalizeIdentityPrefecture(candidate.prefecture);
-    const candidateTerm = normalizeIdentityTerm(candidate.term);
-    const candidateClass = normalizeIdentityClass(candidate.className);
-    const materialCandidate =
-      candidate.source === "material-registered-player-card"
-      || candidate.source === "material-player-exact-detail";
-    if (materialCandidate) {
-      const candidateCarNo = contractValue(candidate.carNo);
-      if (
-        registrationNo === "null"
-        || riderCarNo === "null"
-        || candidateCarNo === "null"
-        || candidateCarNo !== riderCarNo
-      ) {
-        conflictDetected =
-          candidateCarNo !== "null" && candidateCarNo !== riderCarNo;
-        return false;
-      }
-      if (
-        candidatePrefecture
-        && riderPrefecture
-        && candidatePrefecture !== riderPrefecture
-      ) {
-        conflictDetected = true;
-        return false;
-      }
-      if (candidateTerm && riderTerm && candidateTerm !== riderTerm) {
-        conflictDetected = true;
-        return false;
-      }
-      const classMismatchSoft =
-        candidateClass && riderClass && candidateClass !== riderClass;
-      void classMismatchSoft;
-      return true;
-    }
-    if (
-      registrationNo === "null"
-      || !candidatePrefecture
-      || !candidateTerm
-      || !riderPrefecture
-      || !riderTerm
-    ) {
-      return false;
-    }
-    if (
-      candidatePrefecture !== riderPrefecture
-      || candidateTerm !== riderTerm
-    ) {
-      conflictDetected = true;
-      return false;
-    }
-    return true;
-  });
-  const safeRegistrationNos = new Set(
-    safeCandidates.map((candidate) => contractValue(candidate.registrationNo)),
-  );
-  if (safeRegistrationNos.size > 1) {
-    return {
-      registrationNo: "null",
-      source: "none",
-      status: "ambiguous-blocked",
-    };
-  }
-  if (safeRegistrationNos.size === 0) {
-    return {
-      registrationNo: "null",
-      source: "none",
-      status: conflictDetected ? "conflict-blocked" : "unavailable",
-    };
-  }
-  const registrationNo = [...safeRegistrationNos][0];
-  const preferredCandidate =
-    safeCandidates.find(
-      (candidate) => candidate.source === "kurari-ex-rider-identity",
-    )
-    ?? safeCandidates.find(
-      (candidate) => candidate.source === "kurari-ex-rider-exact",
-    )
-    ?? safeCandidates[0];
-  const materialMatch =
-    preferredCandidate.source === "material-registered-player-card"
-    || preferredCandidate.source === "material-player-exact-detail";
+  // A raw source label does not itself prove that this code visited the source.
+  const source = explicitSource === "KEIRIN.JP:JSJ006" ? "KEIRIN.JP:JSJ006"
+    : explicitSource === "keirin-jp-entries" ? "keirin-jp-entries" : "entry";
   return {
-    registrationNo,
-    source: preferredCandidate.source,
-    status: materialMatch ? "safe-material-match" : "safe-identity-match",
+    registrationNo: explicit.registrationNo,
+    source,
+    status: source === "keirin-jp-entries" && explicitStatus === "official-entry-match"
+      ? "official-entry-match" : "explicit-entry-registration",
   };
 };
 
@@ -297,18 +152,13 @@ const explicitNullableValue = (...values: unknown[]) => {
 const normalizeSourceType = (
   explicitSourceType: unknown,
   sourceName: string,
+  sourceFetchedAt: string,
 ): PredictionGptSourceType => {
-  const explicit = String(explicitSourceType ?? "").trim();
-  if (
-    explicit === "official"
-    || explicit === "user-entered-from-official"
-    || explicit === "unknown"
-  ) {
-    return explicit;
-  }
-  if (/(?:keirin-jp|keirin\.jp|\bjka\b|official)/iu.test(sourceName)) {
-    return "official";
-  }
+  const explicit = String(explicitSourceType ?? "").trim().toLowerCase();
+  // Missing or unverified metadata must not be promoted by a source-name regex.
+  if (sourceName === "unknown" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.test(sourceFetchedAt)
+    || !Number.isFinite(Date.parse(sourceFetchedAt))) return "unknown";
+  if (explicit === "official" || explicit === "user-entered-from-official") return explicit;
   return "unknown";
 };
 
@@ -321,24 +171,14 @@ export const resolvePredictionGptSourceMetadata = ({
   venue?: PredictionGptVenueLike | null;
   race?: PredictionGptRaceLike | null;
 }) => {
-  const sourceName = firstContractValue(
-    race?.sourceName,
-    race?.raceOperationSource,
-    venue?.sourceName,
-    venue?.venueOperationSource,
-    feed?.sourceName,
-  );
-  const explicitSourceType =
-    race?.sourceType ?? venue?.sourceType ?? feed?.sourceType;
-  return {
-    sourceName,
-    sourceFetchedAt: firstContractValue(
-      race?.sourceFetchedAt,
-      venue?.sourceFetchedAt,
-      feed?.sourceFetchedAt,
-    ),
-    sourceType: normalizeSourceType(explicitSourceType, sourceName),
-  };
+  // Keep source name, clock and type from the same metadata record.
+  // Operation/result source labels do not establish entry-data provenance.
+  const selected = [race, venue, feed].find(record => record &&
+    [record.sourceName, record.sourceFetchedAt, record.sourceType].some(value => contractValue(value) !== "null"));
+  const sourceName = firstContractValue(selected?.sourceName);
+  const sourceFetchedAt = firstContractValue(selected?.sourceFetchedAt);
+  return { sourceName, sourceFetchedAt,
+    sourceType: normalizeSourceType(selected?.sourceType, sourceName, sourceFetchedAt) };
 };
 
 export const buildPredictionGptMaterialSourceContract = ({
