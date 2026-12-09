@@ -52,8 +52,10 @@ export function resolveOfficialSaveTiming(feed:OfficialTimingFeed|null|undefined
     new Set(roster.map(r=>r.car)).size!==roster.length||new Set(roster.map(r=>r.id)).size!==roster.length) reasons.push("OFFICIAL_ROSTER_INVALID");
   const reached=Number.isFinite(start)&&now>=start||Number.isFinite(deadline)&&now>=deadline;
   const timing:PredictionSaveContext["timing"]=reached?"AT_OR_AFTER_CUTOFF":reasons.length?"UNKNOWN":"BEFORE_CUTOFF";
-  return {context:{timing,resultKnown,cancelled:target.cancelled} as PredictionSaveContext,reasons,roster,
-    evidence:timing==="BEFORE_CUTOFF"?{source:"KEIRIN.JP:JSJ001/JSJ006",sourceUrl:source!.resolvedListUrl!,sourceFetchedAt:source!.fetchCompletedAt!,scheduledStartJst:target.date+"T"+hm(row?.raceMeta?.startTime)+":00+09:00",deadlineJst:target.date+"T"+hm(row?.raceMeta?.deadlineTime)+":00+09:00",checkedAt:new Date(now).toISOString(),actualStart:"UNVERIFIED",actualSaleStatus:"UNVERIFIED",independentSeal:false as const}:null};
+  const scheduleInvalid = reasons.some(reason=>["OFFICIAL_DATE_MISMATCH","OFFICIAL_SOURCE_UNVERIFIED","OFFICIAL_FETCH_CLOCK_INVALID","OFFICIAL_VENUE_MISMATCH","OFFICIAL_RACE_UNAVAILABLE","START_TIME_CONFLICT","DEADLINE_UNVERIFIED"].includes(reason));
+  const schedule = !scheduleInvalid?{source:"KEIRIN.JP:JSJ001/JSJ006",sourceUrl:source!.resolvedListUrl!,sourceFetchedAt:source!.fetchCompletedAt!,scheduledStartJst:target.date+"T"+hm(row?.raceMeta?.startTime)+":00+09:00",deadlineJst:target.date+"T"+hm(row?.raceMeta?.deadlineTime)+":00+09:00"}:null;
+  return {context:{timing,resultKnown,cancelled:target.cancelled} as PredictionSaveContext,reasons,roster,schedule,
+    evidence:timing==="BEFORE_CUTOFF"&&schedule?{...schedule,checkedAt:new Date(now).toISOString(),actualStart:"UNVERIFIED",actualSaleStatus:"UNVERIFIED",independentSeal:false as const}:null};
 }
 
 export function verifyPredictionRoster(raw:string,target:PredictionSaveTarget,roster:ReturnType<typeof resolveOfficialSaveTiming>["roster"]) {
@@ -81,4 +83,22 @@ export function verifyLocalPlanMetadata(raw:string) {
   const memo=lines.slice(lines.indexOf("【設計メモ】")+1);
   const one=(k:string,v:string)=>lines.filter(l=>l.startsWith(k+":")).length===1&&memo.includes(k+": "+v);
   return one("DB_ID","1n4iw7orNxBa9kZd-O4NzCw8U4tPkzjFj4HJNhT3hQis")&&one("INDEX","RESEARCH_ONLY_NOT_USED");
+}
+
+export function verifyLocalPlanOdds(raw:string,target:PredictionSaveTarget,input:{
+  quality:string; observedAt?:string; cutoffJst?:string; checkedAt?:string; combinations:readonly string[];
+}) {
+  const parsed=validateKeirinPredictionSave(raw,target);
+  if(!parsed.isValid)return false;
+  if(parsed.purchaseTickets.length===0)return true;
+  if(!["VERIFIED_PRE","PARTIAL_PRE"].includes(input.quality)||!instant(input.observedAt)||!instant(input.cutoffJst)||!instant(input.checkedAt)||
+    Date.parse(input.observedAt)>=Date.parse(input.cutoffJst)||Date.parse(input.observedAt)>Date.parse(input.checkedAt))return false;
+  const lines=raw.normalize("NFKC").replace(/\r\n?/g,"\n").split("\n").map(x=>x.trim());
+  const memo=lines.slice(lines.indexOf("【設計メモ】")+1);
+  const clocks=memo.filter(l=>/^oddsSourceTime\s*:/i.test(l));
+  if(clocks.length!==1)return false;
+  const stated=clocks[0].match(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}| JST)/g)??[];
+  if(!stated.some(t=>Date.parse(t.replace(" JST","+09:00").replace(" ","T"))===Date.parse(input.observedAt!)))return false;
+  const combos=new Set(input.combinations);
+  return parsed.purchaseTickets.every(t=>combos.has(t.combination));
 }
