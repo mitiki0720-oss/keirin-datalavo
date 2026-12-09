@@ -1,5 +1,6 @@
 import { validateKeirinPredictionSave } from "./keirinPredictionCanonicalFormat";
 import type { PredictionSaveTarget, PredictionSaveContext } from "./predictionSaveRouting";
+import { planPredictionWrite } from "./predictionArchiveRouting";
 
 // Source-backed scheduled deadline, NOT evidence of actual sales status or actual start.
 export type OfficialTimingFeed = {
@@ -101,4 +102,28 @@ export function verifyLocalPlanOdds(raw:string,target:PredictionSaveTarget,input
   if(!stated.some(t=>Date.parse(t.replace(" JST","+09:00").replace(" ","T"))===Date.parse(input.observedAt!)))return false;
   const combos=new Set(input.combinations);
   return parsed.purchaseTickets.every(t=>combos.has(t.combination));
+}
+
+export type LocalPaperSaveEvidence = NonNullable<ReturnType<typeof resolveOfficialSaveTiming>["evidence"]> & {
+  rosterMatched: true; oddsSnapshotMatched: boolean; dbDeclarationOnly: true;
+  scope: "LOCAL_PAPER_PLAN"; finalWithdrawalStatus: "UNVERIFIED";
+};
+
+// The writer is invoked only after the same checks used by the UI. The clock
+// is sampled immediately before the attempted write, not a historical creation clock.
+export function commitOfficialPaperPlan<T>(input:{
+  raw:string; target:PredictionSaveTarget; timing:ReturnType<typeof resolveOfficialSaveTiming>;
+  guard:{storageReadable:boolean;existingOriginal:boolean;exactOriginal:boolean};
+  rosterMatched:boolean;metadataMatched:boolean;oddsMatched:boolean;
+  getWriteClock:()=>{savedAt:string;operationalDate:string};
+  write:(savedAt:string,evidence:LocalPaperSaveEvidence)=>T;
+}) {
+  const {raw,target,timing,guard,rosterMatched,metadataMatched,oddsMatched}=input;
+  const plan=planPredictionWrite(raw,target,timing.context,{...guard,independentlyReviewed:Boolean(timing.evidence&&rosterMatched&&metadataMatched&&oddsMatched)});
+  if(plan.action!=="formal")return {...plan,reasons:[...plan.reasons,...timing.reasons,...(!rosterMatched?["ROSTER_NOT_MATCHED"]:[]),...(!metadataMatched?["DB_OR_INDEX_DECLARATION_MISMATCH"]:[]),...(!oddsMatched?["ODDS_SNAPSHOT_NOT_MATCHED"]:[])]};
+  const {savedAt,operationalDate}=input.getWriteClock();
+  if(!timing.evidence||!rosterMatched||!metadataMatched||!oddsMatched||operationalDate!==target.date||!instant(savedAt)||
+    Date.parse(savedAt)<Date.parse(timing.evidence.checkedAt)||Date.parse(savedAt)>=Date.parse(timing.evidence.deadlineJst))return {action:"archive" as const,kind:"late-review" as const,reasons:["CUTOFF_OR_QUALITY_RECHECK_FAILED"]};
+  const evidence:LocalPaperSaveEvidence={...timing.evidence,checkedAt:savedAt,rosterMatched:true,oddsSnapshotMatched:oddsMatched,dbDeclarationOnly:true,scope:"LOCAL_PAPER_PLAN",finalWithdrawalStatus:"UNVERIFIED"};
+  return {action:"write-result" as const,result:input.write(savedAt,evidence),reasons:[]};
 }
