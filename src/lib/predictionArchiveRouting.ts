@@ -1,4 +1,5 @@
 import { classifyPredictionSaveRoute, type PredictionSaveContext, type PredictionSaveTarget } from "./predictionSaveRouting";
+import { parseKeirinCanonicalPredictionBlock } from "./keirinPredictionCanonicalFormat";
 
 // STEP2-06: no guessing sale cutoff from planned start. A future acquisition
 // adapter must verify source identity, current cutoff and operation status.
@@ -50,6 +51,9 @@ export function isNonformalV12Text(raw:string) {
   const lines=raw.normalize("NFKC").replace(/\r\n?/g,"\n").split("\n").map(x=>x.trim());
   const hasNew=lines.some(x=>/^(?:projectRuleVersion\s*:\s*v1\.2\b|analysisStatus\s*:|analysisTimeClass\s*:|evaluationEligibility\s*:|analysisGrade\s*:)/i.test(x));
   if(!hasNew) return false;
-  const one=(key:string,value:string)=>lines.filter(x=>new RegExp("^"+key+"\\s*:","i").test(x)).length===1&&lines.some(x=>new RegExp("^"+key+"\\s*:\\s*"+value+"$").test(x));
-  return !(one("projectRuleVersion","v1\\.2")&&one("analysisTimeClass","PRE_START")&&one("evaluationEligibility","PRE_ELIGIBLE")&&one("analysisStatus","(?:COMPLETE|PARTIAL)")&&one("DB_ACCESS","(?:DB_READ_OK|DB_PARTIAL)")&&!lines.some(x=>/^predictionStatus\s*:\s*HOLD\b/i.test(x)));
+  const parsed=parseKeirinCanonicalPredictionBlock(raw);
+  if(!parsed.date||!parsed.venue||!parsed.metadataRaceNumber) return true;
+  // Structural check only; synthetic context does not certify actual pre-start status.
+  return classifyPredictionSaveRoute(raw,{date:parsed.date,venue:parsed.venue,raceNumber:parsed.metadataRaceNumber},
+    {timing:"BEFORE_CUTOFF",resultKnown:false,cancelled:false}).route!=="FORMAL_SLOT";
 }
