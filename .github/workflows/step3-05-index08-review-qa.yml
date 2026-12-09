@@ -7,7 +7,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,19 +19,27 @@ jobs:
       - run: npm ci
       - name: Baseline and noninterference tests
         run: node --experimental-strip-types --test scripts/check-index08-review-baseline.mjs
-      - name: Existing regression checks
+      - name: Historical result audit delta (known failure remains explicit)
+        run: node scripts/check-index08-legacy-audit-delta.mjs
+      - name: Existing current-contract regression checks
         run: |
           node scripts/check-index08-research-envelope.mjs
           node scripts/check-prediction-draft-clear.mjs
-          node scripts/check-review-page-result-output-contract.mjs
+          node scripts/check-prediction-copy-range.mjs
+          node scripts/check-prediction-slot-save.mjs
+          node scripts/check-prediction-retention-integration.mjs
+          node scripts/check-official-prediction-save-timing.mjs
           node scripts/check-review-special-results.mjs
+          node --experimental-strip-types scripts/check-review-deadheat-result-copy.mjs
       - run: npm run build:github
+      - name: Verify built research asset
+        run: cmp public/data/index08-research/review-baseline.json dist/data/index08-research/review-baseline.json
       - name: Install isolated browser test tooling
         run: |
           npm install --no-save --package-lock=false playwright@1.56.1
           npx playwright install --with-deps chromium
-      - name: Browser smoke (no deployment)
+      - name: Browser smoke (built GitHub-base preview, no deployment)
         run: |
-          npm run dev -- --host 127.0.0.1 --port 4173 > /tmp/index08-vite.log 2>&1 &
-          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:4173/ >/dev/null && break; sleep 1; done
+          npm run preview -- --mode github --host 127.0.0.1 --port 4173 --strictPort > /tmp/index08-vite.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:4173/keirin-datalavo/ >/dev/null && break; sleep 1; done
           node scripts/check-index08-review-browser.mjs

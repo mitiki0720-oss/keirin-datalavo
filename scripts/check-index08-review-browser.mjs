@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 const browser=await chromium.launch({headless:true});
-const root="http://127.0.0.1:4173";
+const root="http://127.0.0.1:4173/keirin-datalavo";
 let passed=0;
 try{
  for(const width of [1440,390]){
@@ -27,7 +27,20 @@ try{
    assert(requests.length>0&&requests.every(x=>x==="GET"));
    assert(await panel.evaluate(el=>el.getBoundingClientRect().left>=0&&el.getBoundingClientRect().right<=innerWidth+1));
    assert(await panel.locator(".index08-review-table-wrap").evaluate(el=>el.getBoundingClientRect().right<=innerWidth+1));
+   assert.equal(await page.getByText("実購入成績",{exact:true}).count(),1);
+   assert.equal(await page.getByText("影目の効果",{exact:true}).count(),1);
+   assert.equal(await page.getByText("結果まとめをコピー",{exact:true}).count(),1);
+   assert.equal(await panel.locator(".index08-review-table-wrap").evaluate(el=>getComputedStyle(el).overflowX),"auto");
    assert.deepEqual(errors,[]);
+   if(mode==="baseline"){
+    await page.goto(root+"/#prediction-page");
+    await panel.waitFor({state:"detached"});
+    assert.equal(await panel.count(),0);
+    await page.goto(root+"/#review-page");
+    await panel.waitFor();
+    await page.waitForFunction(()=>document.querySelector('[data-testid="index08-review"]')?.getAttribute("data-state")==="baseline");
+    assert.deepEqual(errors,[]);
+   }
    await context.close();passed++;console.log("PASS",width,mode);
   }
  }
