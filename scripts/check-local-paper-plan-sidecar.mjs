@@ -74,3 +74,15 @@ test("export before saved time rejected",()=>{assert.equal(run(fixture(),feed,da
 test("invalid storage and export clock fail closed",()=>{assert.throws(()=>api.buildLocalPaperPlanSidecar(feed,[],exportedAt));assert.throws(()=>run(fixture(),feed,"invalid"))});
 test("A purchase ordering and shadow separation",()=>{const s=fixture("A",8,10);const r=run(s).records[0];assert.deepEqual(r.purchaseTickets.map(t=>t.combination),combos.slice(0,8));assert.deepEqual(r.shadowTickets.map(t=>t.combination),combos.slice(8,18));s.predictionJson.tickets.reverse();assert.equal(run(s).recordCount,0)});
 test("fenced exact text preserved",()=>{const s=fixture();s.predictionText="\x60\x60\x60text\r\n"+s.predictionText+"\r\n\x60\x60\x60";assert.equal(run(s).records[0].predictionText,s.predictionText)});
+test("malformed timestamp day and 24:00 rejected",()=>{
+ const s=fixture();s.saveEvidence.sourceFetchedAt="2026-11-39T01:00:00Z";assert.equal(run(s).recordCount,0);
+ s.saveEvidence.sourceFetchedAt=date+"T24:00:00+09:00";assert.equal(run(s).recordCount,0);
+});
+test("same race malformed alias cannot hide behind string race number",()=>{
+ const s=fixture(),p=api.buildLocalPaperPlanSidecar(feed,{[key]:s,alias:{...s,raceId:"bad",raceNumber:"1"}},exportedAt);
+ assert.equal(p.recordCount,0);assert.equal(p.excluded.DUPLICATE_OR_ALIAS,2);
+});
+test("duplicate feed identity with different raceId rejected",()=>{
+ const p=run(fixture(),{...feed,venues:[...feed.venues,{...feed.venues[0],raceIds:["9920261208010001"]}]});
+ assert.equal(p.recordCount,0);assert.equal(p.excluded.FEED_IDENTITY_MISMATCH,1);
+});
