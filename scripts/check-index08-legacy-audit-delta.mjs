@@ -5,7 +5,7 @@ import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import path from "node:path";
 import {auditReviewPageResultOutputContract} from "./audit-review-page-result-output-contract.mjs";
-const base="3d4a1c6d7ad79faff61374bc34afb225ccc37361";
+const base="32b2ad275c7bf412b04d85f3393b7f87106f0a3d";
 const expected=["markerIntegrated","structuredSourceOnly","linksIntegrated"].map(x=>"result output contract check failed: "+x);
 const dir=mkdtempSync(path.join(tmpdir(),"index08-old-contract-"));
 try {

@@ -43,9 +43,12 @@ function identity(x: unknown) {
   return JSON.stringify([x.date,x.venue.normalize("NFKC").toLowerCase().replace(/競輪場|競輪|\s|[()（）]/gu,""),x.raceNumber]);
 }
 function raceDate(key: string, value: unknown, slot = false) {
+  const cleared = isObject(value) && value.predictionText === "" && value.predictionJson == null
+    && value.saveState === "validated" && typeof value.predictionClearedAt === "string"
+    && Number.isFinite(Date.parse(value.predictionClearedAt));
   if (!isObject(value) || value.raceKey !== key || !identity(value)
     || (value.saveState != null && value.saveState !== "validated")
-    || (slot && (typeof value.predictionText !== "string" || !value.predictionText.trim()))) return null;
+    || (slot && !cleared && (typeof value.predictionText !== "string" || !value.predictionText.trim()))) return null;
   const id = /^prediction-slot:(\d{16})$/.exec(key)?.[1];
   const ids = [id,value.raceId].filter(x=>x != null && x!=="");
   if (new Set(ids).size>1 || ids.some(x=>typeof x!=="string" || !/^\d{16}$/.test(x)
@@ -214,12 +217,15 @@ export async function runPredictionRetention(store:Store,now=new Date()) {
   return selected.length;
 }
 export function canApplyPredictionSnapshot(current:Records,incoming:Records,activeDay:string) {
-  return Object.entries(incoming).every(([key,value])=>Object.hasOwn(current,key) || dateOf(value)===activeDay);
+  return Object.entries(incoming).every(([key,value])=>
+    !(isObject(current[key]) && current[key].predictionClearedAt && stable(current[key])!==stable(value))
+    && (Object.hasOwn(current,key) || dateOf(value)===activeDay));
 }
 export function applyPredictionStorageDelta<T>(raw:Record<string,T>,freshestView:Record<string,T>,before:Record<string,T>,after:Record<string,T>,activeDay:string) {
   const next={...raw};
   for(const key of new Set([...Object.keys(before),...Object.keys(after)])) {
     if(stable(before[key])===stable(after[key])) continue;
+    if(isObject(raw[key]) && raw[key].predictionClearedAt && Object.hasOwn(after,key)) return null;
     if(stable(freshestView[key])!==stable(before[key]) || dateOf(after[key]??before[key])!==activeDay) return null;
     if(Object.hasOwn(after,key)) next[key]=after[key];else delete next[key];
   }

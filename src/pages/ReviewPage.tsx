@@ -29,9 +29,10 @@ import {
   type ReviewRacePerformance,
 } from "../lib/reviewPerformanceMetrics";
 import { buildReviewRaceSourceUnion } from "../lib/reviewRaceSourceUnion";
-import { visiblePredictionRecords, type PredictionSlotSaveState } from "../lib/predictionSlotSave";
+import { isPredictionSlotCleared, visiblePredictionRecords, type PredictionSlotSaveState } from "../lib/predictionSlotSave";
 import { getJstOperationalDate, PREDICTION_RETENTION_EVENT } from "../lib/predictionRetention";
 type PredictionSlotRecord = {
+  predictionClearedAt?: string;
   saveState?: PredictionSlotSaveState;
   raceKey: string;
   raceId: string;
@@ -685,6 +686,7 @@ function normalizeReviewPredictionSlotRecord(record: Partial<PredictionSlotRecor
     date,
     raceNumber: Number.isFinite(raceNumber) ? raceNumber : 0,
     predictionText: record.predictionText ?? "",
+    predictionClearedAt: record.predictionClearedAt,
     predictionJson: record.predictionJson,
     saveState: record.saveState,
     savedAt: getReviewFallbackSavedAt(date, record.savedAt),
@@ -708,7 +710,7 @@ function mergeReviewPredictionSlots(
     ].filter(Boolean);
     const existingKey = identities.map((identity) => identityKeys.get(identity)).find(Boolean);
     const existing = existingKey ? merged.get(existingKey) : undefined;
-    const next = existing && preferIncoming
+    const next = isPredictionSlotCleared(record) ? record : existing && preferIncoming
       ? {
           ...existing,
           ...record,
@@ -1695,6 +1697,17 @@ function parseReviewCopySections(copyText: string): ReviewCopySection[] {
   });
 }
 
+function filterClearedReviewFilePrediction(group: ReviewFileVenueGroup, slots: Record<string, PredictionSlotRecord>) {
+  const cleared = new Set(Object.values(slots).filter(record => isPredictionSlotCleared(record)
+    && record.date === group.date && normalizeVenueName(record.venue) === normalizeVenueName(group.venue)).map(record => record.raceNumber));
+  if (!cleared.size || !group.predictionText.trim()) return group;
+  const sections = parseReviewCopySections(group.predictionText);
+  if (!sections.length) return {...group,predictionText:""};
+  if (!sections.some(section => cleared.has(section.raceNumber))) return group;
+  const kept = sections.filter(section => !cleared.has(section.raceNumber));
+  return {...group,predictionText:kept.map(section => `■ ${group.venue} ${section.raceNumber}R\n${section.text}`).join("\n\n")};
+}
+
 function isPredictionTextReady(value: unknown): boolean {
   const text = normalizeReviewValue(value);
   if (!hasRealReviewValue(text)) return false;
@@ -2499,7 +2512,7 @@ export default function ReviewPage() {
   const [raceResultSnapshotMap, setRaceResultSnapshotMap] = useState<ReviewRaceResultSnapshotMap>({});
   const [reviewWeatherActualMap, setReviewWeatherActualMap] = useState<ReviewWeatherActualMap>({});
   const [reviewFileIndexItems, setReviewFileIndexItems] = useState<ReviewFileIndexItem[]>([]);
-  const [reviewFileGroups, setReviewFileGroups] = useState<ReviewFileVenueGroup[]>([]);
+  const [reviewSourceFileGroups, setReviewFileGroups] = useState<ReviewFileVenueGroup[]>([]);
   const [reviewFileLoadStatus, setReviewFileLoadStatus] = useState<"idle" | "loading" | "ready">("idle");
   const [venueQuery, setVenueQuery] = useState("");
   const [playerQuery, setPlayerQuery] = useState("");
@@ -2527,6 +2540,7 @@ export default function ReviewPage() {
     },
     [localSlotMap, publicSlotMap],
   );
+  const reviewFileGroups = useMemo(() => reviewSourceFileGroups.map(group => filterClearedReviewFilePrediction(group,slotMap)),[reviewSourceFileGroups,slotMap]);
 
   useEffect(() => {
     setLocalSlotMap(loadPredictionSlots());
