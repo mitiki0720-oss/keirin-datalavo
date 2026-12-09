@@ -1,0 +1,37 @@
+name: STEP3-05 isolated INDEX08 review QA
+on:
+  push:
+    branches: [ "step3/index08-review-frame-20261209" ]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Baseline and noninterference tests
+        run: node --experimental-strip-types --test scripts/check-index08-review-baseline.mjs
+      - name: Existing regression checks
+        run: |
+          node scripts/check-index08-research-envelope.mjs
+          node scripts/check-prediction-draft-clear.mjs
+          node scripts/check-review-page-result-output-contract.mjs
+          node scripts/check-review-special-results.mjs
+      - run: npm run build:github
+      - name: Install isolated browser test tooling
+        run: |
+          npm install --no-save --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Browser smoke (no deployment)
+        run: |
+          npm run dev -- --host 127.0.0.1 --port 4173 > /tmp/index08-vite.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:4173/ >/dev/null && break; sleep 1; done
+          node scripts/check-index08-review-browser.mjs

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import Index08ResearchPanel from "./Index08ResearchPanel";
 import { buildReviewOfficialResultsFeed } from "../lib/reviewOfficialResults";
 import { resolvePhysicalBank } from "../lib/physicalBankMaster";
 import { attachOfficialConflictHolds, isOfficialResultOnHold, withOfficialResultHold, conflictSummary, OFFICIAL_CONFLICT_HOLD_LABEL } from "../lib/officialResultConflict.mjs";
@@ -3339,6 +3340,8 @@ export default function ReviewPage() {
             </article>
           </section>
         ) : null}
+
+        <Index08ResearchPanel />
 
         <section
           style={{
