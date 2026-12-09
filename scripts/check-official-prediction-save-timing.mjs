@@ -67,3 +67,27 @@ test("local plan route restored before cutoff; late or existing original remains
  assert.equal(api.planPredictionWrite(raw(),target,r.context,{...guard,existingOriginal:true}).kind,"original-review");
  assert.equal(api.planPredictionWrite(raw(),target,r.context,{...guard,independentlyReviewed:false}).kind,"original-review");
 });
+
+test("actual final-gate callback executes only eligible local paper save",()=>{
+ const timing=check(),guard={storageReadable:true,existingOriginal:false,exactOriginal:false};
+ const writes=[];
+ const input={raw:raw(),target,timing,guard,rosterMatched:true,metadataMatched:true,oddsMatched:true,
+   getWriteClock:()=>({savedAt:"2026-12-09T02:00:01Z",operationalDate:target.date}),
+   write:(savedAt,evidence)=>{writes.push({savedAt,evidence});return {status:"saved"};}};
+ const ok=api.commitOfficialPaperPlan(input);
+ assert.equal(ok.action,"write-result");assert.equal(ok.result.status,"saved");assert.equal(writes.length,1);
+ assert.equal(writes[0].evidence.checkedAt,writes[0].savedAt);assert.equal(writes[0].evidence.scope,"LOCAL_PAPER_PLAN");
+ assert.equal(writes[0].evidence.independentSeal,false);assert.equal(writes[0].evidence.dbDeclarationOnly,true);
+ for(const patch of [
+   {guard:{...guard,existingOriginal:true}},{guard:{...guard,storageReadable:false}},
+   {rosterMatched:false},{metadataMatched:false},{oddsMatched:false},
+   {getWriteClock:()=>({savedAt:"2026-12-09T02:57:00Z",operationalDate:target.date})},
+   {getWriteClock:()=>({savedAt:"2026-12-09T01:59:59Z",operationalDate:target.date})},
+   {getWriteClock:()=>({savedAt:"2026-12-09T02:00:01Z",operationalDate:"2026-12-10"})},
+   {timing:check(null)},{raw:raw().replace("candidateCount: 0","candidateCount: 1")},
+   {raw:raw().replace("evaluationEligibility: PRE_ELIGIBLE","evaluationEligibility: REFERENCE_ONLY")},
+ ]){
+   const outcome=api.commitOfficialPaperPlan({...input,...patch});assert(outcome.action!=="write-result");
+   assert.equal(writes.length,1);
+ }
+});
