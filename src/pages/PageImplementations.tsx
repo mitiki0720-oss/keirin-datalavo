@@ -1,5 +1,6 @@
 ﻿import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { raceScheduleData } from "../data/raceScheduleData";
+import { buildLocalPaperPlanSidecar, downloadLocalPaperPlanSidecar } from "../lib/localPaperPlanSidecar";
 import { buildPhysicalBankLines, resolvePhysicalBank, type BankWeatherApplicability } from "../lib/physicalBankMaster";
 import { makePredictionArchive, isNonformalV12Text, type PredictionArchiveKind } from "../lib/predictionArchiveRouting";
 import { resolveOfficialSaveTiming, verifyPredictionRoster, verifyLocalPlanMetadata, verifyLocalPlanOdds, commitOfficialPaperPlan, type LocalPaperSaveEvidence, type OfficialTimingFeed } from "../lib/officialPredictionSaveTiming";
@@ -9730,6 +9731,7 @@ export function PredictionPage() {
   const draftOperationalDateRef = useRef(getJstOperationalDate());
   const draftStateRef = useRef({ raceKey: "", text: "", savedText: "" });
   const [predictionExportStatus, setPredictionExportStatus] = useState("");
+  const [paperPlanExportStatus, setPaperPlanExportStatus] = useState("");
   const [publishedPredictionDates, setPublishedPredictionDates] = useState<string[]>([]);
   const [copyStatus, setCopyStatus] = useState("");
   const [predictionBatchRange, setPredictionBatchRange] = useState<PredictionBatchRangePreset>("1-7");
@@ -11088,6 +11090,23 @@ selectedWeatherFallbackText
     setPredictionExportStatus("ダウンロード済み / PC側取込待ち");
   };
 
+  const handlePaperPlanEvidenceExport = () => {
+    if (!predictionFeed) { setPaperPlanExportStatus("当日データ未取得"); return; }
+    try {
+      if (predictionRetentionBlocked(window.localStorage)) throw Error("原本整理の復旧待ち");
+      // Read the raw map: filtered views can hide duplicate aliases or pending writes.
+      // Synchronous read and build; no storage writes or current-clock backdating.
+      const raw = window.localStorage.getItem(PREDICTION_SLOT_STORAGE_KEY);
+      const payload = buildLocalPaperPlanSidecar(predictionFeed, raw === null ? {} : JSON.parse(raw));
+      const reasons = Object.entries(payload.excluded).map(([k,n]) => k+" "+n+"件").join(" / ");
+      if (!payload.recordCount) { setPaperPlanExportStatus("証拠付き対象なし"+(reasons ? " / "+reasons : "")); return; }
+      downloadLocalPaperPlanSidecar(payload);
+      setPaperPlanExportStatus("出力要求: "+payload.recordCount+"R（券面0のC "+payload.zeroTicketSkipCount+"R）"+(reasons ? " / 除外: "+reasons : "")+"。端末への保存完了は要確認。");
+    } catch (error) {
+      setPaperPlanExportStatus("出力中止: "+(error instanceof Error ? error.message : "保存データ確認不能"));
+    }
+  };
+
   const downloadPredictionArchive = (raw: string, target: {date:string;venue:string;raceNumber:number}, kind: PredictionArchiveKind) => {
     const archive = makePredictionArchive(raw, target, kind, new Date().toISOString(), window.crypto.randomUUID());
     const blob = new Blob([archive.text], {type:"text/plain;charset=utf-8"});
@@ -11388,6 +11407,8 @@ selectedWeatherFallbackText
             >
               今日の予想JSONをダウンロード
             </button>
+            <button type="button" onClick={handlePaperPlanEvidenceExport} disabled={!predictionFeed} style={{ border: "1px solid #d8cbed", borderRadius: "9999px", padding: "12px 16px", background: "#fff", color: "#6d4fc2", fontWeight: 900, fontSize: "12px", cursor: predictionFeed ? "pointer" : "not-allowed" }}>判断・保存証拠JSON（別保管）</button>
+            <div style={{ fontSize: "11px", color: "#64748b", lineHeight: 1.7 }}>通常C・券面0件を含む。旧日次取込・Monthly・EX・INDEX用ではありません。独立封印・実投票の証明なし。{paperPlanExportStatus ? " / "+paperPlanExportStatus : ""}</div>
           </section>)}
 
           <section style={{ borderRadius: "38px", border: "1px solid #ebe3f3", background: "linear-gradient(135deg, rgba(255,255,255,0.98) 0%, rgba(250,243,255,0.98) 52%, rgba(244,250,255,0.98) 100%)", boxShadow: "0 22px 46px rgba(15, 23, 42, 0.06)", padding: "30px 30px 30px" }}>
@@ -11608,6 +11629,8 @@ selectedWeatherFallbackText
                   >
                     当日予想JSONを書き出す
                   </button>
+                  <button type="button" onClick={handlePaperPlanEvidenceExport} disabled={!predictionFeed} style={{ border: "1px solid #d8cbed", borderRadius: "9999px", padding: "12px 16px", background: "#fff", color: "#6d4fc2", fontWeight: 900, fontSize: "12px", cursor: predictionFeed ? "pointer" : "not-allowed" }}>判断・保存証拠JSON（別保管）</button>
+            <div style={{ fontSize: "11px", color: "#64748b", lineHeight: 1.7 }}>通常C・券面0件を含む。旧日次取込・Monthly・EX・INDEX用ではありません。独立封印・実投票の証明なし。{paperPlanExportStatus ? " / "+paperPlanExportStatus : ""}</div>
                   <div style={{ fontSize: "10px", color: predictionExportSummary.exportRaceCount > 0 ? "#7b8a9d" : "#9a3412", lineHeight: 1.65 }}>
                     {predictionExportSummary.exportRaceCount > 0
                       ? `keirin-predictions-${predictionExportSummary.date}.json / ${predictionExportStatus || (isPredictionExportPublished ? "公開JSON反映済み" : "PC側取込待ち")}`
