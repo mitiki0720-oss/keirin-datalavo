@@ -2748,7 +2748,7 @@ export default function ReviewPage() {
             key: string;
             venue: string;
             date: string;
-            time: string | undefined;
+            time: string;
           } => item !== null
         )
     );
