@@ -342,8 +342,19 @@ export type PredictionRaceItem = {
   lineupObservation?: { date?: string; venueCode?: string; raceNo?: number; provider?: string; fetchedAt?: string } | null;
   sourceNote?: string;
   oddsNote?: string;
-  oddsAcquisition?: { date?: string; venueCode?: string; raceNo?: number; status?: string; provider?: string; requestedAt?: string | null; fetchedAt?: string | null; reason?: string };
-  oddsObservation?: { date?: string; venueCode?: string; raceNo?: number; provider?: string; fetchedAt?: string } | null;
+  oddsAcquisition?: { date?: string; venueCode?: string; raceNo?: number; status?: string; provider?: string; requestedAt?: string | null; fetchedAt?: string | null; reason?: string; sourceUrl?: string | null; httpAttempted?: boolean };
+  oddsObservation?: { date?: string; venueCode?: string; raceNo?: number; provider?: string; fetchedAt?: string; sourceUrl?: string | null } | null;
+  preRaceOddsSnapshot?: {
+    oddsObservation: NonNullable<PredictionRaceItem["oddsObservation"]>;
+    oddsAcquisition?: PredictionRaceItem["oddsAcquisition"];
+    scheduledStartTime: string;
+    riderCars: string[];
+    oddsTrifecta: PredictionTrifectaItem[];
+    oddsPreview?: PredictionOddsPreviewItem[];
+    favoriteCombination?: string;
+    favoriteOdds?: number | null;
+    reusedAt?: string | null;
+  } | null;
   resultNote?: string;
   lead?: string;
   coreBuy?: string;
@@ -8861,44 +8872,96 @@ function buildPredictionDataAnalysisExport(contexts: PredictionExportRiderContex
   ].join("\n");
 }
 
-function buildPredictionOddsExport(race: PredictionRaceItem, date?: string, venueCode?: string) {
-  const observedAt = race.oddsObservation?.fetchedAt ?? "";
-  const verified = hasVerifiedPredictionOdds(race, date, venueCode);
-  const normalizedOddsNote = verified ? dedupePredictionNoteParts(splitPredictionNoteParts(race.oddsNote))
-    .filter((part) => /kdreams/i.test(part))
-    .slice(0, 2)
-    .join(" / ") : "";
-  const verifiedOddsByCombination = new Map(
-    verified ? (race.oddsTrifecta ?? []).map((item) => [item.combination, item.odds] as const) : []
-  );
-  const previewText = verified && (race.oddsPreview ?? []).length > 0
-    ? (race.oddsPreview ?? [])
-      .filter((item) => verifiedOddsByCombination.get(item.combo) === Number(item.odds.replace(/倍\s*$/u, "")))
-      .map((item) => `- ${item.tag ?? "オッズ"}: ${item.combo} ${item.odds}`).join("\n")
-    : "";
-  const popularText = (verified ? race.oddsTrifecta ?? [] : []).slice(0, 15)
-    .map((item) => `- ${item.combination} ${item.odds.toFixed(1)}倍${item.popularity ? ` / ${item.popularity}人気` : ""}`)
-    .join("\n");
-  const favoriteText =
-    verified && race.favoriteCombination && typeof race.favoriteOdds === "number"
-      && verifiedOddsByCombination.get(race.favoriteCombination) === race.favoriteOdds
-      ? `- 一番人気オッズ: ${race.favoriteCombination} ${race.favoriteOdds.toFixed(1)}倍`
-      : "";
-  const hasOddsMaterial = Boolean(favoriteText || (race.oddsPreview ?? []).length > 0 || (race.oddsTrifecta ?? []).length > 0);
-  const missingStatusText = verified && hasOddsMaterial ? ""
-    : hasOddsMaterial ? "- 事前3連単オッズ: 検証不成立" : `- ${getPredictionOddsUnavailableLabel(race.oddsNote)}`;
+export function buildPredictionOddsExport(race: PredictionRaceItem, date?: string, venueCode?: string) {
+  // The latest/result odds fields remain unchanged for all other consumers.
+  const snapshot = race.preRaceOddsSnapshot;
+  const hasSnapshot = Boolean(snapshot);
+  const materialRace: PredictionRaceItem = snapshot ? {
+    ...race,
+    oddsObservation: snapshot.oddsObservation,
+    oddsAcquisition: snapshot.oddsAcquisition,
+    oddsTrifecta: snapshot.oddsTrifecta,
+    oddsPreview: snapshot.oddsPreview,
+    favoriteCombination: snapshot.favoriteCombination,
+    favoriteOdds: snapshot.favoriteOdds,
+  } : race;
+  const observation = materialRace.oddsObservation;
+  const observedAt = observation?.fetchedAt ?? "";
+  const observedMs = Date.parse(observedAt);
+  const validIso = (value: string) => /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/u.test(value) && Number.isFinite(Date.parse(value));
+  const formatTime = (value?: string | null) => value && validIso(value)
+    ? value + " / JST " + new Date(Date.parse(value) + 9 * 3600000).toISOString().replace(/Z$/u, "+09:00")
+    : "未確認";
+  const plannedStart = date && /^\d{1,2}:\d{2}$/u.test(race.time ?? "")
+    ? Date.parse(date + "T" + race.time!.padStart(5, "0") + ":00+09:00") : NaN;
+  const originalStart = snapshot && date && /^\d{2}:\d{2}$/u.test(snapshot.scheduledStartTime)
+    ? Date.parse(date + "T" + snapshot.scheduledStartTime + ":00+09:00") : NaN;
+  const url = observation?.sourceUrl ?? "";
+  const urlMatch = url.match(/^https:\/\/keirin\.kdreams\.jp\/[a-z0-9-]+\/racedetail\/(\d{16})\/\?pageType=odds&kakeshikiType=3rentan$/iu);
+  const raceId = urlMatch?.[1] ?? "";
+  const eventStart = raceId ? Date.parse(raceId.slice(2,6) + "-" + raceId.slice(6,8) + "-" + raceId.slice(8,10) + "T00:00:00+09:00") : NaN;
+  const targetDay = date ? Date.parse(date + "T00:00:00+09:00") : NaN;
+  const validUrl = Boolean(urlMatch && raceId.slice(0,2) === venueCode &&
+    Number(raceId.slice(-4)) === race.raceNo && Number.isFinite(eventStart) && Number.isFinite(targetDay) &&
+    Math.floor((targetDay - eventStart) / 86400000) + 1 === Number(raceId.slice(10,12)));
+  const cars = (race.riders ?? []).map(rider => String(rider.carNo ?? "")).sort();
+  const validRoster = cars.length >= 3 && cars.length <= 9 && new Set(cars).size === cars.length && cars.every(car => /^[1-9]$/u.test(car));
+  const sameRoster = !snapshot || (Array.isArray(snapshot.riderCars) && snapshot.riderCars.slice().sort().join(",") === cars.join(","));
+  const acquisition = materialRace.oddsAcquisition;
+  const items = materialRace.oddsTrifecta ?? [];
+  const latestItems = race.oddsTrifecta ?? [];
+  const reasons: string[] = [];
+  if (!items.length) reasons.push("NO_TRIFECTA_VALUES");
+  if (!validIso(observedAt)) reasons.push("ORIGINAL_FETCH_TIME_UNKNOWN");
+  if (!Number.isFinite(plannedStart)) reasons.push("SCHEDULED_START_UNKNOWN");
+  if (Number.isFinite(observedMs) && Number.isFinite(plannedStart) && observedMs >= plannedStart) reasons.push("AT_OR_AFTER_SCHEDULED_START");
+  if (snapshot && (!Number.isFinite(originalStart) || observedMs >= originalStart)) reasons.push("ORIGINAL_SCHEDULE_CUTOFF_INVALID");
+  if (!url) reasons.push("SOURCE_URL_NOT_RECORDED");
+  else if (!validUrl) reasons.push("SOURCE_URL_IDENTITY_MISMATCH");
+  if (!validRoster || !sameRoster) reasons.push("ROSTER_UNVERIFIED_OR_CHANGED");
+  if (race.oddsAcquisition?.status === "identity-conflict-blocked") reasons.push("LATEST_ACQUISITION_IDENTITY_CONFLICT");
+  if (observation?.date !== date || observation?.venueCode !== venueCode || observation?.raceNo !== race.raceNo ||
+      observation?.provider !== "kdreams" || !date || !venueCode) reasons.push("OBSERVATION_IDENTITY_MISMATCH");
+  if (validIso(observedAt) && new Date(observedMs + 9 * 3600000).toISOString().slice(0,10) !== date) reasons.push("OBSERVATION_JST_DATE_MISMATCH");
+  // Original acquisition must be tied to the numeric snapshot. For a legacy latest record,
+  // a missing URL or a replaced acquisition is never reconstructed from the racedetail URL.
+  if (!acquisition || acquisition.status !== "odds-verified" || acquisition.httpAttempted !== true ||
+      acquisition.date !== date || acquisition.venueCode !== venueCode || acquisition.raceNo !== race.raceNo ||
+      acquisition.provider !== "kdreams" || acquisition.sourceUrl !== url || acquisition.fetchedAt !== observedAt ||
+      !validIso(acquisition.requestedAt ?? "") || Date.parse(acquisition.requestedAt ?? "") > observedMs) reasons.push("ORIGINAL_ACQUISITION_EVIDENCE_UNVERIFIED");
+  if (!hasVerifiedPredictionOdds(materialRace, date, venueCode)) reasons.push("EXISTING_ODDS_VALIDATION_FAILED");
+  const expected = validRoster ? cars.length * (cars.length - 1) * (cars.length - 2) : null;
+  const verified = reasons.length === 0;
+  const quality = verified ? (items.length === expected ? "VERIFIED_PRE" : "PARTIAL_PRE")
+    : (items.length || latestItems.length ? "ASOF_UNVERIFIED" : "UNAVAILABLE");
   const blocks = [
-    ...(race.oddsAcquisition ? [`- 取得状態: ${!verified && race.oddsAcquisition.status === "odds-verified" ? "画面側検証未成立" : race.oddsAcquisition.status ?? "未確認"}${race.oddsAcquisition.reason ? ` / ${race.oddsAcquisition.reason}` : ""}`] : []),
-    ...(verified ? [`- オッズ取得元・時刻: ${race.oddsObservation?.provider} / ${observedAt}`] : []),
-    ...(!verified && hasOddsMaterial ? ["- 出典・時刻・組番・倍率の照合未成立: 事前オッズとして採算判断に使用禁止"] : []),
-    ...(normalizedOddsNote ? [`- オッズ注記: ${normalizedOddsNote}`] : []),
-    ...(missingStatusText ? [missingStatusText] : []),
-    ...(favoriteText ? [favoriteText] : []),
-    ...(previewText ? ["[オッズプレビュー]", previewText] : []),
-    ...(popularText ? ["[3連単上位15件]", popularText] : []),
-  ].filter(Boolean);
-
-  return blocks.length > 0 ? blocks.join("\n\n") : getPredictionOddsUnavailableLabel(race.oddsNote);
+    "- oddsQuality: " + quality,
+    "- 最新取得処理状態: " + (race.oddsAcquisition?.status ?? "未確認") + (race.oddsAcquisition?.reason ? " / " + race.oddsAcquisition.reason : ""),
+    "- 採用対象: " + (hasSnapshot ? "独立事前オッズsnapshot" : "現行オッズ記録（事前条件を独立検証）"),
+    "- 元取得時刻: " + formatTime(observedAt),
+    "- 元取得URL: " + (validUrl ? url : "未確認（推測生成しない）"),
+    "- 元リクエスト時刻: " + formatTime(acquisition?.requestedAt),
+    "- キャッシュ再利用時刻: " + (snapshot ? formatTime(snapshot.reusedAt) : "未記録"),
+    "- 予定発走JST: " + (date ?? "未確認") + " " + (race.time ?? "未確認"),
+    ...(snapshot ? ["- 保存時の予定発走JST: " + (date ?? "未確認") + " " + snapshot.scheduledStartTime] : []),
+    "- 事前判定: 予定発走時刻基準（締切・実発走・独立封印の証明ではない）",
+    "- 件数: 期待組数（掲載車番基準）=" + (expected ?? "未確認") + " / 保持=" + items.length + " / 検証済・出力=" + (verified ? items.length : 0),
+  ];
+  if (!verified) {
+    blocks.push("- 検証理由: " + reasons.join(" / "));
+    blocks.push("- 事前3連単オッズ: 未確認の数値は出力しない。発走前のみ不足の再取得を試み、不能なら採算評価のみ保留し展開分析を継続。");
+    return blocks.join("\n");
+  }
+  blocks.push("- 検証理由: 取得元・組番・倍率・予定発走前の元時刻を照合済み。未掲載組の値は未取得。");
+  if (quality === "PARTIAL_PRE") blocks.push("- 部分取得: 必要な未掲載組は発走前のみ再確認。全組合せ取得とみなさない。");
+  blocks.push("[3連単検証済み全取得組]");
+  blocks.push("形式: 組番=倍率(掲載人気がある場合のみ#人気)。順位・倍率を補完しない。");
+  // Compact, lossless transfer: each verified combination once, no top-15 truncation.
+  for (let i = 0; i < items.length; i += 8) {
+    blocks.push(items.slice(i, i + 8).map(item => item.combination + "=" + String(item.odds) +
+      (Number.isInteger(item.popularity) && (item.popularity ?? 0) > 0 ? "#" + item.popularity : "")).join(" / "));
+  }
+  return blocks.join("\n");
 }
 
 function buildPredictionMemoExport(race: PredictionRaceItem, memo: string) {
