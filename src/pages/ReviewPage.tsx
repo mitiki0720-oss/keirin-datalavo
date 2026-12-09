@@ -1832,8 +1832,8 @@ function convertReviewWeatherToActual(weather: PredictionWeatherData): Predictio
     windSpeed: weather.windSpeedText,
     temperature: weather.temperatureText,
     precipitation: weather.precipitationText,
-    fetchedAt: weather.updatedAtText,
-    referenceText: weather.referenceText,
+    fetchedAt: weather.sourceFetchedAt || undefined,
+    referenceText: `${weather.referenceText ?? ""} / 対象時刻JST: ${weather.forecastTargetJst ?? "未確認"} / 場外モデル予報・場内実測ではない`,
     source: "review-open-meteo",
   };
 }
