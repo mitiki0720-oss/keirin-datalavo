@@ -68,17 +68,18 @@ const normalize = (value?:string|null) => {
   const n = (value ?? "").normalize("NFKC").replace(/競輪場|競輪/g,"").replace(/\s/g,"").toLowerCase();
   return ["伊東温泉","ito","ito-onsen","itoonsen"].includes(n) ? "伊東" : ["京都向日町","京都向日"].includes(n) ? "向日町" : n;
 };
-export function resolvePhysicalBank(venue: {venue:string;venueCode?:string;title?:string;note?:string}, date?:string) {
+export function resolvePhysicalBank(venue: {venue:string;venueCode?:string;title?:string;note?:string;races?:readonly {title?:string}[]}, date?:string) {
   const code = String(venue.venueCode ?? "").trim();
   const name = normalize(venue.venue);
   const row = BANK_DIMENSIONS.find(r => r[0] === code);
   const result = (reason:string) => ({row:null, weatherApplicability:"UNKNOWN" as BankWeatherApplicability, reason, detail:undefined as typeof venueDetails[string]|undefined});
-  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < BANK_MASTER_CHECKED_DATE) return result("MASTER_NOT_HISTORICALLY_VERIFIED");
+  const parsedDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(date + "T00:00:00Z") : NaN;
+  if (!date || !Number.isFinite(parsedDate) || new Date(parsedDate).toISOString().slice(0,10) !== date || date < BANK_MASTER_CHECKED_DATE) return result("MASTER_NOT_HISTORICALLY_VERIFIED");
   if (code === "54" || name === "向日町") return result("REDEVELOPMENT_OR_TRANSFER_HOST_UNVERIFIED");
   if (code === "32" && name === "千葉") return {...result("PIST6_SEPARATE_FORMAT"),weatherApplicability:"INDOOR_NA" as BankWeatherApplicability};
   if (!row || normalize(row[1]) !== name) return result("VENUE_CODE_NAME_UNVERIFIED");
   // Detect explicit other-host markers; do not guess the host or silently swap race identity.
-  const eventText = (venue.title ?? "") + " " + (venue.note ?? "");
+  const eventText = [venue.title, venue.note, ...(venue.races ?? []).map(r=>r.title)].filter(Boolean).join(" ").normalize("NFKC");
   const otherHost = BANK_DIMENSIONS.some(r=>r[0]!==code && new RegExp("(?:in|ｉｎ)\\s*"+r[1]+"|"+r[1]+"競輪場(?:にて|で)開催","iu").test(eventText));
   if (otherHost) return result("TRANSFER_HOST_UNVERIFIED");
   return {row,weatherApplicability:(code==="22"||code==="81"?"INDOOR_NA":"OUTDOOR") as BankWeatherApplicability,reason:"CURRENT_REFERENCE",detail:venueDetails[code]};
@@ -100,6 +101,6 @@ export function buildPhysicalBankLines(venue:Parameters<typeof resolvePhysicalBa
   const [code,name,length,straight,cant,home,back,center]=b.row;
   rows.push("- 会場: "+name+" / "+code,"- 周長: "+length+" m（KEIRIN.JP表記）","- みなし直線: "+straight+" m","- 最大カント: "+cant.toFixed(2)+"°（比較表・小数2桁）","- 幅員: ホーム "+home+" m / バック "+back+" m / センター "+center+" m","- 直線部カント: 未確認","- 周長source: "+BANK_MASTER_CIRCUMFERENCE_URL,"- 寸法source: "+BANK_MASTER_DIMENSIONS_URL+"（二次資料・一部公式照合、2025-12改訂記載）","- 屋内外source: "+BANK_MASTER_INDOOR_SOURCE+" / "+BANK_MASTER_OUTDOOR_REFERENCE);
   if(b.detail) rows.push("- 個別公式確認先: "+b.detail.url,"- 注意: "+b.detail.note,...(b.detail.exactCant?["- 公式最大カント原表記: "+b.detail.exactCant]:[]));
-  rows.push("- ホーム／バック方位: 未確認。風向から向かい風・追い風を推定しない。","- 改修・借上げ・日付の矛盾時は公式で再確認。現行寸法を過去の観測へ遡及適用しない。");
+  rows.push("- ホーム／バック方位: 未確認。風向から向かい風・追い風を推定しない。","- 改修・借上げ・日付の矛盾時は公式で再確認。現行寸法を過去の観測へ遡及適用しない。確認日より後の開催も最新の実開催場・仕様を確認する。");
   return rows;
 }
