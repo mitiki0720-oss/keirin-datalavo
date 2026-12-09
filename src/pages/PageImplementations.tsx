@@ -3513,7 +3513,7 @@ export function buildPredictionWeatherExportLines(weather: PredictionWeatherData
     "風向: " + (usable && validDir ? weather!.windDirectionText + " / " + num(weather?.windDirectionDegrees) + "°（吹いてくる方向）" : unavailableLabel),
     "降水: " + (usable && validRain ? num(weather?.precipitationMm) + " mm（予報対象時刻までの直前1時間合計）" : unavailableLabel),
     "採用予報: " + (usable ? target + " JST" : applicability === "INDOOR_NA" ? "対象外（外気象）" : "事前採用なし"),
-    "利用制限: 予定発走前取得の検査であり、実発走・独立封印・場内実測の証明ではない。屋内は外部風雨・外気温を直接補正に使用せず、未取得もHOLD理由にしない。屋外のみ確認済みの場外モデル値を参考にできる。実開催場・屋内外不明時は補正保留。他の分析を継続。再取得は発走前のみ、屋内外が確認できた対象項目について行う。",
+    "利用制限: 予定発走前取得の検査であり、実発走・独立封印・場内実測の証明ではない。屋内は外部風雨・外気温を直接補正に使用せず、未取得もHOLD理由にしない。屋外のみ確認済みの場外モデル値を参考にできる。欠損・不適格・実開催場／屋内外不明は該当気象補正のみ保留し、他の分析を継続。再取得は発走前のみ、屋内外が確認できた対象項目について行う。",
   ];
 }
 
