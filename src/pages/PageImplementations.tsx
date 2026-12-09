@@ -1,8 +1,8 @@
 ﻿import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { raceScheduleData } from "../data/raceScheduleData";
 import { buildPhysicalBankLines, resolvePhysicalBank, type BankWeatherApplicability } from "../lib/physicalBankMaster";
-import { makePredictionArchive, planPredictionWrite, isNonformalV12Text, type PredictionArchiveKind } from "../lib/predictionArchiveRouting";
-import { resolveOfficialSaveTiming, verifyPredictionRoster, verifyLocalPlanMetadata, verifyLocalPlanOdds, type OfficialTimingFeed } from "../lib/officialPredictionSaveTiming";
+import { makePredictionArchive, isNonformalV12Text, type PredictionArchiveKind } from "../lib/predictionArchiveRouting";
+import { resolveOfficialSaveTiming, verifyPredictionRoster, verifyLocalPlanMetadata, verifyLocalPlanOdds, commitOfficialPaperPlan, type LocalPaperSaveEvidence, type OfficialTimingFeed } from "../lib/officialPredictionSaveTiming";
 import { isOfficialResultOnHold } from "../lib/officialResultConflict.mjs";
 import { useRef } from "react";
 import type { DailyMetricItem } from "../types/dailyMetrics";
@@ -700,7 +700,7 @@ export type PredictionSlotRecord = {
   raceNumber: number;
   predictionText: string;
   predictionJson?: StructuredPrediction;
-  saveEvidence?: NonNullable<ReturnType<typeof resolveOfficialSaveTiming>["evidence"]> & { rosterMatched: true; oddsSnapshotMatched: boolean; dbDeclarationOnly: true; scope: "LOCAL_PAPER_PLAN"; finalWithdrawalStatus: "UNVERIFIED" };
+  saveEvidence?: LocalPaperSaveEvidence;
   savedAt: string;
   saveState?: PredictionSlotSaveState;
 };
@@ -11178,12 +11178,9 @@ selectedWeatherFallbackText
         const oddsText=currentRace?buildPredictionOddsExport(currentRace,target.date,selectedVenue.venueCode):"";
         const oddsQuality=oddsText.match(/^- oddsQuality: (\S+)/m)?.[1]??"UNAVAILABLE";
         const oddsMatched=verifyLocalPlanOdds(raw,target,{quality:oddsQuality,observedAt:(oddsSnapshot?.oddsObservation??currentRace?.oddsObservation)?.fetchedAt,cutoffJst:timing.evidence?.deadlineJst,checkedAt:timing.evidence?.checkedAt,combinations:(oddsSnapshot?.oddsTrifecta??currentRace?.oddsTrifecta??[]).map(o=>o.combination)});
-        const plan=planPredictionWrite(raw,target,timing.context,{storageReadable,existingOriginal,exactOriginal,independentlyReviewed:Boolean(timing.evidence&&rosterMatched&&metadataMatched&&oddsMatched)});
-        if(plan.action!=="formal")return {...plan,reasons:[...plan.reasons,...timing.reasons,...(!rosterMatched?["ROSTER_NOT_MATCHED"]:[]),...(!metadataMatched?["DB_OR_INDEX_DECLARATION_MISMATCH"]:[]),...(!oddsMatched?["ODDS_SNAPSHOT_NOT_MATCHED"]:[])]};
-        const savedAt=new Date().toISOString();
-        if(!timing.evidence||!rosterMatched||!metadataMatched||!oddsMatched||getJstOperationalDate()!==target.date||Date.parse(savedAt)>=Date.parse(timing.evidence.deadlineJst))return {action:"archive" as const,kind:"late-review" as const,reasons:["CUTOFF_OR_QUALITY_RECHECK_FAILED"]};
-        const outcome=saveValidatedPredictionSlot(window.localStorage,{...target,raceKey,raceId:currentRaceId,predictionText:raw,savedAt,saveEvidence:{...timing.evidence,checkedAt:savedAt,rosterMatched:true,oddsSnapshotMatched:oddsMatched,dbDeclarationOnly:true,scope:"LOCAL_PAPER_PLAN",finalWithdrawalStatus:"UNVERIFIED"}});
-        return {action:"write-result" as const,result:outcome,reasons:outcome.errors};
+        return commitOfficialPaperPlan({raw,target,timing,guard:{storageReadable,existingOriginal,exactOriginal},rosterMatched,metadataMatched,oddsMatched,
+          getWriteClock:()=>({savedAt:new Date().toISOString(),operationalDate:getJstOperationalDate()}),
+          write:(savedAt,saveEvidence)=>saveValidatedPredictionSlot(window.localStorage,{...target,raceKey,raceId:currentRaceId,predictionText:raw,savedAt,saveEvidence})});
       });
       if (outcome.action === "write-result") {
         setSavedPredictionSlots(loadStoredPredictionSlots());
