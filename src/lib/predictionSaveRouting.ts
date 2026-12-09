@@ -63,19 +63,19 @@ export function classifyPredictionSaveRoute(raw: string, target: PredictionSaveT
   if(shadow.all.length && (shadow.all.length!==1 || shadow.memo.length!==1 || !/^\d+$/.test(shadow.memo[0]) || Number(shadow.memo[0])!==parsed.shadowTickets.length)) errors.push("SHADOW_COUNT_MISMATCH");
   if(parsed.purchaseTickets.some(t=>t.betType!=="3連単") || parsed.shadowTickets.some(t=>t.betType!=="3連単")) errors.push("V12_TRIFECTA_ONLY");
   const zero=parsed.raceSelectGrade==="C" && parsed.purchaseDecision==="SKIP" && parsed.purchasePoints===0 && parsed.investmentYen===0 && actualCount===0;
-  const held=Boolean(parsed.holdStatus);
+  const held=Boolean(parsed.holdStatus) || s.predictionStatus==="HOLD";
   const hardHold=s.DB_ACCESS==="HOLD_DB_ACCESS" || s.analysisTimeClass!=="PRE_START" || s.analysisStatus==="INSUFFICIENT";
   const excluded=s.analysisStatus==="CANCELLED" || s.evaluationEligibility==="EXCLUDED";
   const reference=s.evaluationEligibility!=="PRE_ELIGIBLE" || held || hardHold || excluded;
   if (hardHold && !excluded && (!held || s.predictionStatus!=="HOLD")) errors.push("REQUIRED_HOLD_MARKER_MISSING");
   if (s.evaluationEligibility==="PRE_ELIGIBLE" && (held || hardHold || excluded)) errors.push("INELIGIBLE_MARKED_PRE_ELIGIBLE");
   if (s.analysisStatus==="CANCELLED" && s.evaluationEligibility!=="EXCLUDED") errors.push("CANCELLED_NOT_EXCLUDED");
-  if (s.evaluationEligibility==="EXCLUDED" && s.analysisStatus!=="CANCELLED") errors.push("EXCLUSION_REQUIRES_CANCELLATION");
+  if (s.analysisStatus==="CANCELLED" && !context.cancelled) errors.push("CANCELLATION_NOT_INDEPENDENTLY_CONFIRMED");
   if (reference && !zero) errors.push("NONFORMAL_TICKET_CONTAMINATION");
-  if (!reference && s.analysisGrade!==parsed.raceSelectGrade) errors.push("FORMAL_GRADE_MISMATCH");
+  if (!reference && parsed.purchasePoints!>0 && s.analysisGrade!==parsed.raceSelectGrade) errors.push("FORMAL_GRADE_MISMATCH");
   if (!reference && parsed.purchasePoints!>0 && ["UNAVAILABLE","ASOF_UNVERIFIED"].includes(s.oddsQuality)) errors.push("PURCHASE_WITHOUT_VERIFIED_ODDS");
   if(errors.length) return invalid(errors);
-  if(excluded) return {route:"EXCLUDED_ARCHIVE",reasons:["CANCELLED_EXCLUDED"],metadata};
+  if(excluded) return {route:"EXCLUDED_ARCHIVE",reasons:[s.analysisStatus==="CANCELLED"?"CANCELLED_EXCLUDED":"DECLARED_EXCLUDED"],metadata};
   if(reference) return {route:"REFERENCE_ARCHIVE",reasons:["NOT_FORMAL_STATISTICS",...(held?["FORMAL_HOLD_COMPAT"]:[])],metadata};
   // A late import is retained as the unmodified claimed original, never backdated
   // or silently converted into a fresh reference prediction. Manual evidence review required.
