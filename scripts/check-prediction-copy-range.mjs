@@ -42,6 +42,11 @@ for (const [venueIndex, range, start, end] of [[0,"1-7",1,7],[1,"1-6",1,6],[1,"7
       assert.equal(result.text.includes(`TEST_ONLY_RIDER_${venue.venueCode}_${race.raceNo}_`), race.raceNo >= start && race.raceNo <= end);
     }
     assert.equal(result.text.split("【過去分析データの参照先】").length - 1, 1);
+    assert.match(result.text, /完全運用ルール v1\.2/u);
+    assert.doesNotMatch(result.text, /完全運用ルール v1\.1に|v1\.1のHOLD判定|v1\.1のHOLD規定/u);
+    for (const token of ["DB_PARTIAL", "HOLD_DB_ACCESS", "INDOOR_NA", "気象", "再取得", "analysisStatus", "analysisTimeClass", "oddsQuality", "evaluationEligibility", "■参考分析（購入・正式成績対象外）", "正式HOLD", "candidateCount: 0", "本文内コードフェンス禁止", "上書きしない"]) {
+      assert(result.text.includes(token), `missing v1.2 migration guidance: ${token}`);
+    }
   });
 }
 test("range buttons use their clicked range and never enqueue a wait for removed analysis", async () => {
