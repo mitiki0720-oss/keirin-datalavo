@@ -70,7 +70,7 @@ export function verifyPredictionRoster(raw:string,target:PredictionSaveTarget,ro
     return [{car:cells[0],name:name(cells[1]),id:cells[2]??"",state:cells[9]??"",columns:cells.length}];
   });
   if(rows.length!==roster.length||new Set(rows.map(r=>r.car)).size!==rows.length||
-    rows.some(r=>r.columns!==30||!/^\d{6}$/.test(r.id)||!r.state||/欠場|取消|除外|未確認|不明|変更|unknown|withdraw/i.test(r.state)||
+    rows.some(r=>r.columns!==30||!/^\d{6}$/.test(r.id)||!r.state||/欠場|取消|除外|未確認|未了|不明|変更|unknown|withdraw/i.test(r.state.replace(/欠場なし|欠場・変更なし|変更なし|取消なし/gu,""))||
       !roster.some(o=>o.car===r.car&&o.id===r.id&&o.name===r.name))) return false;
   const cars=new Set(roster.map(r=>r.car));
   return [...parsed.purchaseTickets,...parsed.shadowTickets].every(t=>t.combination.split("-").every(c=>cars.has(c)));
@@ -81,7 +81,7 @@ export function verifyPredictionRoster(raw:string,target:PredictionSaveTarget,ro
 export function verifyLocalPlanMetadata(raw:string) {
   const lines=raw.normalize("NFKC").replace(/\r\n?/g,"\n").split("\n").map(x=>x.trim());
   const memo=lines.slice(lines.indexOf("【設計メモ】")+1);
-  const one=(k:string,v:string)=>lines.filter(l=>l.startsWith(k+":")).length===1&&memo.includes(k+": "+v);
+  const one=(k:string,v:string)=>lines.filter(l=>new RegExp("^"+k+"[ \\t]*:","i").test(l)).length===1&&memo.some(l=>l.match(new RegExp("^"+k+"[ \\t]*:[ \\t]*(.*)$"))?.[1]===v);
   return one("DB_ID","1n4iw7orNxBa9kZd-O4NzCw8U4tPkzjFj4HJNhT3hQis")&&one("INDEX","RESEARCH_ONLY_NOT_USED");
 }
 
