@@ -700,7 +700,7 @@ export type PredictionSlotRecord = {
   raceNumber: number;
   predictionText: string;
   predictionJson?: StructuredPrediction;
-  saveEvidence?: NonNullable<ReturnType<typeof resolveOfficialSaveTiming>["evidence"]> & { rosterMatched: true; oddsSnapshotMatched: boolean; dbDeclarationOnly: true; scope: "LOCAL_PAPER_PLAN" };
+  saveEvidence?: NonNullable<ReturnType<typeof resolveOfficialSaveTiming>["evidence"]> & { rosterMatched: true; oddsSnapshotMatched: boolean; dbDeclarationOnly: true; scope: "LOCAL_PAPER_PLAN"; finalWithdrawalStatus: "UNVERIFIED" };
   savedAt: string;
   saveState?: PredictionSlotSaveState;
 };
@@ -11133,9 +11133,9 @@ selectedWeatherFallbackText
           } catch { return null; }
         };
         const [official, currentFeed] = await Promise.all([fetchFresh<OfficialTimingFeed>(PREDICTION_KEIRIN_JP_ENTRIES_DATA_URL),fetchFresh<PredictionTodayFeed>(PREDICTION_TODAY_DATA_URL)]);
-        const matchingVenues = currentFeed?.date===target.date ? currentFeed.venues.filter(v=>v.venueCode===selectedVenue.venueCode&&normalizePredictionVenueName(v.venue)===normalizePredictionVenueName(target.venue)) : [];
+        const matchingVenues = currentFeed?.date===target.date && Array.isArray(currentFeed.venues) ? currentFeed.venues.filter(v=>v.venueCode===selectedVenue.venueCode&&normalizePredictionVenueName(v.venue)===normalizePredictionVenueName(target.venue)) : [];
         const currentVenue = matchingVenues.length===1?matchingVenues[0]:undefined;
-        const matchingRaces = currentVenue?.races.filter(r=>r.raceNo===target.raceNumber)??[];
+        const matchingRaces = Array.isArray(currentVenue?.races)?currentVenue.races.filter(r=>r.raceNo===target.raceNumber):[];
         const currentRace = matchingRaces.length===1?matchingRaces[0]:undefined;
         const currentRaceId = currentVenue && currentRace ? getPredictionRaceIdForVenue(currentVenue,currentRace):"";
         const selectedRaceId = getPredictionRaceIdForVenue(selectedVenue,selectedRace);
@@ -11166,11 +11166,13 @@ selectedWeatherFallbackText
         const known=(race?:PredictionRaceItem|null)=>Boolean(race&&(race.resultStatus==="confirmed"||race.result?.status==="confirmed"||race.resultTop3?.length||race.raceOperationStatus==="finished"));
         const cancelled=Boolean((currentRace?.raceOperationStatus==="cancelled"&&currentRace.raceOperationSource==="KEIRIN.JP:JSJ012")||(currentVenue?.venueOperationStatus==="cancelled"&&currentVenue.venueOperationSource?.startsWith("KEIRIN.JP:")));
         const blocked=!currentRace||!currentVenue||!currentRaceId||currentRaceId!==selectedRaceId||
-          currentRace.time!==selectedRace.time||currentRace.raceOperationStatus!=="scheduled"||
+          currentRace.time!==selectedRace.time||currentRace.raceOperationStatus!=="scheduled"||isOfficialResultOnHold(currentRace)||
           isPredictionRaceExcludedByOperation(currentVenue,currentRace)||isPredictionRaceExcludedByOperation(selectedVenue,selectedRace)||
           getJstOperationalDate()!==target.date||draftOperationalDateRef.current!==target.date;
         const timing = resolveOfficialSaveTiming(official,{...target,venueCode:String(selectedVenue.venueCode??""),scheduledStart:selectedRace.time,nowMs:Date.now(),resultKnown:resultKnown||known(selectedRace)||known(currentRace),cancelled,operationBlocked:blocked});
-        const rosterMatched=verifyPredictionRoster(raw,target,timing.roster);
+        const currentRiders=currentRace?.riders??[];
+        const currentRosterMatched=currentRiders.length===timing.roster.length&&new Set(currentRiders.map(r=>String(r.carNo))).size===currentRiders.length&&currentRiders.every(r=>timing.roster.some(o=>o.car===String(r.carNo)&&o.id===String(getPredictionRiderRegistrationNo(r)??"")&&o.name===String(r.name??"").normalize("NFKC").replace(/\s/gu,"")));
+        const rosterMatched=currentRosterMatched&&verifyPredictionRoster(raw,target,timing.roster);
         const metadataMatched=verifyLocalPlanMetadata(raw);
         const oddsSnapshot=currentRace?.preRaceOddsSnapshot;
         const oddsText=currentRace?buildPredictionOddsExport(currentRace,target.date,selectedVenue.venueCode):"";
@@ -11178,9 +11180,9 @@ selectedWeatherFallbackText
         const oddsMatched=verifyLocalPlanOdds(raw,target,{quality:oddsQuality,observedAt:(oddsSnapshot?.oddsObservation??currentRace?.oddsObservation)?.fetchedAt,cutoffJst:timing.evidence?.deadlineJst,checkedAt:timing.evidence?.checkedAt,combinations:(oddsSnapshot?.oddsTrifecta??currentRace?.oddsTrifecta??[]).map(o=>o.combination)});
         const plan=planPredictionWrite(raw,target,timing.context,{storageReadable,existingOriginal,exactOriginal,independentlyReviewed:Boolean(timing.evidence&&rosterMatched&&metadataMatched&&oddsMatched)});
         if(plan.action!=="formal")return {...plan,reasons:[...plan.reasons,...timing.reasons,...(!rosterMatched?["ROSTER_NOT_MATCHED"]:[]),...(!metadataMatched?["DB_OR_INDEX_DECLARATION_MISMATCH"]:[]),...(!oddsMatched?["ODDS_SNAPSHOT_NOT_MATCHED"]:[])]};
-        if(!timing.evidence||!rosterMatched||!metadataMatched||!oddsMatched||Date.now()>=Date.parse(timing.evidence.deadlineJst))return {action:"archive" as const,kind:"late-review" as const,reasons:["CUTOFF_OR_QUALITY_RECHECK_FAILED"]};
+        if(!timing.evidence||!rosterMatched||!metadataMatched||!oddsMatched||getJstOperationalDate()!==target.date||Date.now()>=Date.parse(timing.evidence.deadlineJst))return {action:"archive" as const,kind:"late-review" as const,reasons:["CUTOFF_OR_QUALITY_RECHECK_FAILED"]};
         const savedAt=new Date().toISOString();
-        const outcome=saveValidatedPredictionSlot(window.localStorage,{...target,raceKey,raceId:currentRaceId,predictionText:raw,savedAt,saveEvidence:{...timing.evidence,checkedAt:savedAt,rosterMatched:true,oddsSnapshotMatched:oddsMatched,dbDeclarationOnly:true,scope:"LOCAL_PAPER_PLAN"}});
+        const outcome=saveValidatedPredictionSlot(window.localStorage,{...target,raceKey,raceId:currentRaceId,predictionText:raw,savedAt,saveEvidence:{...timing.evidence,checkedAt:savedAt,rosterMatched:true,oddsSnapshotMatched:oddsMatched,dbDeclarationOnly:true,scope:"LOCAL_PAPER_PLAN",finalWithdrawalStatus:"UNVERIFIED"}});
         return {action:"write-result" as const,result:outcome,reasons:outcome.errors};
       });
       if (outcome.action === "write-result") {
