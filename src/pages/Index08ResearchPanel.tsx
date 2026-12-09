@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Index08ResearchBreakdown from "./Index08ResearchBreakdown";
 import {
   INDEX08_REVIEW_VERSION, INDEX08_REVIEW_MODELS, INDEX08_REVIEW_TARGET, INDEX08_REVIEW_AUDIT,
   loadIndex08ReviewBaseline, type Index08ReviewState,
@@ -42,7 +43,7 @@ export default function Index08ResearchPanel() {
   const data = state.status === "baseline" ? state.data : null;
   const pendingLabel = state.status === "loading" ? "取得中" : state.status === "invalid" ? "データ不適合" : "取得不能";
   const metricsLabel = data ? "未評価" : pendingLabel;
-  return (
+  return (<>
     <section className="index08-review" aria-labelledby="index08-review-title" data-testid="index08-review" data-state={state.status}>
       <style>{PANEL_CSS}</style>
       <header className="index08-review-header">
@@ -69,8 +70,9 @@ export default function Index08ResearchPanel() {
           <tbody>{INDEX08_REVIEW_MODELS.map((name, index) => <tr key={name}><th scope="row">{name}{index === 0 && <small>主研究候補</small>}</th>{[0,1,2,3].map(metric => <td key={metric}>{metricsLabel}</td>)}</tr>)}</tbody>
         </table>
       </div>
-      <p className="index08-review-note">旧版の過去186R・接続QA・架空レースは前向き実績に含めません。200R・20日を満たしても人による証拠審査と明示承認が必要です。級別・会場別・R別の研究評価は次工程で整備します。</p>
+      <p className="index08-review-note">旧版の過去186R・接続QA・架空レースは前向き実績に含めません。200R・20日を満たしても人による証拠審査と明示承認が必要です。内訳は下の独立研究枠に表示します（台帳未接続）。</p>
       <footer className="index08-review-footer">{data ? <span>監査基準時点：{data.asOfJst.replace("T", " ").replace("+09:00", " JST")}</span> : <span>監査基準時点：未確認</span>}<a href={INDEX08_REVIEW_AUDIT} target="_blank" rel="noreferrer">STEP3-04A 監査記録</a></footer>
     </section>
-  );
+    <Index08ResearchBreakdown state={state} />
+  </>);
 }

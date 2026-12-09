@@ -34,3 +34,38 @@ export async function loadIndex08ReviewBaseline(url: string, signal: AbortSignal
     return inspectIndex08ReviewBaseline(value);
   } catch { return { status: "unavailable" }; }
 }
+
+/** STEP3-06: projection of the audited empty baseline ONLY; no operational row admission. */
+export const INDEX08_DETAIL_DIMENSIONS = ["venue", "race", "day", "grade", "history"] as const;
+export type Index08DetailDimension = typeof INDEX08_DETAIL_DIMENSIONS[number];
+export type Index08DetailModel = typeof INDEX08_REVIEW_MODELS[number];
+export const INDEX08_GRADE_GROUPS = ["S級", "A級", "A級チャレンジ", "L級"] as const;
+export const INDEX08_GRADE_TARGET = { races: 40, days: 10 } as const;
+export const INDEX08_HISTORY_GROUPS = ["全車固定履歴あり", "FALLBACK（履歴欠損）", "履歴分岐未確認"] as const;
+export type Index08DetailRow = {
+  key: string; label: string; validR: 0 | null; days: 0 | null;
+  targetR: null; holdR: null; holdRate: null; excludedR: null;
+  jointLogLoss: null; jointBrier: null; winnerLogLoss: null; jointTop1: null;
+};
+export function projectIndex08EmptyDetails(state: Index08ReviewState, dimension: Index08DetailDimension, model: Index08DetailModel) {
+  if (!INDEX08_DETAIL_DIMENSIONS.includes(dimension) || !INDEX08_REVIEW_MODELS.includes(model)) throw new Error("invalid detail selection");
+  // Runtime revalidation: never accept nonzero/foreign baseline, even from a typed caller.
+  const verified = state.status === "baseline" ? inspectIndex08ReviewBaseline(state.data).status === "baseline" : false;
+  const status = verified ? "baseline" : state.status === "baseline" ? "invalid" : state.status;
+  const groups = dimension === "grade" ? INDEX08_GRADE_GROUPS : dimension === "history" ? INDEX08_HISTORY_GROUPS : [];
+  const rows: Index08DetailRow[] = groups.map(label => ({
+    key: label, label, validR: verified ? 0 : null, days: verified ? 0 : null,
+    targetR: null, holdR: null, holdRate: null, excludedR: null,
+    jointLogLoss: null, jointBrier: null, winnerLogLoss: null, jointTop1: null,
+  }));
+  return {
+    status, dimension, model, rows,
+    // Registration ledger is not connected. Never derive total or HOLD from validR.
+    targetR: null, holdR: null, holdRate: null, excludedR: null,
+    validR: verified ? 0 : null, days: verified ? 0 : null,
+    registeredRaceRows: [] as never[],
+    adoptionAllowed: false as const,
+    gradeTarget: INDEX08_GRADE_TARGET,
+    cohortLedgerConnected: false as const,
+  };
+}

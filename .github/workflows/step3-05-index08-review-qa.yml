@@ -18,7 +18,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Baseline and noninterference tests
-        run: node --experimental-strip-types --test scripts/check-index08-review-baseline.mjs
+        run: node --experimental-strip-types --test scripts/check-index08-review-baseline.mjs scripts/check-index08-review-details.mjs
       - name: Historical result audit delta (known failure remains explicit)
         run: node scripts/check-index08-legacy-audit-delta.mjs
       - name: Existing current-contract regression checks
