@@ -6,7 +6,7 @@ import { build } from "esbuild";
 globalThis.__TEST_ONLY_GLOB__ = () => ({});
 const bundled = await build({
   stdin: {
-    contents: 'export { buildPredictionBatchExportText, buildPredictionExportText, PAST_ANALYSIS_REFERENCE_TEXT, MISSING_PREDICTION_VENUE_SUMMARY } from "./src/pages/PageImplementations";',
+    contents: 'export { buildPredictionBatchExportText, buildPredictionExportText, buildPredictionOddsExport, PAST_ANALYSIS_REFERENCE_TEXT, MISSING_PREDICTION_VENUE_SUMMARY } from "./src/pages/PageImplementations";',
     resolveDir: process.cwd(), loader: "ts",
   },
   bundle: true, platform: "node", format: "esm", write: false,
@@ -86,4 +86,74 @@ test("range buttons use their clicked range and never enqueue a wait for removed
   assert.match(page, /buildPredictionBatchExportText\(\{ \.\.\.predictionBatchInput, predictionBatchRange: range \}\)/u);
   assert.match(page, /navigator\.clipboard\.writeText\(text\)/u);
   assert.doesNotMatch(page, /pendingPredictionBatchCopyRange/);
+});
+
+/* v1.2 odds material fixtures; no real race, provider request, or persisted data. */
+const oddsDate = "2026-12-08";
+const oddsVenue = "98";
+const oddsRaceNo = 4;
+const oddsUrl = "https://keirin.kdreams.jp/test/racedetail/9820261208010004/?pageType=odds&kakeshikiType=3rentan";
+const oddsAt = "2026-12-08T10:00:00.000Z";
+const oddsStart = "21:00";
+function makeOddsRace(n) {
+  const cars = Array.from({length:n},(_,i)=>String(i+1));
+  const items = cars.flatMap(a=>cars.flatMap(b=>cars.filter(c=>a!==b&&a!==c&&b!==c).map(c=>({combination:[a,b,c].join("-"),odds:12.34,source:"kdreams"}))));
+  const observation = {date:oddsDate,venueCode:oddsVenue,raceNo:oddsRaceNo,provider:"kdreams",fetchedAt:oddsAt,sourceUrl:oddsUrl};
+  const acquisition = {...observation,requestedAt:oddsAt,status:"odds-verified",httpAttempted:true};
+  return {raceNo:oddsRaceNo,time:oddsStart,riders:cars.map(carNo=>({carNo,name:"TEST_ONLY"})),
+    oddsObservation:observation,oddsAcquisition:acquisition,oddsTrifecta:items,
+    preRaceOddsSnapshot:{oddsObservation:observation,oddsAcquisition:acquisition,scheduledStartTime:oddsStart,riderCars:cars,oddsTrifecta:items,reusedAt:null}};
+}
+const exportOdds = race => api.buildPredictionOddsExport(race,oddsDate,oddsVenue);
+const countOdds = text => [...text.matchAll(/\b[1-9]-[1-9]-[1-9]=[\d.]+/gu)].length;
+for(const [n,expected] of [[7,210],[9,504]]) {
+  test("verified odds material transfers every unique combination for "+n+" cars",()=>{
+    const race=makeOddsRace(n), text=exportOdds(race);
+    assert.match(text,/oddsQuality: VERIFIED_PRE/);
+    assert.equal(countOdds(text),expected);
+    assert.equal(new Set([...text.matchAll(/\b([1-9]-[1-9]-[1-9])=[\d.]+/gu)].map(x=>x[1])).size,expected);
+    assert(text.includes("期待組数（掲載車番基準）="+expected+" / 保持="+expected+" / 検証済・出力="+expected));
+    assert(text.includes(oddsUrl));
+    assert(text.includes("2026-12-08T19:00:00.000+09:00"));
+    assert(text.includes("=12.34"));
+    assert(!text.includes("[3連単上位15件]"));
+  });
+}
+test("partial snapshot is not full coverage",()=>{
+  const race=makeOddsRace(7);
+  race.preRaceOddsSnapshot.oddsTrifecta=race.oddsTrifecta.slice(0,15);
+  const text=exportOdds(race);
+  assert.match(text,/oddsQuality: PARTIAL_PRE/);
+  assert.equal(countOdds(text),15);
+});
+test("snapshot is separate from newer post-start odds",()=>{
+  const race=makeOddsRace(7);
+  race.oddsObservation={...race.oddsObservation,fetchedAt:"2026-12-08T13:00:00Z"};
+  race.oddsAcquisition={...race.oddsAcquisition,fetchedAt:race.oddsObservation.fetchedAt,requestedAt:race.oddsObservation.fetchedAt};
+  race.oddsTrifecta=[{combination:"1-2-3",odds:9999,source:"kdreams"}];
+  race.preRaceOddsSnapshot.reusedAt="2026-12-08T13:01:00Z";
+  const text=exportOdds(race);
+  assert.match(text,/oddsQuality: VERIFIED_PRE/);
+  assert.equal(countOdds(text),210);
+  assert(!text.includes("=9999"));
+  assert(text.includes(oddsAt));
+  assert(text.includes(race.preRaceOddsSnapshot.reusedAt));
+});
+for (const [label,mutate,reason] of [
+  ["no original URL",r=>{r.preRaceOddsSnapshot=null; r.oddsObservation={...r.oddsObservation,sourceUrl:null};},"SOURCE_URL_NOT_RECORDED"],
+  ["wrong race URL",r=>{r.preRaceOddsSnapshot.oddsObservation={...r.oddsObservation,sourceUrl:oddsUrl.replace("0004/","0005/")};},"SOURCE_URL_IDENTITY_MISMATCH"],
+  ["wrong roster",r=>{r.riders=r.riders.slice(0,6);},"ROSTER_UNVERIFIED_OR_CHANGED"],
+  ["duplicate combination",r=>{r.preRaceOddsSnapshot.oddsTrifecta=[r.oddsTrifecta[0],r.oddsTrifecta[0]];},"EXISTING_ODDS_VALIDATION_FAILED"],
+  ["post-start without snapshot",r=>{r.preRaceOddsSnapshot=null;r.oddsObservation={...r.oddsObservation,fetchedAt:"2026-12-08T12:00:00Z"};r.oddsAcquisition={...r.oddsAcquisition,fetchedAt:r.oddsObservation.fetchedAt,requestedAt:r.oddsObservation.fetchedAt};},"AT_OR_AFTER_SCHEDULED_START"],
+  ["changed to earlier start",r=>{r.time="18:59";},"AT_OR_AFTER_SCHEDULED_START"],
+  ["latest identity conflict",r=>{r.oddsAcquisition={...r.oddsAcquisition,status:"identity-conflict-blocked"};},"LATEST_ACQUISITION_IDENTITY_CONFLICT"],
+]) test("invalid odds withheld: "+label,()=>{
+  const race=makeOddsRace(7); mutate(race); const text=exportOdds(race);
+  assert.match(text,/oddsQuality: ASOF_UNVERIFIED/);assert.equal(countOdds(text),0);assert(text.includes(reason));
+});
+test("no odds values are not zero or HOLD of the whole analysis",()=>{
+  const text=exportOdds({raceNo:oddsRaceNo,time:oddsStart,riders:[]});
+  assert.match(text,/oddsQuality: UNAVAILABLE/);
+  assert.equal(countOdds(text),0);
+  assert(text.includes("採算評価のみ保留し展開分析を継続"));
 });
