@@ -6,7 +6,7 @@ import { build } from "esbuild";
 globalThis.__TEST_ONLY_GLOB__ = () => ({});
 const bundled = await build({
   stdin: {
-    contents: 'export { buildPredictionBatchExportText, buildPredictionExportText, buildPredictionOddsExport, buildPredictionWeatherExportLines, formatPredictionEvidenceTimestamp, resolvePredictionHourlyForecastIndex, formatPredictionWeatherNumber, formatPredictionWeatherTemperature, convertPredictionWeatherToResultWeatherActual, PAST_ANALYSIS_REFERENCE_TEXT, MISSING_PREDICTION_VENUE_SUMMARY } from "./src/pages/PageImplementations";',
+    contents: 'export { buildPredictionBatchExportText, buildPredictionExportText, buildPredictionOddsExport, buildPredictionWeatherExportLines, formatPredictionEvidenceTimestamp, resolvePredictionHourlyForecastIndex, formatPredictionWeatherNumber, formatPredictionWeatherTemperature, convertPredictionWeatherToResultWeatherActual, PAST_ANALYSIS_REFERENCE_TEXT, MISSING_PREDICTION_VENUE_SUMMARY } from "./src/pages/PageImplementations"; export { BANK_DIMENSIONS, BANK_MASTER_CHECKED_DATE, resolvePhysicalBank, buildPhysicalBankLines } from "./src/lib/physicalBankMaster";',
     resolveDir: process.cwd(), loader: "ts",
   },
   bundle: true, platform: "node", format: "esm", write: false,
@@ -168,7 +168,7 @@ const makeWeather=()=>({
   targetVenue:weatherVenue,targetDate:weatherDate,targetRaceTime:weatherStart,forecastTargetJst:weatherDate+"T09:00",forecastKind:"HOURLY_FORECAST",
   latitude:34,longitude:131.5,windSpeedKmh:13.2,windDirectionDegrees:0,temperatureC:10.6,precipitationMm:0,weatherCode:0
 });
-const exportWeather=(w,date=weatherDate,venue=weatherVenue,start=weatherStart)=>api.buildPredictionWeatherExportLines(w,date,venue,start).join("\n");
+const exportWeather=(w,date=weatherDate,venue=weatherVenue,start=weatherStart)=>api.buildPredictionWeatherExportLines(w,date,venue,start,"天気情報なし","OUTDOOR").join("\n");
 test("weather clocks cross UTC midnight without changing JST race date",()=>{
   const text=exportWeather(makeWeather());
   assert.match(text,/weatherQuality: VERIFIED_PRE/);
@@ -244,4 +244,82 @@ test("new review weather does not substitute forecast target for fetch clock",()
   assert(actual.referenceText.includes("場外モデル予報・場内実測ではない"));
   w.sourceFetchedAt=undefined;
   assert.equal(api.convertPredictionWeatherToResultWeatherActual(w).fetchedAt,undefined);
+});
+
+/* STEP2-04: physical bank master, conservative historical/transfer handling and weather applicability. */
+const bankDate=api.BANK_MASTER_CHECKED_DATE;
+const bank=(venueCode,venue,extra={})=>({venueCode,venue,...extra});
+const bankLines=(v,date=bankDate)=>api.buildPhysicalBankLines(v,date).join("\n");
+test("42 unique physical bank reference rows and correct circumference distribution",()=>{
+  const rows=api.BANK_DIMENSIONS;
+  assert.equal(rows.length,42);
+  assert.equal(new Set(rows.map(r=>r[0])).size,42);
+  assert.equal(new Set(rows.map(r=>r[1])).size,42);
+  for(const [length,count] of [[333,6],[335,1],[400,32],[500,3]])assert.equal(rows.filter(r=>r[2]===length).length,count);
+  for(const row of rows){
+    assert(row.slice(2).every(n=>Number.isFinite(n)&&n>0));
+    assert(row[3]<row[2]);
+    assert(row[4]<45);
+    const resolved=api.resolvePhysicalBank(bank(row[0],row[1]),bankDate);
+    if(row[0]==="54"){assert.equal(resolved.row,null);assert.equal(resolved.weatherApplicability,"UNKNOWN");continue;}
+    assert.equal(resolved.row[0],row[0]);
+    assert.equal(resolved.weatherApplicability,["22","81"].includes(row[0])?"INDOOR_NA":"OUTDOOR");
+  }
+});
+test("four audited venue geometries including Matsusaka missing master markdown",()=>{
+  for(const [code,name,length,straight] of [["63","防府",333,42.5],["24","宇都宮",500,63.3],["81","小倉",400,56.9],["47","松阪",400,61.5]]){
+    const txt=bankLines(bank(code,name));
+    assert(txt.includes("- 周長: "+length+" m"));
+    assert(txt.includes("- みなし直線: "+straight+" m"));
+    assert(txt.includes("寸法source:"));
+    assert(txt.includes("二次資料"));
+    assert(txt.includes("ホーム／バック方位: 未確認"));
+  }
+  assert(bankLines(bank("22","前橋")).includes("- 周長: 335 m"));
+});
+test("PIST6 is separate from standard bank dimensions",()=>{
+  const v=bank("32","千葉");
+  assert.equal(api.resolvePhysicalBank(v,bankDate).weatherApplicability,"INDOOR_NA");
+  assert.equal(api.resolvePhysicalBank(v,bankDate).row,null);
+  assert(bankLines(v).includes("PIST6別形式"));
+  assert(!bankLines(v).includes("500 m"));
+});
+test("uncertain identity, redevelopment, transfer and historical dates never use guessed bank dimensions",()=>{
+  for(const [v,date] of [
+    [bank("54","向日町"),bankDate],[bank("54","京都向日町",{title:"京紅葉賞in奈良"}),bankDate],
+    [bank("22","小倉"),bankDate],[bank(undefined,"小倉"),bankDate],
+    [bank("99","TEST_ONLY"),bankDate],[bank("81","小倉"),"2026-12-08"],
+    [bank("81","小倉"),"2027-02-30"],[bank("81","小倉",{title:"開催 in 奈良"}),bankDate],
+    [bank("81","小倉",{races:[{title:"奈良競輪場にて開催"}]}),bankDate],
+  ]){
+    assert.equal(api.resolvePhysicalBank(v,date).weatherApplicability,"UNKNOWN");
+    assert.equal(api.resolvePhysicalBank(v,date).row,null);
+    assert(bankLines(v,date).includes("周長: 未確認"));
+    assert(!bankLines(v,date).includes("周長: 400 m"));
+  }
+  assert.equal(api.resolvePhysicalBank(bank("37","伊東温泉競輪場"),bankDate).weatherApplicability,"OUTDOOR");
+});
+test("indoor or unknown applicability never exposes external values for direct weather correction",()=>{
+  for(const [kind,status] of [["INDOOR_NA","NOT_APPLICABLE"],["UNKNOWN","WITHHELD"]]){
+    for(const w of [makeWeather(),null]){
+      const txt=api.buildPredictionWeatherExportLines(w,weatherDate,weatherVenue,weatherStart,"天気情報なし",kind).join("\n");
+      assert(txt.includes("weatherApplicability: "+kind));
+      assert(txt.includes("weatherUse: "+status));
+      assert(!txt.includes("風速: 3.67 m/s"));
+      assert(!txt.includes("気温: 10.6 ℃"));
+      assert(!txt.includes("降水: 0 mm"));
+      assert(txt.includes("未取得もHOLD理由にしない"));
+    }
+  }
+  assert(exportWeather(makeWeather()).includes("weatherUse: OUTDOOR_MODEL_REFERENCE"));
+});
+test("single and batch material use independent physical bank master and explicit applicability",()=>{
+  const venue={...makeVenue("81",7),venue:"小倉"};
+  const race=venue.races[0];
+  const single=api.buildPredictionExportText({date:bankDate,feed:{date:bankDate,venues:[venue]},venue,race,gradeLabel:"F2",venueSummary:api.MISSING_PREDICTION_VENUE_SUMMARY,weather:null,weatherFallbackText:"未取得",memo:"",riderBasicText:"",recentPerformanceText:"",recentRaceText:"",matchupText:"",trackAffinityText:"",dataAnalysisText:"",oddsText:""});
+  const batch=api.buildPredictionBatchExportText({predictionFeed:{date:bankDate,venues:[venue]},selectedPredictionMaterialVenue:venue,selectedPredictionMaterialRace:race,predictionBatchRange:"1-7",selectedVenueGradeLabel:"F2",selectedVenueSummary:api.MISSING_PREDICTION_VENUE_SUMMARY,selectedWeather:null,selectedWeatherFallbackText:"未取得",weatherByRace:{},weatherStatusByRace:{},predictionRegistrationIdentityCandidates:[]});
+  assert(single.includes("- みなし直線: 56.9 m"));
+  assert(single.includes("weatherUse: NOT_APPLICABLE"));
+  assert.equal(batch.text.split("- みなし直線: 56.9 m").length-1,1);
+  assert.equal(batch.text.split("weatherUse: NOT_APPLICABLE").length-1,7);
 });
