@@ -153,6 +153,9 @@ export function retainPreRaceOddsSnapshot(previous, fresh, { date, venueCode, ra
       cars.every(car => /^[1-9]$/.test(car)) && cars.length === (riderCars ?? []).length) {
     const snapshot = {
       oddsObservation: { ...observation },
+      oddsAcquisition: { date: acquisition.date, venueCode: acquisition.venueCode, raceNo: acquisition.raceNo,
+        provider: acquisition.provider, status: acquisition.status, requestedAt: acquisition.requestedAt,
+        fetchedAt: acquisition.fetchedAt, sourceUrl: acquisition.sourceUrl, httpAttempted: true },
       scheduledStartTime: normalizedStart,
       riderCars: cars,
       oddsTrifecta: fresh.oddsTrifecta,
