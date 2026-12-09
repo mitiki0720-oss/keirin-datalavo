@@ -1,6 +1,7 @@
 ﻿import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { raceScheduleData } from "../data/raceScheduleData";
 import { buildPhysicalBankLines, resolvePhysicalBank, type BankWeatherApplicability } from "../lib/physicalBankMaster";
+import { derivePredictionSaveContext, makePredictionArchive, planPredictionWrite, isNonformalV12Text, type PredictionArchiveKind } from "../lib/predictionArchiveRouting";
 import { isOfficialResultOnHold } from "../lib/officialResultConflict.mjs";
 import { useRef } from "react";
 import type { DailyMetricItem } from "../types/dailyMetrics";
@@ -1994,6 +1995,7 @@ export const extractPredictionTrifectaCandidates = (value: string) => {
 };
 
 export const extractPredictionBetEntriesWithFallback = (predictionText: string): PredictionBetEntry[] => {
+  if (isNonformalV12Text(predictionText)) return [];
   const entries = extractPredictionBetEntries(predictionText);
   if (entries.length > 0) return entries;
   const normalizedText = String(predictionText ?? "").normalize("NFKC");
@@ -10501,8 +10503,8 @@ if (!nextSlots[currentKey] && nextSlots[legacyKey]) {
   console.log("[selectedSavedPredictionResult checkpoint]", selectedSavedPredictionResult);
 }
 const resolvedPredictionSourceText = useMemo(
-    () => resolvePredictionSourceText(selectedPredictionSlotLookup.record?.predictionText ?? "", predictionSlotDraft ?? ""),
-    [predictionSlotDraft, selectedPredictionSlotLookup.record?.predictionText]
+    () => resolvePredictionSourceText(selectedPredictionSlotLookup.record?.predictionText ?? "", ""),
+    [selectedPredictionSlotLookup.record?.predictionText]
   );
   const selectedPredictionTickets = useMemo(
     () => extractPredictionBetEntriesWithFallback(resolvedPredictionSourceText),
@@ -11079,82 +11081,102 @@ selectedWeatherFallbackText
     setPredictionExportStatus("ダウンロード済み / PC側取込待ち");
   };
 
-  const handlePredictionSlotSave = async () => {
-    if (!predictionFeed || !selectedVenue || !selectedRace || !selectedPredictionSlotRaceKey) return;
-    const activeDate = getJstOperationalDate();
-    if (draftOperationalDateRef.current !== activeDate || predictionFeed.date !== activeDate) {
-      setPredictionSlotStatus("営業日が切り替わりました。予想文は保持しています。画面を更新し、内容を確認してください");
-      return;
-    }
-    if (!predictionSlotDraft.trim()) {
-      setPredictionSlotStatus("予想本文を貼り付けてから保存してください");
-      return;
-    }
-
+  const downloadPredictionArchive = (raw: string, target: {date:string;venue:string;raceNumber:number}, kind: PredictionArchiveKind) => {
+    const archive = makePredictionArchive(raw, target, kind, new Date().toISOString(), window.crypto.randomUUID());
+    const blob = new Blob([archive.text], {type:"text/plain;charset=utf-8"});
+    const url = window.URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = archive.filename;
     try {
-      const outcome = await withPredictionWriteLock(() => {
-        if (getJstOperationalDate() !== activeDate) return {status:"blocked"} as const;
-        return saveValidatedPredictionSlot(window.localStorage, {
-        raceKey: selectedPredictionSlotRaceKey,
-        raceId: selectedVenue.raceIds?.[selectedRace.raceNo - 1] ?? "",
-        venue: selectedVenue.venue,
-        date: predictionFeed.date,
-        raceNumber: selectedRace.raceNo,
-        predictionText: predictionSlotDraft,
-        savedAt: new Date().toISOString(),
-        });
-      });
-      if (outcome.status === "invalid") {
-        setPredictionSlotStatus(outcome.errors.includes("selected-race-mismatch")
-          ? "本文の日付・会場・Rが選択と一致しないため保存していません。貼付原文は保持しています"
-          : "単Rの見出し・購入点数・投資額を確認してください。保存していません。貼付原文は保持しています");
-        return;
-      }
-      if (outcome.status === "blocked") {
-        draftStateRef.current.savedText = "";
-        setSavedPredictionSlots(loadStoredPredictionSlots());
-        setSavedPredictionResults(loadStoredPredictionResults());
-        setPredictionSlotStatus("保存不整合：このRは集計・出力から除外しています。貼付原文は保持しています");
-        return;
-      }
-      if (outcome.status !== "saved") {
-        setPredictionSlotStatus("保存できませんでした。保存済みの値と貼付原文は変更していません");
-        return;
-      }
-      setSavedPredictionSlots(loadStoredPredictionSlots());
-      setSavedPredictionResults(loadStoredPredictionResults());
-      discardPredictionDraftBackup();
-      setPredictionSlotStatus("保存済み");
-    } catch (error) {
-      console.error("[PredictionPage] slot save failed", error);
-      setPredictionSlotStatus("保存できませんでした。ブラウザ保存容量の可能性があります");
+      document.body.appendChild(anchor);
+      anchor.click();
+    } finally {
+      anchor.remove();
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
     }
   };
 
-  const handlePredictionSlotClear = async () => {
-    if (!selectedPredictionSlotRaceKey) return;
+  const handlePredictionRawArchive = () => {
+    if (!predictionFeed || !selectedVenue || !selectedRace || !predictionSlotDraft.trim()) return;
     try {
-      const guards = readPredictionSaveGuards(window.localStorage);
-      if (guards.pending.has(selectedPredictionSlotRaceKey)) {
-        setPredictionSlotStatus("保存不整合のため削除せず、原本を保持しています");
-        return;
-      }
+      downloadPredictionArchive(predictionSlotDraft, {date:predictionFeed.date,venue:selectedVenue.venue,raceNumber:selectedRace.raceNo}, "raw-draft");
+      setPredictionSlotStatus("未検証原文TXTのダウンロードを開始しました。保存先を確認してください。正式原本・成績は変更していません");
     } catch {
-      setPredictionSlotStatus("保存状態を確認できないため削除していません");
+      setPredictionSlotStatus("原文TXTを出力できませんでした。貼付原文は保持しています");
+    }
+  };
+
+  const handlePredictionSlotSave = async () => {
+    if (!predictionFeed || !selectedVenue || !selectedRace || !selectedPredictionSlotRaceKey) return;
+    if (!predictionSlotDraft.trim()) {
+      setPredictionSlotStatus("予想本文を貼り付けてください");
       return;
     }
-    const next = { ...savedPredictionSlots };
-    delete next[selectedPredictionSlotRaceKey];
-    const slotSaved = await withPredictionWriteLock(() => saveStoredPredictionSlots(next,savedPredictionSlots)).catch(()=>false);
-    if (!slotSaved) {
-      setPredictionSlotStatus("保存できませんでした。ブラウザ保存容量の可能性があります");
-      return;
+    // Preserve the exact clicked draft/target even if selection changes while waiting.
+    const raw = predictionSlotDraft;
+    const target = {date:predictionFeed.date,venue:selectedVenue.venue,raceNumber:selectedRace.raceNo};
+    const raceKey = selectedPredictionSlotRaceKey;
+    try {
+      const outcome = await withPredictionWriteLock(() => {
+        let existingOriginal = false, exactOriginal = false, storageReadable = true, resultKnown = false;
+        try {
+          const readMap = (key: string): Record<string, unknown> => {
+            const data = window.localStorage.getItem(key);
+            const value: unknown = data === null ? {} : JSON.parse(data);
+            if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("invalid storage");
+            return value as Record<string, unknown>;
+          };
+          const matches = (key:string, value:unknown) => {
+            if (key === raceKey) return true;
+            if (!value || typeof value !== "object") return false;
+            const row = value as Partial<PredictionSlotRecord>;
+            return row.date === target.date && normalizePredictionVenueName(row.venue ?? "") === normalizePredictionVenueName(target.venue) && Number(row.raceNumber) === target.raceNumber;
+          };
+          const originalRows = Object.entries(readMap(PREDICTION_SLOT_STORAGE_KEY)).filter(([k,v])=>matches(k,v));
+          existingOriginal = originalRows.length > 0;
+          exactOriginal = originalRows.length === 1 && (originalRows[0][1] as Partial<PredictionSlotRecord> | null)?.predictionText === raw;
+          resultKnown = Object.entries(readMap(PREDICTION_RESULT_STORAGE_KEY)).some(([k,v]) => {
+            if (!matches(k,v)) return false;
+            const row = v as Partial<PredictionResultRecord> | null;
+            return Boolean(row?.resultOrder?.trim() || row?.manualHitStatus || (row?.hitStatus && row.hitStatus !== "pending"));
+          });
+          if (readPredictionSaveGuards(window.localStorage).pending.has(raceKey)) storageReadable=false;
+        } catch { storageReadable=false; }
+        const context = derivePredictionSaveContext({
+          date:target.date, scheduledStart:selectedRace.time, nowMs:Date.now(),
+          resultKnown:resultKnown || selectedRace.resultStatus === "confirmed" || Boolean(selectedRace.resultTop3?.length) || selectedRace.raceOperationStatus === "finished",
+          // Do not treat postponement/suspension or an unverified label as confirmed cancellation.
+          cancelled: (selectedRace.raceOperationStatus === "cancelled" && Boolean(selectedRace.raceOperationSource))
+            || (selectedVenue.venueOperationStatus === "cancelled" && Boolean(selectedVenue.venueOperationSource)),
+        });
+        // Existing feed has no independently verified sale cutoff or quality review.
+        // No new formal writes until the acquisition/verification adapter is approved.
+        const plan = planPredictionWrite(raw,target,context,{storageReadable,existingOriginal,exactOriginal,independentlyReviewed:false});
+        if (plan.action !== "formal") return plan;
+        return {action:"invalid" as const,reasons:["FORMAL_WRITE_ADAPTER_NOT_VERIFIED"]};
+      });
+      if (outcome.action === "archive") {
+        downloadPredictionArchive(raw,target,outcome.kind);
+        setPredictionSlotStatus("別TXTのダウンロードを開始しました（"+outcome.kind+"）。保存先を確認してください。正式原本・成績は変更していません");
+      } else if (outcome.action === "unchanged") {
+        setPredictionSlotStatus("同一原本を保持しています。変更していません");
+      } else {
+        setPredictionSlotStatus("正式保存していません："+outcome.reasons.join(" / ")+"。貼付原文は保持しています");
+      }
+    } catch (error) {
+      console.error("[PredictionPage] guarded save failed", error);
+      setPredictionSlotStatus("判定・書き出しに失敗しました。貼付原文を保持しています");
     }
-    setSavedPredictionSlots(loadStoredPredictionSlots());
+  };
+
+  const handlePredictionSlotClear = () => {
+    if (predictionSlotDraft.trim() && predictionSlotDraft !== (selectedSavedPredictionSlot?.predictionText ?? "")
+      && !window.confirm("未保存の貼付原文をクリアしますか？ 必要なら先に原文TXTを保管してください。")) return;
     discardPredictionDraftBackup();
     draftOperationalDateRef.current = getJstOperationalDate();
     setPredictionSlotDraft("");
-    setPredictionSlotStatus("削除しました");
+    setPredictionSlotStatus("貼付欄のみクリアしました。正式原本・成績は変更していません");
   };
 
   const predictionExportFileName = predictionFeed && selectedVenue && selectedRace
@@ -11641,7 +11663,7 @@ selectedWeatherFallbackText
                   <div>
                     <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.18em", color: "#8c63c7", marginBottom: "10px" }}>GPT PREDICTION</div>
                     <div style={{ fontSize: "28px", fontWeight: 900, color: "#081224", marginBottom: "8px", lineHeight: 1.15 }}>GPT予想貼り付け欄</div>
-                    <div style={{ fontSize: "13px", color: "#526072", lineHeight: 1.9 }}>GPTから返ってきた予想文を貼り付けて保存します。保存した予想はReview側の振り返りやKURARI EX連携に利用します。</div>
+                    <div style={{ fontSize: "13px", color: "#526072", lineHeight: 1.9 }}>GPTの単R原文を貼り付けます。正式保存の適格性を検証し、参考・時点確認待ち・旧形式は別TXTへ書き出します。未保存原文は正式券面・集計に使用しません。</div>
                   </div>
                   {predictionSlotStatus || selectedPredictionSaveBlocked ? <span role="status" style={{ minWidth: 0, overflowWrap: "anywhere", padding: "6px 10px", fontSize: "12px", fontWeight: 900, color: "#7a67b8" }}>{selectedPredictionSaveBlocked ? "保存不整合：このRは集計・出力から除外しています" : predictionSlotStatus}</span> : null}
                 </div>
@@ -11714,8 +11736,9 @@ selectedWeatherFallbackText
                         boxShadow: "0 12px 24px rgba(103, 96, 184, 0.18)",
                       }}
                     >
-                      保存
+                      判定・保存／別TXT
                     </button>
+                    <button type="button" onClick={handlePredictionRawArchive} style={{ borderRadius: "9999px", padding: "12px 16px", border: "1px solid #e0d6f4", background: "#fff", cursor: "pointer" }}>貼付原文TXT（未検証）</button>
 
                     <button
                       type="button"
@@ -11733,7 +11756,7 @@ selectedWeatherFallbackText
                         cursor: "pointer",
                       }}
                     >
-                      クリア
+                      貼付欄クリア
                     </button>
                   </div>
                   <div style={{ borderRadius: "20px", border: "1px solid #ece4f6", background: "rgba(255,255,255,0.90)", padding: "14px 16px" }}>
