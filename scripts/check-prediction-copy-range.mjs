@@ -6,7 +6,7 @@ import { build } from "esbuild";
 globalThis.__TEST_ONLY_GLOB__ = () => ({});
 const bundled = await build({
   stdin: {
-    contents: 'export { buildPredictionBatchExportText, buildPredictionExportText, buildPredictionOddsExport, PAST_ANALYSIS_REFERENCE_TEXT, MISSING_PREDICTION_VENUE_SUMMARY } from "./src/pages/PageImplementations";',
+    contents: 'export { buildPredictionBatchExportText, buildPredictionExportText, buildPredictionOddsExport, buildPredictionWeatherExportLines, formatPredictionEvidenceTimestamp, resolvePredictionHourlyForecastIndex, formatPredictionWeatherNumber, formatPredictionWeatherTemperature, convertPredictionWeatherToResultWeatherActual, PAST_ANALYSIS_REFERENCE_TEXT, MISSING_PREDICTION_VENUE_SUMMARY } from "./src/pages/PageImplementations";',
     resolveDir: process.cwd(), loader: "ts",
   },
   bundle: true, platform: "node", format: "esm", write: false,
@@ -156,4 +156,92 @@ test("no odds values are not zero or HOLD of the whole analysis",()=>{
   assert.match(text,/oddsQuality: UNAVAILABLE/);
   assert.equal(countOdds(text),0);
   assert(text.includes("採算評価のみ保留し展開分析を継続"));
+});
+
+/* STEP2-03: synthetic weather values only; no live HTTP or persisted data. */
+const weatherDate="2026-12-08", weatherVenue="防府", weatherStart="09:10";
+const makeWeather=()=>({
+  weatherLabel:"晴", temperatureText:"11℃", windSpeedText:"13.2 km/h", windDirectionText:"北", precipitationText:"0.0 mm",
+  updatedAtText:"09:00", referenceText:"基準時刻: 09:10発走 / 09:00予報採用",
+  sourceUrl:"https://api.open-meteo.com/v1/forecast?latitude=34.0&longitude=131.5&timezone=Asia%2FTokyo&wind_speed_unit=kmh",
+  sourceRequestedAt:"2026-12-07T23:00:00Z", sourceFetchedAt:"2026-12-07T23:00:01Z",
+  targetVenue:weatherVenue,targetDate:weatherDate,targetRaceTime:weatherStart,forecastTargetJst:weatherDate+"T09:00",forecastKind:"HOURLY_FORECAST",
+  latitude:34,longitude:131.5,windSpeedKmh:13.2,windDirectionDegrees:0,temperatureC:10.6,precipitationMm:0,weatherCode:0
+});
+const exportWeather=(w,date=weatherDate,venue=weatherVenue,start=weatherStart)=>api.buildPredictionWeatherExportLines(w,date,venue,start).join("\n");
+test("weather clocks cross UTC midnight without changing JST race date",()=>{
+  const text=exportWeather(makeWeather());
+  assert.match(text,/weatherQuality: VERIFIED_PRE/);
+  assert(text.includes("2026-12-08T08:00:01.000+09:00"));
+  assert(text.includes("予報対象時刻JST: 2026-12-08T09:00+09:00"));
+  assert(text.includes("予報対象時刻UTC: 2026-12-08T00:00:00.000Z"));
+  assert(text.includes("風速: 3.67 m/s（原値 13.2 km/h"));
+  assert(text.includes("風向: 北 / 0°"));
+  assert(text.includes("気温: 10.6 ℃"));
+  assert(text.includes("降水: 0 mm"));
+  assert(text.includes("発走との対象時刻差: 10 分"));
+  assert(text.includes("予報発表・モデル更新日時: 未取得"));
+  assert(text.includes("場内実測ではない"));
+});
+test("missing weather values never become zeros; true zero is preserved",()=>{
+  for(const v of [null,undefined,"",false,NaN,Infinity]){
+    assert.equal(api.formatPredictionWeatherNumber(v,"km/h"),"観測値未提供");
+    assert.equal(api.formatPredictionWeatherTemperature(v),"観測値未提供");
+  }
+  const w=makeWeather();w.windSpeedKmh=null;w.temperatureC=null;w.precipitationMm=null;
+  const text=exportWeather(w);
+  assert.match(text,/weatherQuality: PARTIAL_PRE/);
+  for(const label of ["風速","気温","降水"]) assert(text.includes(label+": 未取得／事前利用不可"));
+  assert(!text.includes("0.00 m/s"));
+  w.windSpeedKmh=0; w.temperatureC=0; w.precipitationMm=0;
+  const zero=exportWeather(w);
+  assert(zero.includes("風速: 0.00 m/s"));
+  assert(zero.includes("気温: 0 ℃"));
+  assert(zero.includes("降水: 0 mm"));
+});
+test("select exact target day and nearby hourly forecast, no adjacent day fallback",()=>{
+  const hourlyTimes=["2026-12-07T09:00","2026-12-08T08:00","2026-12-08T09:00","2026-12-08T10:00","2026-12-09T09:00"];
+  assert.equal(api.resolvePredictionHourlyForecastIndex({hourlyTimes,isoDate:weatherDate,raceTime:"09:10"}),2);
+  assert.equal(api.resolvePredictionHourlyForecastIndex({hourlyTimes:["2026-12-07T09:00"],isoDate:weatherDate,raceTime:"09:10"}),-1);
+  assert.equal(api.resolvePredictionHourlyForecastIndex({hourlyTimes,isoDate:weatherDate,raceTime:"24:00"}),-1);
+  assert.equal(api.resolvePredictionHourlyForecastIndex({hourlyTimes:["2026-12-08T05:00"],isoDate:weatherDate,raceTime:"09:10"}),-1);
+  assert.equal(api.resolvePredictionHourlyForecastIndex({hourlyTimes:["2026-12-08T09:00Z"],isoDate:weatherDate,raceTime:"09:10"}),-1);
+});
+for(const [label,mutate,reason] of [
+  ["at scheduled start",w=>{w.sourceFetchedAt="2026-12-08T00:10:00Z"},"AT_OR_AFTER_SCHEDULED_START"],
+  ["after scheduled start",w=>{w.sourceFetchedAt="2026-12-08T03:00:00Z"},"AT_OR_AFTER_SCHEDULED_START"],
+  ["original fetch missing",w=>{w.sourceFetchedAt=undefined},"ORIGINAL_FETCH_TIME_UNKNOWN"],
+  ["clock without timezone",w=>{w.sourceFetchedAt="2026-12-08T08:00:00"},"ORIGINAL_FETCH_TIME_UNKNOWN"],
+  ["request after completion",w=>{w.sourceRequestedAt="2026-12-07T23:01:00Z"},"REQUEST_TIME_UNVERIFIED"],
+  ["different day",w=>{w.forecastTargetJst="2026-12-07T09:00"},"FORECAST_TARGET_MISMATCH"],
+  ["distant target",w=>{w.forecastTargetJst=weatherDate+"T11:00"},"FORECAST_TARGET_MISMATCH"],
+  ["current model fallback",w=>{w.forecastKind="CURRENT_MODEL_FALLBACK"},"NOT_RACE_HOURLY_FORECAST"],
+  ["different race time",w=>{w.targetRaceTime="09:50"},"RACE_CONTEXT_UNVERIFIED"],
+  ["different venue",w=>{w.targetVenue="小倉"},"RACE_CONTEXT_UNVERIFIED"],
+  ["bad source",w=>{w.sourceUrl="https://example.invalid/weather"},"SOURCE_URL_UNVERIFIED"],
+  ["different coordinates",w=>{w.latitude=35},"SOURCE_URL_UNVERIFIED"],
+  ["legacy missing raw context",w=>{w.targetDate=undefined},"RACE_CONTEXT_UNVERIFIED"],
+])test("withhold unverified pre-race weather: "+label,()=>{
+  const w=makeWeather();mutate(w);const text=exportWeather(w);
+  assert.match(text,/weatherQuality: ASOF_UNVERIFIED/);
+  assert(text.includes(reason));
+  for(const label of ["天候","気温","風速","風向","降水"])assert(text.includes(label+": 未取得／事前利用不可"));
+  assert(!text.includes("3.67 m/s"));
+});
+test("no weather only suspends weather corrections",()=>{
+  const text=exportWeather(null);
+  assert.match(text,/weatherQuality: UNAVAILABLE/);
+  assert(text.includes("該当気象補正のみ保留し、他の分析を継続"));
+});
+test("evidence clocks preserve original, UTC and JST",()=>{
+  assert(api.formatPredictionEvidenceTimestamp("2026-12-08T08:00:00+09:00").includes("UTC 2026-12-07T23:00:00.000Z"));
+  assert(api.formatPredictionEvidenceTimestamp("2026-12-07T23:00:00Z").includes("JST 2026-12-08T08:00:00.000+09:00"));
+  for(const v of [null,undefined,"08:00","2026-12-08T08:00:00","invalid"])assert.equal(api.formatPredictionEvidenceTimestamp(v),"未確認");
+});
+test("new review weather does not substitute forecast target for fetch clock",()=>{
+  const w=makeWeather(), actual=api.convertPredictionWeatherToResultWeatherActual(w);
+  assert.equal(actual.fetchedAt,w.sourceFetchedAt);
+  assert(actual.referenceText.includes("場外モデル予報・場内実測ではない"));
+  w.sourceFetchedAt=undefined;
+  assert.equal(api.convertPredictionWeatherToResultWeatherActual(w).fetchedAt,undefined);
 });
