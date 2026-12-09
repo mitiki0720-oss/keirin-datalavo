@@ -4439,7 +4439,7 @@ export const PAST_ANALYSIS_REFERENCE_TEXT = [
   "不足・古い情報・矛盾があれば発走前に利用可能なネット検索・対象ページ確認で再取得してください。出走表・本人・欠場はKEIRIN.JP、並び・コメント・近況等はKDreams・netkeirin・WINTICKET、バンクは会場公式等を用途別に確認。再取得の成否・対象日/R・URL・元取得時刻（UTC/JST）・値・差異・取得不能理由を記録。取得できない項目のみ保留し、確認済み情報で可能な分析を続ける。未取得の創作・0埋め・unknownのofficial化は禁止。",
   "選手能力・近況・ライン・会場・適格なMonthly/EX・適用可能な気象を中心に分析し、オッズだけで着順評価を固定しない。Monthlyの過去失敗構造・MRG最新採否と、EXの選手・対戦・会場・級班・時間帯・条件別成績を照合。本線・対抗・別線・単騎・主導権・番手・追走不安・ライン崩れ・着順別評価・頭2車の正逆・3着候補漏れ・組合せ漏れ・反対材料を確認。ガールズには男子のライン固定を強制しない。低母数・未検証・SOURCE_ONLY・HOLD・BLOCKED等の品質制限を守り、未検証ルールの自動採用・偽の確率/期待値は禁止。KURARI INDEXは研究専用。",
   "バンク基本仕様は会場コードと名称を照合した現行参照表を優先し、出典・確認日・改修前後・実開催場を確認する。比較表の数値を全場公式確認済みと扱わず、借上げ・向日町再整備・PIST6等は物理走路と主催名を区別。現行寸法を過去の成績に遡及適用しない。",
-  "全Rの屋内外区分を確認。weatherApplicability: INDOOR_NA / OUTDOOR / UNKNOWN。完全屋内は外部風雨の直接補正を適用せず、外気象未取得をHOLD理由にしない。屋外は原則気象庁、代替としてOpen-Meteo等の事前予報を確認し、天気・風向・風速（原単位とm/s、km/h÷3.6）・気温・降水・対象地点/時刻・発表/取得日時・予報/観測/場内実測区分を記録。気象不足・屋内外不明は当該補正のみ停止。バンク周長・みなし直線・カント等を確認し、根拠なく風向を向かい風/追い風へ変換しない。",
+  "全Rの屋内外区分を確認。weatherApplicability: INDOOR_NA / OUTDOOR / UNKNOWNとweatherQuality（取得品質）・weatherUse（適用可否）を区別。NOT_APPLICABLE・WITHHELDは補正しない。完全屋内は外部風雨の直接補正を適用せず、外気象未取得をHOLD理由にしない。屋外は原則気象庁、代替としてOpen-Meteo等の事前予報を確認し、天気・風向・風速（原単位とm/s、km/h÷3.6）・気温・降水・対象地点/時刻・発表/取得日時・予報/観測/場内実測区分を記録。気象不足・屋内外不明は当該補正のみ停止。バンク周長・みなし直線・カント等を確認し、根拠なく風向を向かい風/追い風へ変換しない。",
   "オッズは取得成功表示でなく券種・実数値・組番・対象R・出典URL・元取得時刻を検証。oddsQuality: VERIFIED_PRE / PARTIAL_PRE / UNAVAILABLE / ASOF_UNVERIFIED。部分取得と全件取得を区別し、必要値を発走前に再取得。不能なら採算・購入評価のみ保留し、展開分析を継続。キャッシュ再利用時刻で元取得時刻を代用しない。",
   "",
   "■ 3. 時点・分析状態・点数・集計適格性",
@@ -4450,7 +4450,7 @@ export const PAST_ANALYSIS_REFERENCE_TEXT = [
   "",
   "■ 4. 出力・Web保存互換【厳守】",
   "対象Rを省略せず、1R＝独立したtextコードブロック1個、番号昇順。固定単Rヘッダー、7キー（date/venue/race/raceSelectGrade/purchaseDecision/purchasePoints/investmentYen）、6見出し（【出走表】【並び】【展開】【買い目】【影目】【設計メモ】）を規定順に各1回。COPY RANGEの実対象集合に一致させる。両券面欄には規定の4列形式（各01から連番）または「なし」単独のみ記載。正式見出し以外の行頭を「買い目」「影目」「影買い目」（【付きも含む）にせず、購入候補・影候補等を使う。固定キー再掲・他Rヘッダー・全R集計表・追加の独立【…】見出し・本文内コードフェンス禁止。小見出しは■。",
-  "各Rに全車の必須30列・近況等の数値証拠・展開・気象・DB_ACCESS・実参照シート/範囲/条件/数値/期間/母数/品質/利用または不使用理由・source名/URL/種類/取得日時・再取得記録・未確認事項・purchaseFinalizedAt・oddsSourceTime・predictionCreatedJST・PRED_ASOF_STATUS・predictionStatus・reasonCodes・analysisStatus・analysisTimeClass・analysisGrade・oddsQuality・weatherApplicability・evaluationEligibilityを保存。新メタは原文保存用で現行parserの構造化保存を保証しない。",
+  "各Rに全車の必須30列・近況等の数値証拠・展開・気象・DB_ACCESS・実参照シート/範囲/条件/数値/期間/母数/品質/利用または不使用理由・source名/URL/種類/取得日時・再取得記録・未確認事項・purchaseFinalizedAt・oddsSourceTime・predictionCreatedJST・PRED_ASOF_STATUS・predictionStatus・reasonCodes・analysisStatus・analysisTimeClass・analysisGrade・oddsQuality・weatherQuality・weatherApplicability・weatherUse・evaluationEligibilityを保存。新メタは原文保存用で現行parserの構造化保存を保証しない。",
   "projectRuleVersion: v1.2",
   "INDEX: RESEARCH_ONLY_NOT_USED",
   "",
@@ -10622,6 +10622,8 @@ if (current.weatherActual) return;
     selectedSavedPredictionResult,
     selectedPredictionSlotLookup.record?.predictionText,
     selectedWeather,
+    selectedVenue,
+    predictionFeed?.date,
   ]);
 
   // Warn only for clearly undersized saved bet sets. The current rule is A/B/C selection:
