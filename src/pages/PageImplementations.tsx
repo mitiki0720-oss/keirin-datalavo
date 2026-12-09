@@ -3460,7 +3460,20 @@ export function buildPredictionWeatherExportLines(weather: PredictionWeatherData
   if (!Number.isFinite(fetched)) reasons.push("ORIGINAL_FETCH_TIME_UNKNOWN");
   if (!Number.isFinite(requested) || requested > fetched) reasons.push("REQUEST_TIME_UNVERIFIED");
   if (Number.isFinite(start) && Number.isFinite(fetched) && fetched >= start) reasons.push("AT_OR_AFTER_SCHEDULED_START");
-  if (!weather?.sourceUrl || !weather.sourceUrl.startsWith("https://api.open-meteo.com/v1/forecast?")) reasons.push("SOURCE_URL_UNVERIFIED");
+  let sourceVerified = false;
+  try {
+    if (weather?.sourceUrl) {
+      const u = new URL(weather.sourceUrl);
+      sourceVerified = u.origin === "https://api.open-meteo.com" && u.pathname === "/v1/forecast" &&
+        u.searchParams.get("timezone") === "Asia/Tokyo" &&
+        u.searchParams.get("wind_speed_unit") === "kmh" &&
+        typeof weather.latitude === "number" && Number.isFinite(weather.latitude) &&
+        typeof weather.longitude === "number" && Number.isFinite(weather.longitude) &&
+        u.searchParams.get("latitude") !== null && Number(u.searchParams.get("latitude")) === weather.latitude &&
+        u.searchParams.get("longitude") !== null && Number(u.searchParams.get("longitude")) === weather.longitude;
+    }
+  } catch { /* malformed source remains unverified */ }
+  if (!sourceVerified) reasons.push("SOURCE_URL_UNVERIFIED");
   if (!weather || weather.targetVenue !== normalizePredictionWeatherLookupName(venueName) || weather.targetDate !== date || weather.targetRaceTime !== raceTime) reasons.push("RACE_CONTEXT_UNVERIFIED");
   if (!Number.isFinite(targetMs) || target.slice(0,10) !== date || !Number.isFinite(start) || Math.abs(targetMs-start) > 60*60000) reasons.push("FORECAST_TARGET_MISMATCH");
   if (weather?.forecastKind !== "HOURLY_FORECAST") reasons.push("NOT_RACE_HOURLY_FORECAST");
@@ -3468,7 +3481,7 @@ export function buildPredictionWeatherExportLines(weather: PredictionWeatherData
   const validWind = validValue(weather?.windSpeedKmh) && weather!.windSpeedKmh! >= 0;
   const validDir = validValue(weather?.windDirectionDegrees) && weather!.windDirectionDegrees! >= 0 && weather!.windDirectionDegrees! <= 360;
   const validRain = validValue(weather?.precipitationMm) && weather!.precipitationMm! >= 0;
-  const fields = [validValue(weather?.weatherCode), validValue(weather?.temperatureC), validWind, validDir, validRain];
+  const fields = [validValue(weather?.weatherCode) && Boolean(weather?.weatherLabel) && weather?.weatherLabel !== "天気情報なし", validValue(weather?.temperatureC), validWind, validDir, validRain];
   const count = fields.filter(Boolean).length;
   const quality = !weather ? "UNAVAILABLE" : reasons.length ? "ASOF_UNVERIFIED" : count === 5 ? "VERIFIED_PRE" : count > 0 ? "PARTIAL_PRE" : "UNAVAILABLE";
   const usable = quality === "VERIFIED_PRE" || quality === "PARTIAL_PRE";
@@ -3521,7 +3534,7 @@ export const resolvePredictionHourlyForecastIndex = ({
     .filter((item) => item.minutes !== null && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/u.test(item.time));
   if (candidates.length === 0) return -1;
 
-  const activeCandidates = isoDate ? candidates.filter((item) => item.date === isoDate) : candidates;
+  const activeCandidates = candidates.filter((item) => (!isoDate || item.date === isoDate) && item.minutes !== null && Math.abs(item.minutes - targetMinutes) <= 60);
   if (activeCandidates.length === 0) return -1;
 
   return activeCandidates.reduce((bestIndex, current) => {
@@ -3636,6 +3649,7 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
   const selectedHourlyTime = hourlyIndex >= 0 ? hourlyTimes[hourlyIndex] : undefined;
   const selectedHourlyTimeLabel = formatPredictionWeatherUpdatedAt(selectedHourlyTime);
   const useHourly = hourlyIndex >= 0;
+  if (options.isoDate && options.raceTime && !useHourly) throw new Error("prediction-weather-race-forecast-unavailable");
   const rawTargetTime = useHourly ? selectedHourlyTime : current.time;
   if (!rawTargetTime) throw new Error("prediction-weather-target-missing");
   if (options.isoDate && rawTargetTime.slice(0, 10) !== options.isoDate) throw new Error("prediction-weather-target-date-mismatch");
@@ -3670,7 +3684,7 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
     weatherLabel: getPredictionWeatherLabelFromCode(typeof weatherCode === "number" ? weatherCode : undefined),
     temperatureText: formatPredictionWeatherTemperature(temperature),
     windSpeedText: formatPredictionWeatherNumber(nonnegative(windSpeed), "km/h", 1),
-    windDirectionText: getPredictionWindDirectionLabel(typeof windDirection === "number" ? windDirection : undefined),
+    windDirectionText: getPredictionWindDirectionLabel(typeof windDirection === "number" && windDirection >= 0 && windDirection <= 360 ? windDirection : undefined),
     precipitationText: formatPredictionWeatherNumber(nonnegative(precipitation), "mm", 1),
     updatedAtText: adoptedTimeText,
     referenceText: buildPredictionWeatherReferenceText({
@@ -10398,7 +10412,16 @@ if (!nextSlots[currentKey] && nextSlots[legacyKey]) {
 
   const summaryKey = selectedVenue ? normalizePredictionVenueName(selectedVenue.venue) : "";
   const selectedVenueSummary = summaryKey ? venueSummaryMap[summaryKey] ?? DEFAULT_PREDICTION_VENUE_SUMMARY : DEFAULT_PREDICTION_VENUE_SUMMARY;
-  const selectedWeather = selectedVenue ? weatherByVenue[selectedVenue.venue] ?? null : null;
+  const selectedWeatherKey = selectedVenue && selectedRace
+    ? getPredictionWeatherRaceCacheKey(predictionFeed?.date ?? TODAY, selectedVenue.venue, selectedRace.raceNo, selectedRace.time)
+    : "";
+  const venueWeather = selectedVenue ? weatherByVenue[selectedVenue.venue] ?? null : null;
+  const candidateWeather = (selectedWeatherKey ? weatherByRace[selectedWeatherKey] : null) ?? venueWeather;
+  const selectedWeather = candidateWeather && selectedVenue &&
+    candidateWeather.targetVenue === normalizePredictionWeatherLookupName(selectedVenue.venue) &&
+    candidateWeather.targetDate === (predictionFeed?.date ?? TODAY) &&
+    candidateWeather.targetRaceTime === selectedRace?.time
+    ? candidateWeather : null;
   const selectedWeatherFallbackText = selectedVenue
     ? weatherStatusByVenue[selectedVenue.venue] || (weatherLoadingVenue === selectedVenue.venue ? "取得中" : "天気情報なし")
     : "天気情報なし";
@@ -10586,7 +10609,7 @@ if (!selectedSavedPredictionResult) return;
 if (!selectedSavedPredictionResult.resultOrder) return;
 if (!selectedSavedPredictionResult.resultOrder?.trim()) return;
 if (!selectedPredictionSlotLookup.record?.predictionText?.trim()) return;
-if (!selectedWeather) return;
+if (!selectedWeather || selectedWeather.forecastKind !== "HOURLY_FORECAST" || !selectedWeather.sourceFetchedAt) return;
 
     const nextWeatherActual = convertPredictionWeatherToResultWeatherActual(selectedWeather);
 if (ENABLE_PREDICTION_DEBUG_LOGS) {
