@@ -4315,23 +4315,39 @@ const buildPredictionVenueSummaryExportLines = ({
 };
 
 export const PAST_ANALYSIS_REFERENCE_TEXT = [
+  "【最優先：全R分析・欠損再取得・競輪分析DB直接参照・v1.2完全準拠・Web保存互換】",
+  "本素材の全対象Rを同じ回答内で番号順に分析してください。競輪予想プロジェクト｜完全運用ルール v1.2を最初に全文確認し、厳密に従ってください。以下は重点指示であり、本則の省略・緩和を認めません。旧版の分析停止指示を混在させず、現行Web移行規定（第09・10-A章）を守ってください。",
+  "",
+  "■ 1. 競輪分析DBの直接参照",
   "【過去分析データの参照先】",
-  "競輪予想プロジェクト｜完全運用ルール v1.2を全文確認し、現行Web移行規定（第09・10-A章）に従ってください。",
-  "Monthly・EXなどの過去分析は、現行の競輪分析DBをGoogle Drive／Google Sheets経由で直接参照してください。",
+  "現行DBをGoogle Drive／Google Sheets経由で実際に読み取ってください。DBは読み取り専用です。",
   "https://docs.google.com/spreadsheets/d/1n4iw7orNxBa9kZd-O4NzCw8U4tPkzjFj4HJNhT3hQis/edit",
-  "109→97→92→93を起点に、対象会場・級班・選手・対戦・条件に必要な分析を取得してください。",
-  "固定版と最新日次更新版を区別し、対象日の予想時点までに利用できた版とデータだけを使ってください。後日取得・更新された情報で過去時点の不足を埋めないでください。",
-  "直接読取・範囲分割等で再取得を試してください。DB_PARTIALは適格な取得済み情報を活用し、HOLD_DB_ACCESSはDB依存評価を保留しつつ当日情報による参考分析を継続してください。現行Webの正式HOLD券面は両欄なしです。",
-  "本素材は当日の出走情報を中心とした資料です。",
-  "完全屋内バンクはweatherApplicability: INDOOR_NAとし、外部風雨の直接補正は対象外。屋外は事前気象を確認し、不足時は該当補正のみ停止。風速は原単位とm/sを併記し、場外予報と場内実測を区別してください。",
-  "オッズは取得成功の表示ではなく実数値・組番・元取得時刻・出典で検証し、必要な値が不足すれば再取得。不能なら採算評価のみ保留し、着順別分析は継続してください。キャッシュ再利用時刻で元取得時刻を代用しないでください。",
-  "結果未参照の発走後参考分析は当該Rの発走前に保存された時点確認可能な資料に限定してください。結果や最終オッズを補足検索せず、結果既知なら事後分析担当へ引き継いでください。",
-  "各Rの設計メモにanalysisStatus、analysisTimeClass、DB_ACCESS、oddsQuality、weatherApplicability、evaluationEligibility、実質評価、参照範囲と再取得結果を記録してください。新メタは原文保存用で、現行parserの構造化保存を保証しません。",
-  "旧Web分析を現行DBの代用にせず、取得できない情報は未取得として扱ってください。",
-  "KURARI INDEXは正式採用前のため、本番予想には使用しないでください。",
-  "不足・矛盾があれば発走前にKEIRIN.JP、KDreams、netkeirin、WINTICKET、会場公式、気象庁・Open-Meteo等で用途別に再確認してください。取得元URL・対象日/R・元取得時刻（UTC/JST）・登録番号・差異・取得不能理由を記録してください。",
-  "不足項目だけを保留し、確認済みの選手・並び・適格なMonthly/EX・会場・適用可能な気象で展開分析を継続してください。推測補完・候補の水増しは禁止。重大な出走者矛盾等で分析が成立しないRは全体HOLDとしてください。",
-  "分析状態、実質評価、購入予定、データ品質、時点、正式集計適格性を分離してください。発走後・時点不明・結果既知を正式事前予想にしないでください。現行Webでは正式HOLDの両券面欄をなし、candidateCount: 0とし、適格な参考分析は本文のみ（正式集計対象外）。結果既知・適格資料なし・重大矛盾・中止では新規参考組番も生成しないでください。",
+  "必須参照順序：109（A3:G3）→97→92（A53以降・B54）→93→83→49→51→120。最新受領日・登録R数・集計期間・母数・品質状態を確認し、対象会場・級班・選手・対戦・条件に関係するMonthly／EX（26・16・17・58・100・115・116・118等の必要範囲）を実際に参照してください。対象日前の適格な過去観測のみ使用し、固定版と日次差分、受領日と集計終端を区別してください。",
+  "DB_READ_OK／DB_PARTIAL／HOLD_DB_ACCESSを区別。同期失敗だけで諦めず直接読取・範囲分割で再取得。DB_PARTIALは適格な取得済み情報で継続。HOLD_DB_ACCESSはDB依存判断・購入評価を保留し、確認済み当日情報による参考分析を継続。現行互換はC/SKIP・0点・正式HOLD両券面なし。旧DB・旧Web分析・STALE情報で代用しない。共有照会セル・数式・履歴・モデル・採否・DBの書換え禁止。",
+  "",
+  "■ 2. 当日情報・再取得・徹底分析",
+  "全選手の必須30列・登録番号（6桁文字列、先頭0保持）・競走得点・脚質・ギア・B/H/S・逃捲差マ・率と着順度数・近況・今節/前節・年間成績・同走路成績・当所5年・コメント・並びraw・欠場/変更・事前オッズを確認してください。数値の期間・分母・sourceID・数値期間ID・原文値・取得元URL・取得日時・source種別を保存。登録番号は完全一致で照合し、氏名のみや類似名で確定しない。未取得・不明・対象外・実測0を区別する。",
+  "不足・古い情報・矛盾があれば発走前に利用可能なネット検索・対象ページ確認で再取得してください。出走表・本人・欠場はKEIRIN.JP、並び・コメント・近況等はKDreams・netkeirin・WINTICKET、バンクは会場公式等を用途別に確認。再取得の成否・対象日/R・URL・元取得時刻（UTC/JST）・値・差異・取得不能理由を記録。取得できない項目のみ保留し、確認済み情報で可能な分析を続ける。未取得の創作・0埋め・unknownのofficial化は禁止。",
+  "選手能力・近況・ライン・会場・適格なMonthly/EX・適用可能な気象を中心に分析し、オッズだけで着順評価を固定しない。Monthlyの過去失敗構造・MRG最新採否と、EXの選手・対戦・会場・級班・時間帯・条件別成績を照合。本線・対抗・別線・単騎・主導権・番手・追走不安・ライン崩れ・着順別評価・頭2車の正逆・3着候補漏れ・組合せ漏れ・反対材料を確認。ガールズには男子のライン固定を強制しない。低母数・未検証・SOURCE_ONLY・HOLD・BLOCKED等の品質制限を守り、未検証ルールの自動採用・偽の確率/期待値は禁止。KURARI INDEXは研究専用。",
+  "全Rの屋内外区分を確認。weatherApplicability: INDOOR_NA / OUTDOOR / UNKNOWN。完全屋内は外部風雨の直接補正を適用せず、外気象未取得をHOLD理由にしない。屋外は原則気象庁、代替としてOpen-Meteo等の事前予報を確認し、天気・風向・風速（原単位とm/s、km/h÷3.6）・気温・降水・対象地点/時刻・発表/取得日時・予報/観測/場内実測区分を記録。気象不足・屋内外不明は当該補正のみ停止。バンク周長・みなし直線・カント等を確認し、根拠なく風向を向かい風/追い風へ変換しない。",
+  "オッズは取得成功表示でなく券種・実数値・組番・対象R・出典URL・元取得時刻を検証。oddsQuality: VERIFIED_PRE / PARTIAL_PRE / UNAVAILABLE / ASOF_UNVERIFIED。部分取得と全件取得を区別し、必要値を発走前に再取得。不能なら採算・購入評価のみ保留し、展開分析を継続。キャッシュ再利用時刻で元取得時刻を代用しない。",
+  "",
+  "■ 3. 時点・分析状態・点数・集計適格性",
+  "発走予定・締切・実発走（確認可能なら）・実際の現在JSTを確認し回答直前にも再確認。analysisTimeClass: PRE_START / POST_START_REFERENCE / RESULT_KNOWN / TIME_UNKNOWN。発走後・時点不明・結果既知を正式事前予想にしない。結果未参照の発走後参考分析は時点確認可能な発走前保存資料のみ。発走後に結果・最終オッズ・更新個票を補足検索しない。結果既知なら新規候補を作らず事後分析担当へ引き継ぐ。同日結果・未来・対象R結果を事前根拠に混入しない。取得時刻・予想作成時刻・購入確定時刻・独立時点証拠は分離し、ZはUTC、JSTは+09:00。時刻を捏造しない。",
+  "analysisStatus: COMPLETE / PARTIAL / INSUFFICIENT / CANCELLED、analysisGrade: A/B/C/未確定、evaluationEligibility: PRE_ELIGIBLE / REFERENCE_ONLY / EXCLUDED / UNVERIFIEDを分析時点・情報品質・購入予定と独立判定。互換ヘッダーのCと実質評価を区別。PRE_ELIGIBLEは既存品質・時点ゲートに適合する場合のみ。",
+  "現行Web互換：A/BUYは3連単8〜10点、B/VALUE_BUYは10〜14点、C/SKIPは購入0点。購入予定と実投票を区別。investmentYen=purchasePoints×100、candidateCountは購入候補＋影候補の重複なし実数。18点固定購入・候補水増し・欠場車番・重複・無条件増点・原則2車単の新規購入は禁止。",
+  "Cでも本線・対抗・着順別評価を行い、根拠のある参考候補は第09章の「■参考分析（購入・正式成績対象外）」に文章で分離。参考候補は固定点数未決定、4列券面行にせずpurchasePoints・investmentYen・candidateCount・shadowPoints・正式成績に含めない。通常の事前C/SKIPのみ適格な影候補を保存可。オッズ不足で採算根拠が足りない場合はC/SKIP・0点、参考候補は本文のみ。DB取得失敗・発走後・時点不明・結果既知等の現行Web正式HOLDはC/SKIP・0点、両券面欄なし、candidateCount: 0、predictionStatus: HOLDとreasonCodesを保持。DB_ACCESS: HOLD_DB_ACCESSを隠さない。結果既知・適格資料なし・重大な出走者矛盾・中止では新規参考組番も生成しない。公式中止/不成立はCANCELLED・EXCLUDED、通常予想・着順・当否・損失対象外。参考分析で既存正式原本を上書きしない。同じRを上書きする場合は参考原文を別TXTに保管。",
+  "",
+  "■ 4. 出力・Web保存互換【厳守】",
+  "対象Rを省略せず、1R＝独立したtextコードブロック1個、番号昇順。固定単Rヘッダー、7キー（date/venue/race/raceSelectGrade/purchaseDecision/purchasePoints/investmentYen）、6見出し（【出走表】【並び】【展開】【買い目】【影目】【設計メモ】）を規定順に各1回。COPY RANGEの実対象集合に一致させる。両券面欄には規定の4列形式（各01から連番）または「なし」単独のみ記載。正式見出し以外の行頭を「買い目」「影目」「影買い目」（【付きも含む）にせず、購入候補・影候補等を使う。固定キー再掲・他Rヘッダー・全R集計表・追加の独立【…】見出し・本文内コードフェンス禁止。小見出しは■。",
+  "各Rに全車の必須30列・近況等の数値証拠・展開・気象・DB_ACCESS・実参照シート/範囲/条件/数値/期間/母数/品質/利用または不使用理由・source名/URL/種類/取得日時・再取得記録・未確認事項・purchaseFinalizedAt・oddsSourceTime・predictionCreatedJST・PRED_ASOF_STATUS・predictionStatus・reasonCodes・analysisStatus・analysisTimeClass・analysisGrade・oddsQuality・weatherApplicability・evaluationEligibilityを保存。新メタは原文保存用で現行parserの構造化保存を保証しない。",
+  "projectRuleVersion: v1.2",
+  "INDEX: RESEARCH_ONLY_NOT_USED",
+  "",
+  "■ 5. 最終品質監査【必須】",
+  "回答直前に発走時点を再確認し、P01～P22およびP22a～eを全Rに実施。完成本文をNFKC正規化・改行統一・各行trim後に検査し、禁止行頭・見出し・固定キー・連番・点数・金額・候補数・重複・対象R数・正式HOLD空券面・参考分析の混入なしを照合。可能ならコードで検査し提出前に修正。実行していない検査をPASSとせず、静的検査・実parser・Web実保存・TXT/TSV抽出を区別する。",
+  "情報不足・DB取得失敗・発走済みRも省略せず可能な分析を継続し、分析状態と現行Web互換の正式HOLDを区別する。保存エラーの再掲は元の内容・候補・判断・時刻・出典を保持し形式のみ修正。事後の正式予想生成・原本の遡及変更は禁止。",
+  "確認質問・前置き・総括は不要です。予想本体の独立したtextコードブロックのみ出力してください。",
 ].join("\n");
 
 export const buildPredictionExportText = ({
@@ -4398,7 +4414,7 @@ export const buildPredictionExportText = ({
     const sourceLabel = getPredictionOperationLabel(venue, exportRace) || operationLabel;
     const reason = getPredictionOperationReason(venue, exportRace);
     return [
-      ...(includePastAnalysisReference ? [PAST_ANALYSIS_REFERENCE_TEXT, ""] : []),
+      ...(includePastAnalysisReference ? [PAST_ANALYSIS_REFERENCE_TEXT, "", buildKeirinPredictionOutputFormatContract({ date, venue: venue.venue, targetRaceNumbers: [exportRace.raceNo] }), ""] : []),
       exSourceContractText,
       "",
       "[A. レース基本情報]",
@@ -4432,7 +4448,7 @@ export const buildPredictionExportText = ({
   void memo;
 
   return [
-    ...(includePastAnalysisReference ? [PAST_ANALYSIS_REFERENCE_TEXT, ""] : []),
+    ...(includePastAnalysisReference ? [PAST_ANALYSIS_REFERENCE_TEXT, "", buildKeirinPredictionOutputFormatContract({ date, venue: venue.venue, targetRaceNumbers: [exportRace.raceNo] }), ""] : []),
     exSourceContractText,
     "",
     "[A. レース基本情報]",
@@ -9414,12 +9430,12 @@ export const buildPredictionBatchExportText = ({
 
 
     const commonRequest = [
+PAST_ANALYSIS_REFERENCE_TEXT,
+"",
 "====================",
 "【まとめ予想依頼】",
 `${selectedPredictionMaterialVenue.venue}競輪場${selectedVenueGradeLabel}、${predictionFeed.date}、対象R: ${startR}R〜${endR}Rを、当日情報に基づく可変点数ルールでまとめて予想してください。`,
 "====================",
-"",
-PAST_ANALYSIS_REFERENCE_TEXT,
 "",
 buildKeirinPredictionOutputFormatContract({
         date: predictionFeed.date,
