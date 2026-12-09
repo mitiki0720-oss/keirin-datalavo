@@ -10,13 +10,13 @@ const object = (value: unknown): Record<string, unknown> | null =>
 const str = (value: unknown) => typeof value === "string" ? value : "";
 const instant = (value: unknown) => {
   const s = str(value);
-  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(s) ? Date.parse(s) : NaN;
+  return /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(s) && validDate(s.slice(0,10)) ? Date.parse(s) : NaN;
 };
 const day = (ms: number) => Number.isFinite(ms) ? new Date(ms + 9 * 3600000).toISOString().slice(0, 10) : "";
 const validDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(s)) && new Date(Date.parse(s)).toISOString().slice(0,10) === s;
 const venueKey = (v: unknown) => str(v).normalize("NFKC").replace(/競輪場|競輪|\s/gu, "");
 const sameArray = (a: unknown, b: unknown[]) => Array.isArray(a) && a.length === b.length && a.every((x,i) => x === b[i]);
-const identity = (slot: Record<string, unknown>) => JSON.stringify([str(slot.date),venueKey(slot.venue),slot.raceNumber]);
+const identity = (slot: Record<string, unknown>) => JSON.stringify([str(slot.date),venueKey(slot.venue),Number(slot.raceNumber)]);
 const evidenceKeys = ["source","sourceUrl","sourceFetchedAt","scheduledStartJst","deadlineJst","checkedAt","actualStart","actualSaleStatus","independentSeal","rosterMatched","oddsSnapshotMatched","dbDeclarationOnly","scope","finalWithdrawalStatus"];
 export function validateLocalPaperSaveEvidence(value: unknown, date: string, savedAt: unknown, exportedAt: string) {
   const e = object(value);
@@ -62,7 +62,8 @@ export function buildLocalPaperPlanSidecar(feed: KeirinPredictionExportFeed, inp
       reject("RACE_IDENTITY_INVALID"); return [];
     }
     const matches = feed.venues.flatMap(v => v.races.flatMap((r,i) => v.raceIds?.[i] === rid ? [{v,r}] : []));
-    const match = matches.length === 1 ? matches[0] : null;
+    const identityMatches = feed.venues.flatMap(v => v.races.filter(r => v.venueCode === rid.slice(0,2) && r.raceNo === raceNumber));
+    const match = matches.length === 1 && identityMatches.length === 1 ? matches[0] : null;
     const eventDate = rid.slice(2,6)+"-"+rid.slice(6,8)+"-"+rid.slice(8,10);
     if (!match || match.r.raceNo !== raceNumber || venueKey(match.v.venue) !== venueKey(venue) ||
         match.v.venueCode !== rid.slice(0,2) || !validDate(eventDate) ||
