@@ -5,6 +5,7 @@ import {
   classifyOddsPage,
   createOddsAcquisition,
   hasConflictingTrifectaPrices,
+  retainPreRaceOddsSnapshot,
   reusableVerifiedOdds,
   validateKdreamsRaceLink,
   validateTrifectaOdds,
@@ -132,3 +133,41 @@ for (const [phase, targeted, outside] of [["day", 37, 45], ["night", 24, 58], ["
   assert.equal(states.filter((item) => item.httpAttempted).length, 0);
 }
 console.log("PASS: odds status, identity, cache evidence, bounded retry, and synthetic phase-count fixtures");
+
+/* v1.2: independently retained pre-start evidence; latest/result odds remain separate. */
+const snapshotUrl = "https://keirin.kdreams.jp/ogaki/racedetail/4420261021030005/?pageType=odds&kakeshikiType=3rentan";
+const snapshotContext = { ...base, riderCars: cars, startTime: "10:30", reusedAt: "2026-10-23T03:00:00.000Z" };
+const makeObserved = (at, url = snapshotUrl, items = odds) => ({
+  oddsAcquisition: createOddsAcquisition({ ...base, status: "odds-verified", httpAttempted: true, requestedAt: at, fetchedAt: at, sourceUrl: url }),
+  oddsObservation: { ...base, fetchedAt: at, sourceUrl: url },
+  oddsTrifecta: items,
+});
+const pre = makeObserved(fetchedAt);
+const savedPre = retainPreRaceOddsSnapshot(null, pre, snapshotContext);
+assert.equal(savedPre.oddsObservation.fetchedAt, fetchedAt);
+assert.equal(savedPre.oddsObservation.sourceUrl, snapshotUrl);
+assert.equal(savedPre.oddsAcquisition.requestedAt, fetchedAt);
+assert.equal(savedPre.reusedAt, null);
+const resultOdds = makeObserved("2026-10-23T02:00:00.000Z", snapshotUrl, [{ ...odds[0], odds: 999.9 }]);
+const retainedPre = retainPreRaceOddsSnapshot({ preRaceOddsSnapshot: savedPre }, resultOdds, snapshotContext);
+assert.equal(retainedPre.oddsObservation.fetchedAt, fetchedAt);
+assert.deepEqual(retainedPre.oddsTrifecta, odds);
+assert.equal(retainedPre.reusedAt, snapshotContext.reusedAt);
+assert.equal(resultOdds.oddsTrifecta[0].odds, 999.9);
+assert.equal(savedPre.reusedAt, null);
+for (const invalid of [
+  makeObserved("2026-10-23T01:30:00.000Z"),
+  makeObserved("2026-10-23T01:31:00.000Z"),
+  makeObserved(fetchedAt, ""),
+  makeObserved(fetchedAt, snapshotUrl.replace("0005/", "0006/")),
+  makeObserved(fetchedAt, snapshotUrl, [odds[0], odds[0]]),
+  makeObserved("2026-10-22T14:59:59.000Z"),
+]) assert.equal(retainPreRaceOddsSnapshot(null, invalid, snapshotContext), null);
+assert.equal(retainPreRaceOddsSnapshot(null, pre, { ...snapshotContext, startTime: "" }), null);
+assert.equal(retainPreRaceOddsSnapshot(null, pre, { ...snapshotContext, venueCode: "45" }), null);
+assert.equal(retainPreRaceOddsSnapshot(null, pre, { ...snapshotContext, riderCars: [1, 2, 2] }), null);
+const laterPre = makeObserved("2026-10-23T01:15:00.000Z");
+assert.equal(retainPreRaceOddsSnapshot({ preRaceOddsSnapshot: savedPre }, laterPre, snapshotContext).oddsObservation.fetchedAt, laterPre.oddsObservation.fetchedAt);
+assert.equal(retainPreRaceOddsSnapshot({ preRaceOddsSnapshot: savedPre }, null, { ...snapshotContext, date: "2026-10-24" }), null);
+assert.equal(createOddsAcquisition({ ...base, status: "outside-phase", sourceUrl: snapshotUrl }).sourceUrl, undefined);
+console.log("PASS: independent pre-start odds snapshot, observed URL, original clock and post-start refresh isolation");
