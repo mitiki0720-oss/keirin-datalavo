@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildReviewOfficialResultsFeed } from "../lib/reviewOfficialResults";
+import { resolvePhysicalBank } from "../lib/physicalBankMaster";
 import { attachOfficialConflictHolds, isOfficialResultOnHold, withOfficialResultHold, conflictSummary, OFFICIAL_CONFLICT_HOLD_LABEL } from "../lib/officialResultConflict.mjs";
 import type { OfficialResultConflictSummary } from "../lib/officialResultConflict.mjs";
 import {
@@ -2730,6 +2731,10 @@ export default function ReviewPage() {
             hasReviewWeatherActual(reviewWeatherActualMap[key]);
 
           if (alreadyHasWeather) return null;
+          // Only auto-fill outdoor model weather when the actual venue identity is resolved.
+          const feedVenue = selectedFeed?.date === race.date ? selectedFeed.venues.find(item => normalizeVenueName(item.venue) === normalizeVenueName(race.venue)) : undefined;
+          if (!feedVenue || resolvePhysicalBank(feedVenue, race.date).weatherApplicability !== "OUTDOOR") return null;
+          if (!race.feedRace?.time) return null;
 
           return {
             key,
@@ -2792,7 +2797,7 @@ export default function ReviewPage() {
     return () => {
       cancelled = true;
     };
-  }, [reviewWeatherActualMap, venueGroups]);
+  }, [reviewWeatherActualMap, venueGroups, selectedFeed]);
 
   const filteredVenueGroups = useMemo(() => {
     const venueNeedle = venueQuery.trim();
