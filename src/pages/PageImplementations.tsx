@@ -9700,6 +9700,7 @@ export function PredictionPage() {
   const [predictionSlotStatus, setPredictionSlotStatus] = useState("");
   const draftOperationalDateRef = useRef(getJstOperationalDate());
   const draftStateRef = useRef({ raceKey: "", text: "", savedText: "" });
+  const predictionDraftEditRaceKeyRef = useRef<string | null>(null);
   const [predictionExportStatus, setPredictionExportStatus] = useState("");
   const [paperPlanExportStatus, setPaperPlanExportStatus] = useState("");
   const [publishedPredictionDates, setPublishedPredictionDates] = useState<string[]>([]);
@@ -10520,6 +10521,8 @@ const resolvedPredictionSourceText = useMemo(
 
   useEffect(() => {
     const savedText = selectedPredictionSlotLookup.record?.predictionText ?? "";
+    if (predictionDraftEditRaceKeyRef.current === selectedPredictionSlotRaceKey) return;
+    predictionDraftEditRaceKeyRef.current = null;
     const { text, raceKey } = draftStateRef.current;
     try {
       if (raceKey === selectedPredictionSlotRaceKey && text.trim()
@@ -11195,8 +11198,15 @@ selectedWeatherFallbackText
   const handlePredictionSlotClear = () => {
     if (predictionSlotDraft.trim() && predictionSlotDraft !== (selectedSavedPredictionSlot?.predictionText ?? "")
       && !window.confirm("未保存の貼付原文をクリアしますか？ 必要なら先に原文TXTを保管してください。")) return;
-    discardPredictionDraftBackup();
+    predictionDraftEditRaceKeyRef.current = selectedPredictionSlotRaceKey;
+    try {
+      const raw = window.sessionStorage.getItem(PREDICTION_SLOT_DRAFT_SESSION_KEY);
+      const backup: unknown = raw ? JSON.parse(raw) : null;
+      if (backup && typeof backup === "object" && "raceKey" in backup
+        && backup.raceKey === selectedPredictionSlotRaceKey) discardPredictionDraftBackup();
+    } catch { /* Do not remove an unreadable or unrelated draft backup. */ }
     draftOperationalDateRef.current = getJstOperationalDate();
+    draftStateRef.current = { raceKey: selectedPredictionSlotRaceKey, text: "", savedText: selectedSavedPredictionSlot?.predictionText ?? "" };
     setPredictionSlotDraft("");
     setPredictionSlotStatus("貼付欄のみクリアしました。正式原本・成績は変更していません");
   };
@@ -11734,6 +11744,7 @@ selectedWeatherFallbackText
                     <textarea
                       value={predictionSlotDraft}
                       onChange={(event) => {
+                        predictionDraftEditRaceKeyRef.current = selectedPredictionSlotRaceKey;
                         if (!predictionSlotDraft.trim() || !event.target.value.trim()) {
                           draftOperationalDateRef.current = getJstOperationalDate();
                         }
