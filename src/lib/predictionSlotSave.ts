@@ -1,7 +1,6 @@
 import { isKeirinPredictionHeld } from "./keirinPredictionCanonicalFormat";
-
-export const PREDICTION_SLOT_STORAGE_KEY = "kurari-data-labo-prediction-slots";
-export const PREDICTION_RESULT_STORAGE_KEY = "kurari-data-labo-prediction-results";
+import { predictionRetentionBlocked, PREDICTION_SLOT_STORAGE_KEY, PREDICTION_RESULT_STORAGE_KEY } from "./predictionRetention";
+export { PREDICTION_SLOT_STORAGE_KEY, PREDICTION_RESULT_STORAGE_KEY };
 
 type RaceIdentity = { date?: string; venue?: string; raceNumber?: number };
 type ResultRecord = RaceIdentity & { hitStatus?: string; investment?: number; payout?: number };
@@ -24,6 +23,7 @@ function identity(record?: RaceIdentity | null) {
 }
 
 export function readPredictionSaveGuards(storage: Pick<Storage, "getItem">) {
+  if (predictionRetentionBlocked(storage)) throw new Error("Prediction retention recovery pending");
   const slots = readMap<SaveSlot>(storage.getItem(PREDICTION_SLOT_STORAGE_KEY));
   const pending = new Set<string>();
   const pendingIdentities = new Set<string>();
@@ -104,6 +104,7 @@ export function writePredictionSlotAndResult<S extends SaveSlot, R extends RaceI
   updateResult: (current: R | undefined) => R | undefined,
 ): PredictionWriteOutcome {
   try {
+    if (predictionRetentionBlocked(storage)) return "blocked";
     const slotsRaw = storage.getItem(PREDICTION_SLOT_STORAGE_KEY);
     const resultsRaw = storage.getItem(PREDICTION_RESULT_STORAGE_KEY);
     const slots = readMap<S>(slotsRaw);

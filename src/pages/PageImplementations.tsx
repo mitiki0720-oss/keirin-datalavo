@@ -33,6 +33,12 @@ import {
   type PredictionSlotSaveState,
 } from "../lib/predictionSlotSave";
 import {
+  applyPredictionStorageDelta, getJstOperationalDate, nextJstRetentionBoundary,
+  predictionRetentionBlocked, predictionRetentionEnabled, PREDICTION_RETENTION_ENABLED, PREDICTION_RETENTION_EVENT, PREDICTION_RETENTION_JOURNAL,
+  runPredictionRetention, withPredictionWriteLock,
+} from "../lib/predictionRetention";
+import { PredictionRetentionPanel } from "./PredictionRetentionPanel";
+import {
   buildPredictionGptMaterialSourceContract,
   type PredictionRegistrationIdentityCandidate,
 } from "../lib/predictionGptSourceContract";
@@ -152,40 +158,12 @@ const getJstDateTimeParts = (base: Date = new Date()) => {
   };
 };
 
-const shiftIsoDateByDays = (isoDate: string, days: number) => {
-  const base = new Date(`${isoDate}T00:00:00Z`);
-  if (Number.isNaN(base.getTime())) return isoDate;
-  base.setUTCDate(base.getUTCDate() + days);
-  return base.toISOString().slice(0, 10);
-};
-
 export const getJstNowDate = () => {
   const parts = getJstDateTimeParts();
   return new Date(`${parts.isoDate}T${parts.hour}:${parts.minute}:${parts.second}+09:00`);
 };
 
-export const getNextJstSixAMFromSavedAt = (savedAt?: string) => {
-  if (!savedAt) return undefined;
-
-  const base = new Date(savedAt);
-  if (Number.isNaN(base.getTime())) return undefined;
-
-  const parts = getJstDateTimeParts(base);
-  const expireIsoDate = Number(parts.hour) < 6 ? parts.isoDate : shiftIsoDateByDays(parts.isoDate, 1);
-
-  return new Date(`${expireIsoDate}T06:00:00+09:00`);
-};
-
-export const isExpiredByJstSixAM = (savedAt?: string) => {
-  const expireAt = getNextJstSixAMFromSavedAt(savedAt);
-  if (!expireAt) return false;
-  return getJstNowDate().getTime() >= expireAt.getTime();
-};
-
-export const getJstOperationalDate = (base: Date = new Date()) => {
-  const parts = getJstDateTimeParts(base);
-  return Number(parts.hour) >= 6 ? parts.isoDate : shiftIsoDateByDays(parts.isoDate, -1);
-};
+export { getJstOperationalDate };
 
 export const getPredictionReviewKeepFromDate = () => {
   return getJstOperationalDate();
@@ -1115,23 +1093,6 @@ const knownPredictionSlotDate = (key: string, value: unknown): string | null => 
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : null;
 };
 
-export const prunePredictionSlotsMap = (map: PredictionSlotMap, activeDate = getJstOperationalDate()) => {
-  let changed = false;
-
-  const records = Object.entries(map).reduce<PredictionSlotMap>((accumulator, [key, value]) => {
-    const date = knownPredictionSlotDate(key, value);
-    if (value?.saveState !== "pending" && date !== null && date < activeDate) {
-      changed = true;
-      return accumulator;
-    }
-
-    accumulator[key] = value;
-    return accumulator;
-  }, {});
-
-  return { records, changed };
-};
-
 export const prunePredictionResultsMap = (map: PredictionResultMap) => {
   let changed = false;
 
@@ -1156,21 +1117,13 @@ export const loadStoredPredictionSlots = (): PredictionSlotMap => {
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const { records, changed } = prunePredictionSlotsMap(parsed as PredictionSlotMap);
-    if (changed) {
-      try {
-        window.localStorage.setItem(PREDICTION_SLOT_STORAGE_KEY, JSON.stringify(records));
-      } catch (error) {
-        console.error("[PredictionSlotStorage] cleanup failed; stored data is unchanged", error);
-      }
-    }
-    return visiblePredictionRecords(records, window.localStorage);
+    return visiblePredictionRecords(parsed as PredictionSlotMap, window.localStorage);
   } catch {
     return {};
   }
 };
 
-export const saveStoredPredictionSlots = (map: PredictionSlotMap): boolean => {
+export const saveStoredPredictionSlots = (map: PredictionSlotMap, before?: PredictionSlotMap): boolean => {
   if (typeof window === "undefined") return false;
   try {
     const activeDate = getJstOperationalDate();
@@ -1178,13 +1131,18 @@ export const saveStoredPredictionSlots = (map: PredictionSlotMap): boolean => {
     const current: unknown = raw === null ? {} : JSON.parse(raw);
     if (!current || typeof current !== "object" || Array.isArray(current)) return false;
     const guards = readPredictionSaveGuards(window.localStorage);
+    if (before) {
+      const next = applyPredictionStorageDelta(current as PredictionSlotMap, loadStoredPredictionSlots(), before, map, activeDate);
+      if (!next) return false;
+      window.localStorage.setItem(PREDICTION_SLOT_STORAGE_KEY, JSON.stringify(next));
+      return true;
+    }
     const protectedEntries = Object.fromEntries(Object.entries(current).filter(([key, value]) => {
       const date = knownPredictionSlotDate(key, value);
-      return date === null || date > activeDate || guards.isBlocked(key, value as PredictionSlotRecord)
+      return date === null || date !== activeDate || guards.isBlocked(key, value as PredictionSlotRecord)
         || guards.isSuperseded(key, value as PredictionSlotRecord);
     }));
-    const { records } = prunePredictionSlotsMap(map, activeDate);
-    window.localStorage.setItem(PREDICTION_SLOT_STORAGE_KEY, JSON.stringify({ ...records, ...protectedEntries }));
+    window.localStorage.setItem(PREDICTION_SLOT_STORAGE_KEY, JSON.stringify({ ...current, ...map, ...protectedEntries }));
     return true;
   } catch (error) {
     console.error("[PredictionSlotStorage] save failed", error);
@@ -1198,35 +1156,46 @@ const startPredictionSlotRollover = () => {
   let timer: number | undefined;
   const refresh = (notify = false) => {
     const nextDate = getJstOperationalDate();
-    const before = window.localStorage.getItem(PREDICTION_SLOT_STORAGE_KEY);
-    loadStoredPredictionSlots();
-    const changed = before !== window.localStorage.getItem(PREDICTION_SLOT_STORAGE_KEY);
-    if (notify || changed || nextDate !== activeDate) {
+    if (notify || nextDate !== activeDate) {
       window.dispatchEvent(new Event("kurari:prediction-slots-updated"));
     }
     activeDate = nextDate;
   };
+  const retire = () => {
+    try {
+      if (!navigator.locks?.request || (!predictionRetentionEnabled(window.localStorage) && !predictionRetentionBlocked(window.localStorage))) return;
+      void withPredictionWriteLock(() => predictionRetentionEnabled(window.localStorage) || predictionRetentionBlocked(window.localStorage)
+        ? runPredictionRetention(window.localStorage)
+        : 0)
+        .then(count => {
+          if (count) window.dispatchEvent(new Event(PREDICTION_RETENTION_EVENT));
+        })
+        .catch(() => window.dispatchEvent(new Event(PREDICTION_RETENTION_EVENT)));
+    } catch { /* An unavailable storage must not start deletion. */ }
+  };
   const schedule = () => {
     if (timer !== undefined) window.clearTimeout(timer);
-    const parts = getJstDateTimeParts();
-    const day = Number(parts.hour) < 6 ? parts.isoDate : shiftIsoDateByDays(parts.isoDate, 1);
-    const boundary = Date.parse(`${day}T06:00:00+09:00`);
+    const boundary = nextJstRetentionBoundary();
     timer = window.setTimeout(() => {
       refresh(true);
+      retire();
       schedule();
     }, Math.max(1, Math.min(2_147_483_647, boundary - Date.now())));
   };
-  const onResume = () => { refresh(true); schedule(); };
+  const onResume = () => { refresh(true); retire(); schedule(); };
   refresh();
   schedule();
+  retire();
   window.addEventListener("focus", onResume);
   window.addEventListener("pageshow", onResume);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") onResume();
   });
   window.addEventListener("storage", (event) => {
-    if (!event.key || event.key === PREDICTION_SLOT_STORAGE_KEY) refresh(true);
+    if (!event.key || [PREDICTION_SLOT_STORAGE_KEY, PREDICTION_RESULT_STORAGE_KEY, PREDICTION_RETENTION_JOURNAL].includes(event.key)) refresh(true);
+    if (event.key === PREDICTION_RETENTION_ENABLED) retire();
   });
+  window.addEventListener(PREDICTION_RETENTION_EVENT, () => refresh(true));
 };
 
 startPredictionSlotRollover();
@@ -1319,7 +1288,7 @@ if (missingInvestmentCount > 0 || missingPayoutCount > 0) {
   }
 };
 
-export const saveStoredPredictionResults = (map: PredictionResultMap): boolean => {
+export const saveStoredPredictionResults = (map: PredictionResultMap, before?: PredictionResultMap): boolean => {
   if (typeof window === "undefined") return false;
   try {
     const { records } = prunePredictionResultsMap(map);
@@ -1327,10 +1296,24 @@ export const saveStoredPredictionResults = (map: PredictionResultMap): boolean =
     const raw = window.localStorage.getItem(PREDICTION_RESULT_STORAGE_KEY);
     const existing = raw ? JSON.parse(raw) as PredictionResultMap : {};
     if (!existing || typeof existing !== "object" || Array.isArray(existing)) return false;
-    const protectedResults = Object.fromEntries(Object.entries(existing).filter(([key, value]) =>
-      guards.isBlocked(key, value) || guards.isSuperseded(key, value) || guards.isHeld(key, value)));
+    if (before) {
+      const next = applyPredictionStorageDelta(existing,loadStoredPredictionResults(),before,map,getJstOperationalDate());
+      if (!next) return false;
+      window.localStorage.setItem(PREDICTION_RESULT_STORAGE_KEY,JSON.stringify(next));
+      return true;
+    }
+    const protectedResults = Object.fromEntries(Object.entries(existing).filter(([key, value]) => {
+      const dated = value && typeof value === "object" && value.raceKey === key
+        && typeof value.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.date)
+        && Number.isFinite(Date.parse(value.date))
+        && new Date(value.date).toISOString().slice(0, 10) === value.date
+        && typeof value.venue === "string" && value.venue.trim() !== ""
+        && Number.isInteger(value.raceNumber) && value.raceNumber >= 1 && value.raceNumber <= 12;
+      return !dated || value.date !== getJstOperationalDate()
+        || guards.isBlocked(key, value) || guards.isSuperseded(key, value) || guards.isHeld(key, value);
+    }));
     window.localStorage.setItem(PREDICTION_RESULT_STORAGE_KEY, JSON.stringify({
-      ...visiblePredictionResults(records, window.localStorage), ...protectedResults,
+      ...existing, ...visiblePredictionResults(records, window.localStorage), ...protectedResults,
     }));
     return true;
   } catch (error) {
@@ -9632,6 +9615,7 @@ export function PredictionPage() {
         setPredictionSlotStatus("営業日が切り替わりました。未保存の予想を保持しています。内容を確認してください");
       }
       setSavedPredictionSlots(loadStoredPredictionSlots());
+      setSavedPredictionResults(loadStoredPredictionResults());
     };
     window.addEventListener("kurari:prediction-slots-updated", refresh);
     return () => window.removeEventListener("kurari:prediction-slots-updated", refresh);
@@ -9984,8 +9968,9 @@ useEffect(() => {
     missingPredictionTextCount,
   });
 }
-saveStoredPredictionResults(nextMap);
-setSavedPredictionResults(nextMap);
+    void withPredictionWriteLock(() => saveStoredPredictionResults(nextMap,savedPredictionResults))
+      .then(saved => { if (saved) setSavedPredictionResults(loadStoredPredictionResults()); })
+      .catch(() => { /* Retention recovery can temporarily block writes. */ });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [predictionFeed, savedPredictionSlots]);
 
@@ -9995,7 +9980,7 @@ setSavedPredictionResults(nextMap);
 
     let slotMigrationCount = 0;
     let resultMigrationCount = 0;
-    let nextSlots = prunePredictionSlotsMap(savedPredictionSlots).records;
+    let nextSlots = savedPredictionSlots;
     let nextResults = prunePredictionResultsMap(savedPredictionResults).records;
 
     for (const venue of predictionFeed.venues) {
@@ -10030,13 +10015,11 @@ if (!nextSlots[currentKey] && nextSlots[legacyKey]) {
       }
     }
 
-    if (slotMigrationCount > 0) {
-      saveStoredPredictionSlots(nextSlots);
-      setSavedPredictionSlots(nextSlots);
-    }
-    if (resultMigrationCount > 0) {
-      saveStoredPredictionResults(nextResults);
-      setSavedPredictionResults(nextResults);
+    if (slotMigrationCount > 0 || resultMigrationCount > 0) {
+      void withPredictionWriteLock(() => {
+        if (slotMigrationCount && saveStoredPredictionSlots(nextSlots,savedPredictionSlots)) setSavedPredictionSlots(loadStoredPredictionSlots());
+        if (resultMigrationCount && saveStoredPredictionResults(nextResults,savedPredictionResults)) setSavedPredictionResults(loadStoredPredictionResults());
+      }).catch(() => { /* Keep the original values when storage is unavailable. */ });
     }
     if (slotMigrationCount > 0 || resultMigrationCount > 0) {
   if (ENABLE_PREDICTION_DEBUG_LOGS) {
@@ -10492,13 +10475,9 @@ if (current.weatherActual) return;
       [selectedPredictionSlotRaceKey]: updated,
     };
 
-    const resultSaved = saveStoredPredictionResults(next);
-    if (!resultSaved) {
-      console.warn("[PredictionPage] failed to persist weatherActual");
-      return;
-    }
-
-    setSavedPredictionResults(next);
+    void withPredictionWriteLock(() => saveStoredPredictionResults(next,savedPredictionResults))
+      .then(saved => { if (saved) setSavedPredictionResults(loadStoredPredictionResults()); })
+      .catch(() => { /* Optional weather data must not block original preservation. */ });
   }, [
     savedPredictionResults,
     selectedPredictionSlotRaceKey,
@@ -10946,6 +10925,10 @@ selectedWeatherFallbackText
   };
 
   const handleDailyPredictionExport = () => {
+    if (predictionRetentionBlocked(window.localStorage)) {
+      setPredictionExportStatus("保存データの整理が未完了のため書き出していません");
+      return;
+    }
     if (!predictionFeed) {
       setPredictionExportStatus("当日データを読み込み中です");
       return;
@@ -10955,7 +10938,7 @@ selectedWeatherFallbackText
     setPredictionExportStatus("ダウンロード済み / PC側取込待ち");
   };
 
-  const handlePredictionSlotSave = () => {
+  const handlePredictionSlotSave = async () => {
     if (!predictionFeed || !selectedVenue || !selectedRace || !selectedPredictionSlotRaceKey) return;
     const activeDate = getJstOperationalDate();
     if (draftOperationalDateRef.current !== activeDate || predictionFeed.date !== activeDate) {
@@ -10968,7 +10951,9 @@ selectedWeatherFallbackText
     }
 
     try {
-      const outcome = saveValidatedPredictionSlot(window.localStorage, {
+      const outcome = await withPredictionWriteLock(() => {
+        if (getJstOperationalDate() !== activeDate) return {status:"blocked"} as const;
+        return saveValidatedPredictionSlot(window.localStorage, {
         raceKey: selectedPredictionSlotRaceKey,
         raceId: selectedVenue.raceIds?.[selectedRace.raceNo - 1] ?? "",
         venue: selectedVenue.venue,
@@ -10976,6 +10961,7 @@ selectedWeatherFallbackText
         raceNumber: selectedRace.raceNo,
         predictionText: predictionSlotDraft,
         savedAt: new Date().toISOString(),
+        });
       });
       if (outcome.status === "invalid") {
         setPredictionSlotStatus(outcome.errors.includes("selected-race-mismatch")
@@ -11004,7 +10990,7 @@ selectedWeatherFallbackText
     }
   };
 
-  const handlePredictionSlotClear = () => {
+  const handlePredictionSlotClear = async () => {
     if (!selectedPredictionSlotRaceKey) return;
     try {
       const guards = readPredictionSaveGuards(window.localStorage);
@@ -11016,14 +11002,14 @@ selectedWeatherFallbackText
       setPredictionSlotStatus("保存状態を確認できないため削除していません");
       return;
     }
-    const next = { ...prunePredictionSlotsMap(savedPredictionSlots).records };
+    const next = { ...savedPredictionSlots };
     delete next[selectedPredictionSlotRaceKey];
-    const slotSaved = saveStoredPredictionSlots(next);
+    const slotSaved = await withPredictionWriteLock(() => saveStoredPredictionSlots(next,savedPredictionSlots)).catch(()=>false);
     if (!slotSaved) {
       setPredictionSlotStatus("保存できませんでした。ブラウザ保存容量の可能性があります");
       return;
     }
-    setSavedPredictionSlots(next);
+    setSavedPredictionSlots(loadStoredPredictionSlots());
     discardPredictionDraftBackup();
     draftOperationalDateRef.current = getJstOperationalDate();
     setPredictionSlotDraft("");
@@ -11432,6 +11418,7 @@ selectedWeatherFallbackText
                       : "当日の保存済み予想がありません"}
                   </div>
                 </div>
+                <PredictionRetentionPanel />
               </article>
 
               {false && (<article style={{ borderRadius: "34px", border: "1px solid #e7dcf4", background: "linear-gradient(180deg, rgba(255,255,255,0.99) 0%, rgba(252,248,255,0.98) 56%, rgba(246,249,255,0.98) 100%)", boxShadow: "0 24px 52px rgba(15, 23, 42, 0.06)", padding: isPredictionCompactLayout ? "22px" : "28px" }}>

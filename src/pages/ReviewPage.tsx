@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { buildReviewOfficialResultsFeed } from "../lib/reviewOfficialResults";
 import { attachOfficialConflictHolds, isOfficialResultOnHold, withOfficialResultHold, conflictSummary, OFFICIAL_CONFLICT_HOLD_LABEL } from "../lib/officialResultConflict.mjs";
 import type { OfficialResultConflictSummary } from "../lib/officialResultConflict.mjs";
@@ -28,6 +28,7 @@ import {
 } from "../lib/reviewPerformanceMetrics";
 import { buildReviewRaceSourceUnion } from "../lib/reviewRaceSourceUnion";
 import { visiblePredictionRecords, type PredictionSlotSaveState } from "../lib/predictionSlotSave";
+import { getJstOperationalDate, PREDICTION_RETENTION_EVENT } from "../lib/predictionRetention";
 type PredictionSlotRecord = {
   saveState?: PredictionSlotSaveState;
   raceKey: string;
@@ -443,42 +444,11 @@ const venueColorMap: Record<string, { border: string; chip: string; text: string
   函館: { border: "#d4e6ff", chip: "rgba(110, 165, 255, 0.12)", text: "#376cc3", accent: "#3b82f6" },
 };
 
-const REVIEW_JST_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("sv-SE", {
-  timeZone: "Asia/Tokyo",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hour12: false,
-});
-
-function getReviewJstDateTimeParts(base: Date = new Date()) {
-  const parts = REVIEW_JST_DATE_TIME_FORMATTER.formatToParts(base);
-  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "00";
-
-  return {
-    year: get("year"),
-    month: get("month"),
-    day: get("day"),
-    hour: get("hour"),
-    minute: get("minute"),
-    second: get("second"),
-    isoDate: `${get("year")}-${get("month")}-${get("day")}`,
-  };
-}
-
 function shiftReviewIsoDateByDays(isoDate: string, days: number) {
   const base = new Date(`${isoDate}T00:00:00Z`);
   if (Number.isNaN(base.getTime())) return isoDate;
   base.setUTCDate(base.getUTCDate() + days);
   return base.toISOString().slice(0, 10);
-}
-
-function getJstOperationalDate(base: Date = new Date()) {
-  const parts = getReviewJstDateTimeParts(base);
-  return Number(parts.hour) >= 6 ? parts.isoDate : shiftReviewIsoDateByDays(parts.isoDate, -1);
 }
 
 function formatDateLabel(iso: string) {
@@ -2535,6 +2505,7 @@ export default function ReviewPage() {
   const [selectedVenueName, setSelectedVenueName] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
   const [selectedDate, setSelectedDate] = useState(operationalToday);
+  const operationalDayRef = useRef(operationalToday);
   const isTodaySelected = selectedDate === operationalToday;
   const isYesterdaySelected = selectedDate === yesterdayReviewDate;
   const selectedFeed = isTodaySelected && todayFeed?.date === selectedDate
@@ -2561,13 +2532,23 @@ export default function ReviewPage() {
     setRaceResultSnapshotMap(loadReviewRaceResultSnapshots());
 
     const handleStorage = () => {
+  const previousDay = operationalDayRef.current;
+  const currentDay = getJstOperationalDate();
+  operationalDayRef.current = currentDay;
+  if (previousDay !== currentDay) setSelectedDate(date => date === previousDay ? currentDay : date);
   setLocalSlotMap(loadPredictionSlots());
   setResultMap(loadPredictionResults());
   setRaceResultSnapshotMap(loadReviewRaceResultSnapshots());
 };
 
     window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
+    window.addEventListener("kurari:prediction-slots-updated", handleStorage);
+    window.addEventListener(PREDICTION_RETENTION_EVENT,handleStorage);
+    return () => {
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("kurari:prediction-slots-updated", handleStorage);
+      window.removeEventListener(PREDICTION_RETENTION_EVENT,handleStorage);
+    };
   }, []);
 
   useEffect(() => {
@@ -3157,7 +3138,7 @@ export default function ReviewPage() {
                   </h1>
                   <div style={{ marginBottom: "10px", fontSize: "14px", fontWeight: 900, color: "#6f52b2" }}>
                     対象日: {selectedDate.replaceAll("-", "/")}
-                    <span style={{ marginLeft: "8px", fontSize: "11px", fontWeight: 700, color: "#8b8495" }}>JST 6:00切替</span>
+                    <span style={{ marginLeft: "8px", fontSize: "11px", fontWeight: 700, color: "#8b8495" }}>JST 2:00切替</span>
                   </div>
                   <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
                     <button type="button" onClick={() => setSelectedDate(operationalToday)} aria-pressed={isTodaySelected} style={{ border: "1px solid #d6cceb", borderRadius: "6px", padding: "5px 10px", background: isTodaySelected ? "#6f52b2" : "#fff", color: isTodaySelected ? "#fff" : "#4b3a73", cursor: "pointer" }}>今日</button>
