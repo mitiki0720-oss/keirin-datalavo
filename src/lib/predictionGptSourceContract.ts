@@ -39,6 +39,8 @@ type PredictionGptRiderLike = {
   registrationNoSource?: unknown;
   registrationNoStatus?: unknown;
   registrationNoTrustStatus?: unknown;
+  registrationNoSourceFetchedAt?: unknown;
+  registrationNoSourceUrl?: unknown;
   prefecture?: unknown;
   age?: unknown;
   term?: unknown;
@@ -111,7 +113,7 @@ export const inspectExplicitPredictionRegistrationNo = (rider: PredictionGptRide
   return { registrationNo: values[0] ?? "null", conflict: false };
 };
 
-const resolveRegistrationNo = (
+export const resolvePredictionRegistrationNo = (
   rider: PredictionGptRiderLike,
   candidates: PredictionRegistrationIdentityCandidate[],
 ): {
@@ -129,6 +131,11 @@ const resolveRegistrationNo = (
   const explicitStatus = contractValue(rider.registrationNoStatus ?? rider.registrationNoTrustStatus);
   if (["ambiguous-blocked", "conflict-blocked", "unavailable"].includes(explicitStatus)) {
     return { registrationNo: "null", source: "none", status: explicitStatus as PredictionRegistrationNoTrustStatus };
+  }
+  // Previous heuristic completion labels are not admissible as current entry IDs.
+  if (/^(?:kurari-ex-rider-|material-registered-player-card|material-player-exact-detail)/u.test(explicitSource)
+    || ["safe-identity-match", "safe-material-match"].includes(explicitStatus)) {
+    return { registrationNo: "null", source: "none", status: "unavailable" };
   }
   // A raw source label does not itself prove that this code visited the source.
   const source = explicitSource === "KEIRIN.JP:JSJ006" ? "KEIRIN.JP:JSJ006"
@@ -198,7 +205,7 @@ export const buildPredictionGptMaterialSourceContract = ({
 }) => {
   const source = resolvePredictionGptSourceMetadata({ feed, venue, race });
   const rows = riders.map((rider) => {
-    const registration = resolveRegistrationNo(rider, registrationCandidates);
+    const registration = resolvePredictionRegistrationNo(rider, registrationCandidates);
     return [
       contractValue(rider.carNo),
       explicitNullableValue(rider.fullName, rider.name),
@@ -226,5 +233,16 @@ export const buildPredictionGptMaterialSourceContract = ({
     ...(rows.length > 0
       ? rows
       : ["null / null / null / none / unavailable / null / null / null / null"]),
+    ...riders.flatMap(rider => {
+      const registration = resolvePredictionRegistrationNo(rider, registrationCandidates);
+      const raw = [rider.registrationNo, rider.registration, rider.registrationNumber, rider.registrationId];
+      if (registration.registrationNo === "null" && raw.some(value => contractValue(value) !== "null")) {
+        return [`登録番号原文（未確認・使用禁止）: 車番 ${contractValue(rider.carNo)} / ${JSON.stringify(raw)}`];
+      }
+      if (registration.status === "official-entry-match" && rider.registrationNoSourceFetchedAt && rider.registrationNoSourceUrl) {
+        return [`登録番号補足証拠: 車番 ${contractValue(rider.carNo)} / 公式feed取得 ${contractValue(rider.registrationNoSourceFetchedAt)} / 一覧URL ${contractValue(rider.registrationNoSourceUrl)}`];
+      }
+      return [];
+    }),
   ].join("\n");
 };
