@@ -3507,7 +3507,7 @@ export function buildPredictionWeatherExportLines(weather: PredictionWeatherData
     "気温: " + (usable && fields[1] ? num(weather?.temperatureC) + " ℃" : "未取得／事前利用不可"),
     "風速: " + (usable && validWind ? (weather!.windSpeedKmh! / 3.6).toFixed(2) + " m/s（原値 " + num(weather?.windSpeedKmh) + " km/h、換算前の原値を保存）" : "未取得／事前利用不可"),
     "風向: " + (usable && validDir ? weather!.windDirectionText + " / " + num(weather?.windDirectionDegrees) + "°（吹いてくる方向）" : "未取得／事前利用不可"),
-    "降水: " + (usable && validRain ? num(weather?.precipitationMm) + " mm" : "未取得／事前利用不可"),
+    "降水: " + (usable && validRain ? num(weather?.precipitationMm) + " mm（予報対象時刻までの直前1時間合計）" : "未取得／事前利用不可"),
     "採用予報: " + (usable ? target + " JST" : "事前採用なし"),
     "利用制限: 予定発走前取得の検査であり、実発走・独立封印・場内実測の証明ではない。欠損・不適格は該当気象補正のみ保留し、他の分析を継続。発走前のみ不足の再取得を試みる。屋内外の適用可否は別判定。",
   ];
