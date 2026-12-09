@@ -17,7 +17,7 @@ const today=await read("public/data/races/today.generated.json");
 const official=await read("public/data/races/keirin-jp-entries.generated.json");
 const exactName=x=>String(x??"").normalize("NFKC").replace(/\s/gu,"");
 const rows=text=>text.split("\n").filter(l=>/^[1-9] \/ /u.test(l)).map(l=>l.split(" / "));
-const section=text=>text.split("【EX source contract】").slice(1).map(t=>t.split("[A. レース基本情報]")[0]);
+const section=text=>text.split(/^【EX source contract】\r?$/mu).slice(1).map(t=>t.split(/^\[A\. レース基本情報\]\r?$/mu)[0]);
 const assertNoRetired = text => {
   assert.doesNotMatch(text,/^(?:【(?:RISK SIGNAL|PLAYER EX|KURARI EX TREND MATERIAL|FAILURE STRUCTURE GUIDANCE|Summary学習メモ|共通会場・KURARI EXメモ)[^】]*】|\[[A-Z]\. (?:RISK SIGNAL|PLAYER EX|KURARI EX TREND MATERIAL|FAILURE STRUCTURE GUIDANCE)[^\]]*\])$/miu);
   assert.match(text,/projectRuleVersion: v1\.2/u);
