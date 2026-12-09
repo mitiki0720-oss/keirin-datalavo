@@ -4528,7 +4528,15 @@ async function main() {
       const needsSeedDetail = !effectiveCachedRace || !String(effectiveCachedRace.time ?? "").trim() || !String(effectiveCachedRace.title ?? "").trim();
       const fetchLineup = shouldFetchLineupForRace(effectiveCachedRace, venue, updatePhase);
       const fetchRiderDetail = shouldFetchRiderDetailForRace(effectiveCachedRace, venue, updatePhase);
-      const fetchOdds = shouldFetchOddsForRace(effectiveCachedRace, venue, updatePhase);
+      // During the existing odds window, migrate a legacy cache lacking a proven pre-start snapshot.
+      // Do not add an out-of-window request or change final/result fetch policy.
+      const officialOddsStart = /^\d{1,2}:\d{2}$/.test(String(preOddsContext.startTime ?? ""))
+        ? Date.parse(`${todayIso}T${String(preOddsContext.startTime).padStart(5, "0")}:00+09:00`) : NaN;
+      const needsPreOddsEvidence = updatePhase.phase === "odds" && isVenueInPhaseSession(venue, updatePhase)
+        && Number.isFinite(officialOddsStart) && Date.now() < officialOddsStart
+        && officialRiderCars.length >= 3 && !effectiveCachedRace?.preRaceOddsSnapshot
+        && effectiveCachedRace?.resultStatus !== "confirmed";
+      const fetchOdds = shouldFetchOddsForRace(effectiveCachedRace, venue, updatePhase) || needsPreOddsEvidence;
       const fetchResult = shouldFetchResultForRace(effectiveCachedRace, venue, updatePhase);
 
       let detailRace = effectiveCachedRace
@@ -4716,7 +4724,7 @@ async function main() {
         ...race,
         ...extra,
         riders: Array.isArray(extra.riders) && extra.riders.length ? extra.riders : race.riders,
-        preRaceOddsSnapshot: retainPreRaceOddsSnapshot(effectiveCachedRace, hasFreshOdds ? race : null, {
+        preRaceOddsSnapshot: retainPreRaceOddsSnapshot(cachedRace, hasFreshOdds && effectiveCachedRace?.resultStatus !== "confirmed" && !hasConfirmedRaceResult(resultData) ? race : null, {
           ...preOddsContext, reusedAt: new Date().toISOString(),
         }),
       });
