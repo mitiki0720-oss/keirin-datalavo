@@ -673,6 +673,19 @@ export type PredictionWeatherData = {
   referenceText: string;
   sourceUrl?: string;
   sourceFetchedAt?: string;
+  sourceRequestedAt?: string;
+  targetVenue?: string;
+  targetDate?: string | null;
+  targetRaceTime?: string | null;
+  forecastTargetJst?: string;
+  forecastKind?: "HOURLY_FORECAST" | "CURRENT_MODEL_FALLBACK";
+  latitude?: number;
+  longitude?: number;
+  windSpeedKmh?: number | null;
+  windDirectionDegrees?: number | null;
+  temperatureC?: number | null;
+  precipitationMm?: number | null;
+  weatherCode?: number | null;
 };
 
 export type PredictionSlotRecord = {
@@ -2422,6 +2435,11 @@ export type PredictionWeatherCacheEntry = {
 type PredictionWeatherPayload = {
   sourceUrl?: string;
   sourceFetchedAt?: string;
+  sourceRequestedAt?: string;
+  timezone?: string;
+  utc_offset_seconds?: number;
+  current_units?: Record<string, string>;
+  hourly_units?: Record<string, string>;
   current?: {
     time?: string;
     temperature_2m?: number;
@@ -2496,7 +2514,7 @@ export const PREDICTION_VENUE_COORDINATE_MAP: Record<string, PredictionVenueCoor
 
 export const predictionWeatherCache = new Map<string, PredictionWeatherCacheEntry>();
 const predictionWeatherPayloadCache = new Map<string, PredictionWeatherPayloadCacheEntry>();
-const PREDICTION_WEATHER_SESSION_CACHE_PREFIX = "kurari-weather-v1:";
+const PREDICTION_WEATHER_SESSION_CACHE_PREFIX = "kurari-weather-v2:";
 export const missingVenueWarningKeys = new Set<string>();
 export const favoriteFeedWarningKeys = new Set<string>();
 export const progressWarningKeys = new Set<string>();
@@ -3371,13 +3389,13 @@ export const getPredictionWindDirectionLabel = (degrees?: number | null) => {
 };
 
 export const formatPredictionWeatherTemperature = (value: unknown) => {
-  const number = typeof value === "number" ? value : Number(value);
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
   if (!Number.isFinite(number)) return "観測値未提供";
   return `${Math.round(number)}℃`;
 };
 
 export const formatPredictionWeatherNumber = (value: unknown, unit: string, digits = 0) => {
-  const number = typeof value === "number" ? value : Number(value);
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
   if (!Number.isFinite(number)) return "観測値未提供";
   return `${number.toFixed(digits)} ${unit}`;
 };
@@ -3421,6 +3439,65 @@ export const getPredictionWeatherRaceCacheKey = (
 export const formatPredictionWeatherReferenceForExport = (value?: string | null) =>
   normalizePredictionExportValue(value, "時刻情報なし").replace(/^基準時刻\s*[:：]\s*/u, "");
 
+export const formatPredictionEvidenceTimestamp = (value?: string | null) => {
+  if (!value || !/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/u.test(value) || !Number.isFinite(Date.parse(value))) return "未確認";
+  const ms = Date.parse(value);
+  return value + " / UTC " + new Date(ms).toISOString() + " / JST " +
+    new Date(ms + 9 * 3600000).toISOString().replace(/Z$/u, "+09:00");
+};
+
+export function buildPredictionWeatherExportLines(weather: PredictionWeatherData | null, date: string, venueName: string, raceTime?: string, fallback = "天気情報なし") {
+  const validIso = (v?: string) => Boolean(v && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/u.test(v) && Number.isFinite(Date.parse(v)));
+  const strictTime = /^([01]?\d|2[0-3]):[0-5]\d$/u;
+  const start = strictTime.test(raceTime ?? "") ? Date.parse(date + "T" + raceTime!.padStart(5,"0") + ":00+09:00") : NaN;
+  const target = weather?.forecastTargetJst ?? "";
+  const targetMs = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/u.test(target) ? Date.parse(target + ":00+09:00") : NaN;
+  const fetched = validIso(weather?.sourceFetchedAt) ? Date.parse(weather!.sourceFetchedAt!) : NaN;
+  const requested = validIso(weather?.sourceRequestedAt) ? Date.parse(weather!.sourceRequestedAt!) : NaN;
+  const reasons: string[] = [];
+  if (!weather) reasons.push("WEATHER_UNAVAILABLE");
+  if (!Number.isFinite(start)) reasons.push("SCHEDULED_START_UNKNOWN");
+  if (!Number.isFinite(fetched)) reasons.push("ORIGINAL_FETCH_TIME_UNKNOWN");
+  if (!Number.isFinite(requested) || requested > fetched) reasons.push("REQUEST_TIME_UNVERIFIED");
+  if (Number.isFinite(start) && Number.isFinite(fetched) && fetched >= start) reasons.push("AT_OR_AFTER_SCHEDULED_START");
+  if (!weather?.sourceUrl || !weather.sourceUrl.startsWith("https://api.open-meteo.com/v1/forecast?")) reasons.push("SOURCE_URL_UNVERIFIED");
+  if (!weather || weather.targetVenue !== normalizePredictionWeatherLookupName(venueName) || weather.targetDate !== date || weather.targetRaceTime !== raceTime) reasons.push("RACE_CONTEXT_UNVERIFIED");
+  if (!Number.isFinite(targetMs) || target.slice(0,10) !== date || !Number.isFinite(start) || Math.abs(targetMs-start) > 60*60000) reasons.push("FORECAST_TARGET_MISMATCH");
+  if (weather?.forecastKind !== "HOURLY_FORECAST") reasons.push("NOT_RACE_HOURLY_FORECAST");
+  const validValue = (v?: number | null) => typeof v === "number" && Number.isFinite(v);
+  const validWind = validValue(weather?.windSpeedKmh) && weather!.windSpeedKmh! >= 0;
+  const validDir = validValue(weather?.windDirectionDegrees) && weather!.windDirectionDegrees! >= 0 && weather!.windDirectionDegrees! <= 360;
+  const validRain = validValue(weather?.precipitationMm) && weather!.precipitationMm! >= 0;
+  const fields = [validValue(weather?.weatherCode), validValue(weather?.temperatureC), validWind, validDir, validRain];
+  const count = fields.filter(Boolean).length;
+  const quality = !weather ? "UNAVAILABLE" : reasons.length ? "ASOF_UNVERIFIED" : count === 5 ? "VERIFIED_PRE" : count > 0 ? "PARTIAL_PRE" : "UNAVAILABLE";
+  const usable = quality === "VERIFIED_PRE" || quality === "PARTIAL_PRE";
+  const num = (v?: number | null) => validValue(v) ? String(v) : "未取得";
+  return [
+    "weatherQuality: " + quality,
+    "基準時刻: " + formatPredictionWeatherReferenceForExport(weather?.referenceText ?? fallback),
+    "予定発走JST: " + date + " " + (raceTime ?? "未確認"),
+    "予報対象時刻JST: " + (Number.isFinite(targetMs) ? target + "+09:00" : "未確認"),
+    "予報対象時刻UTC: " + (Number.isFinite(targetMs) ? new Date(targetMs).toISOString() : "未確認"),
+    "情報区分: " + (weather?.forecastKind ?? "未確認") + "（場外モデル値・場内実測ではない）",
+    "source名: " + (weather ? "Open-Meteo forecast" : "未取得"),
+    "source種別: unknown（公式場内観測として扱わない）",
+    "取得日時: " + formatPredictionEvidenceTimestamp(weather?.sourceFetchedAt),
+    "元リクエスト日時: " + formatPredictionEvidenceTimestamp(weather?.sourceRequestedAt),
+    "予報発表・モデル更新日時: 未取得（取得日時で代用しない）",
+    "取得URL: " + (weather?.sourceUrl ?? "未取得"),
+    "取得地点: 緯度 " + num(weather?.latitude) + " / 経度 " + num(weather?.longitude) + "（リクエスト地点）",
+    "検証理由: " + (reasons.length ? reasons.join(" / ") : "対象日・会場・発走時刻・予報対象時刻・元取得時刻を照合"),
+    "天候: " + (usable && fields[0] ? weather!.weatherLabel : "未取得／事前利用不可"),
+    "気温: " + (usable && fields[1] ? num(weather?.temperatureC) + " ℃" : "未取得／事前利用不可"),
+    "風速: " + (usable && validWind ? (weather!.windSpeedKmh! / 3.6).toFixed(2) + " m/s（原値 " + num(weather?.windSpeedKmh) + " km/h）" : "未取得／事前利用不可"),
+    "風向: " + (usable && validDir ? weather!.windDirectionText + " / " + num(weather?.windDirectionDegrees) + "°（吹いてくる方向）" : "未取得／事前利用不可"),
+    "降水: " + (usable && validRain ? num(weather?.precipitationMm) + " mm" : "未取得／事前利用不可"),
+    "採用予報: " + (usable ? target + " JST" : "事前採用なし"),
+    "利用制限: 予定発走前取得の検査であり、実発走・独立封印・場内実測の証明ではない。欠損・不適格は該当気象補正のみ保留し、他の分析を継続。発走前のみ不足の再取得を試みる。屋内外の適用可否は別判定。",
+  ];
+}
+
 export const getPredictionWeatherMinutesFromIso = (isoText?: string | null) => {
   if (!isoText) return null;
   const match = isoText.match(/T(\d{2}:\d{2})/);
@@ -3437,15 +3514,15 @@ export const resolvePredictionHourlyForecastIndex = ({
   raceTime?: string | null;
 }) => {
   const targetMinutes = getPredictionTimeMinutes(raceTime ?? "");
-  if (targetMinutes === null || hourlyTimes.length === 0) return -1;
+  if (!/^([01]?\d|2[0-3]):[0-5]\d$/u.test(raceTime ?? "") || targetMinutes === null || hourlyTimes.length === 0) return -1;
 
   const candidates = hourlyTimes
     .map((time, index) => ({ index, time, date: time.slice(0, 10), minutes: getPredictionWeatherMinutesFromIso(time) }))
-    .filter((item) => item.minutes !== null);
+    .filter((item) => item.minutes !== null && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/u.test(item.time));
   if (candidates.length === 0) return -1;
 
-  const sameDateCandidates = isoDate ? candidates.filter((item) => item.date === isoDate) : candidates;
-  const activeCandidates = sameDateCandidates.length > 0 ? sameDateCandidates : candidates;
+  const activeCandidates = isoDate ? candidates.filter((item) => item.date === isoDate) : candidates;
+  if (activeCandidates.length === 0) return -1;
 
   return activeCandidates.reduce((bestIndex, current) => {
     if (bestIndex === -1) return current.index;
@@ -3527,10 +3604,12 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
     url.searchParams.set("wind_speed_unit", "kmh");
     url.searchParams.set("precipitation_unit", "mm");
 
+    const sourceRequestedAt = new Date().toISOString();
     payloadPromise = fetch(url.toString(), { cache: "no-store" }).then(async (response) => {
       if (!response.ok) throw new Error(`prediction-weather-failed-${response.status}`);
       const payload = await response.json() as PredictionWeatherPayload;
-      return { ...payload, sourceUrl: url.toString(), sourceFetchedAt: new Date().toISOString() };
+      if (payload.utc_offset_seconds !== 32400) throw new Error("prediction-weather-timezone-unverified");
+      return { ...payload, sourceUrl: url.toString(), sourceRequestedAt, sourceFetchedAt: new Date().toISOString() };
     });
     predictionWeatherPayloadCache.set(payloadCacheKey, {
       fetchedAt: Date.now(),
@@ -3546,8 +3625,7 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
     if (sessionCached?.data) return sessionCached.data;
     throw error;
   }
-  const current = payload.current;
-  if (!current) throw new Error("prediction-weather-missing");
+  const current = payload.current ?? {};
 
   const hourlyTimes = payload.hourly?.time ?? [];
   const hourlyIndex = resolvePredictionHourlyForecastIndex({
@@ -3558,6 +3636,11 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
   const selectedHourlyTime = hourlyIndex >= 0 ? hourlyTimes[hourlyIndex] : undefined;
   const selectedHourlyTimeLabel = formatPredictionWeatherUpdatedAt(selectedHourlyTime);
   const useHourly = hourlyIndex >= 0;
+  const rawTargetTime = useHourly ? selectedHourlyTime : current.time;
+  if (!rawTargetTime) throw new Error("prediction-weather-target-missing");
+  if (options.isoDate && rawTargetTime.slice(0, 10) !== options.isoDate) throw new Error("prediction-weather-target-date-mismatch");
+  const units = useHourly ? payload.hourly_units : payload.current_units;
+  if (units?.wind_speed_10m !== "km/h" || units?.temperature_2m !== "°C" || units?.precipitation !== "mm" || units?.wind_direction_10m !== "°") throw new Error("prediction-weather-units-unverified");
 
   const weatherCode = useHourly ? payload.hourly?.weather_code?.[hourlyIndex] : current.weather_code;
   const temperature = useHourly ? payload.hourly?.temperature_2m?.[hourlyIndex] : current.temperature_2m;
@@ -3566,14 +3649,29 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
   const precipitation = useHourly ? payload.hourly?.precipitation?.[hourlyIndex] : current.precipitation;
   const adoptedTimeText = useHourly ? selectedHourlyTimeLabel : formatPredictionWeatherUpdatedAt(current.time);
 
-  const data = {
+  const finite = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) ? value : null;
+  const nonnegative = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+  const data: PredictionWeatherData = {
     sourceUrl: payload.sourceUrl,
     sourceFetchedAt: payload.sourceFetchedAt,
+    sourceRequestedAt: payload.sourceRequestedAt,
+    targetVenue: normalizedVenueName,
+    targetDate: options.isoDate,
+    targetRaceTime: options.raceTime,
+    forecastTargetJst: rawTargetTime,
+    forecastKind: useHourly ? "HOURLY_FORECAST" : "CURRENT_MODEL_FALLBACK",
+    latitude: coordinates.latitude,
+    longitude: coordinates.longitude,
+    windSpeedKmh: nonnegative(windSpeed),
+    windDirectionDegrees: typeof windDirection === "number" && windDirection >= 0 && windDirection <= 360 ? windDirection : null,
+    temperatureC: finite(temperature),
+    precipitationMm: nonnegative(precipitation),
+    weatherCode: finite(weatherCode),
     weatherLabel: getPredictionWeatherLabelFromCode(typeof weatherCode === "number" ? weatherCode : undefined),
     temperatureText: formatPredictionWeatherTemperature(temperature),
-    windSpeedText: formatPredictionWeatherNumber(windSpeed, "km/h"),
+    windSpeedText: formatPredictionWeatherNumber(nonnegative(windSpeed), "km/h", 1),
     windDirectionText: getPredictionWindDirectionLabel(typeof windDirection === "number" ? windDirection : undefined),
-    precipitationText: formatPredictionWeatherNumber(precipitation, "mm", 1),
+    precipitationText: formatPredictionWeatherNumber(nonnegative(precipitation), "mm", 1),
     updatedAtText: adoptedTimeText,
     referenceText: buildPredictionWeatherReferenceText({
       raceTime: options.raceTime,
@@ -3610,8 +3708,8 @@ export const convertPredictionWeatherToResultWeatherActual = (
     windSpeed: weather.windSpeedText ?? "",
     temperature: weather.temperatureText ?? "",
     precipitation: weather.precipitationText ?? "",
-    fetchedAt: weather.updatedAtText ?? new Date().toISOString(),
-    referenceText: weather.referenceText ?? "",
+    fetchedAt: weather.sourceFetchedAt || undefined,
+    referenceText: `${weather.referenceText ?? ""} / 対象時刻JST: ${weather.forecastTargetJst ?? "未確認"} / 場外モデル予報・場内実測ではない`,
     source: "open-meteo",
   };
 };
@@ -4471,7 +4569,7 @@ export const buildPredictionExportText = ({
     `グレード: ${normalizePredictionExportValue(gradeLabel, "グレード情報なし")}`,
     `race_id: ${raceIdLabel}`,
     `レースタイトル: ${raceTitleLabel}`,
-    `公式出走表取得記録: ${feed?.source?.officialEntriesFetchCompletedAt || feed?.source?.officialEntriesGeneratedAt || "未取得"}（予想確定時刻・実投票時刻ではない）`,
+    `公式出走表取得記録: ${formatPredictionEvidenceTimestamp(feed?.source?.officialEntriesFetchCompletedAt || feed?.source?.officialEntriesGeneratedAt)}（予想確定時刻・実投票時刻ではない）`,
     "【予想出力の固定契約】",
     "ruleVersion: v2026-10",
     "ticketMode: ABC_8_TO_14_SHADOW_VALUE_TRIFECTA",
@@ -4487,17 +4585,7 @@ export const buildPredictionExportText = ({
     ...buildPredictionVenueSummaryExportLines({ venue, race: exportRace, gradeLabel, venueSummary }),
     "",
     "[E. 天気 / 風]",
-    `基準時刻: ${formatPredictionWeatherReferenceForExport(weather?.referenceText ?? weatherFallbackText)}`,
-    `天候: ${normalizePredictionExportValue(weather?.weatherLabel ?? weatherFallbackText, "天気情報なし")}`,
-    `気温: ${normalizePredictionExportValue(weather?.temperatureText ?? weatherFallbackText, "気温情報なし")}`,
-    `風速: ${normalizePredictionExportValue(weather?.windSpeedText ?? weatherFallbackText, "風速情報なし")}`,
-    `風向: ${normalizePredictionExportValue(weather?.windDirectionText ?? weatherFallbackText, "風向情報なし")}`,
-    `降水: ${normalizePredictionExportValue(weather?.precipitationText ?? weatherFallbackText, "降水情報なし")}`,
-    `採用予報: ${normalizePredictionExportValue(weather?.updatedAtText ?? weatherFallbackText, "時刻情報なし")}`,
-    `source名: ${weather ? "Open-Meteo forecast（場外地点の予報／場内実測ではない）" : "未取得"}`,
-    "source種別: unknown（公式場内観測として扱わない）",
-    `取得日時: ${weather?.sourceFetchedAt || "未取得（予報対象時刻で代用しない）"}`,
-    `取得URL: ${weather?.sourceUrl || "未取得"}`,
+    ...buildPredictionWeatherExportLines(weather, date, venue.venue, exportRace.time, weatherFallbackText),
     "",
     "[F. KDreams 出走表詳細]",
     resolvedRiderBasicText,
