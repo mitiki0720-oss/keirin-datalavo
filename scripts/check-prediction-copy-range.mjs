@@ -178,7 +178,7 @@ test("weather clocks cross UTC midnight without changing JST race date",()=>{
   assert(text.includes("風速: 3.67 m/s（原値 13.2 km/h"));
   assert(text.includes("風向: 北 / 0°"));
   assert(text.includes("気温: 10.6 ℃"));
-  assert(text.includes("降水: 0 mm"));
+  assert(text.includes("降水: 0 mm（予報対象時刻までの直前1時間合計）"));
   assert(text.includes("発走との対象時刻差: 10 分"));
   assert(text.includes("予報発表・モデル更新日時: 未取得"));
   assert(text.includes("場内実測ではない"));
