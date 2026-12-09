@@ -35,7 +35,7 @@ import {
 import {
   applyPredictionStorageDelta, canApplyPredictionSnapshot, getJstOperationalDate, nextJstRetentionBoundary,
   predictionRetentionBlocked, predictionRetentionEnabled, PREDICTION_RETENTION_ENABLED, PREDICTION_RETENTION_EVENT, PREDICTION_RETENTION_JOURNAL,
-  runPredictionRetention, withPredictionWriteLock,
+  runPredictionRetention, pruneExpiredSessionWorkData, isDailyWorkDate, withPredictionWriteLock,
 } from "../lib/predictionRetention";
 import { PredictionRetentionPanel } from "./PredictionRetentionPanel";
 import {
@@ -1169,6 +1169,7 @@ const startPredictionSlotRollover = () => {
         ? runPredictionRetention(window.localStorage)
         : 0)
         .then(count => {
+          if (!predictionRetentionBlocked(window.localStorage)) pruneExpiredSessionWorkData(window.sessionStorage);
           if (count) window.dispatchEvent(new Event(PREDICTION_RETENTION_EVENT));
         })
         .catch(() => window.dispatchEvent(new Event(PREDICTION_RETENTION_EVENT)));
@@ -1324,28 +1325,6 @@ export const saveStoredPredictionResults = (map: PredictionResultMap, before?: P
   }
 };
 
-const pruneStoredHitNotificationKeys = (notifications: HitNotificationRecord[]) => {
-  if (typeof window === "undefined") return;
-
-  try {
-    const raw = window.localStorage.getItem(HIT_NOTIFICATION_NOTIFIED_KEYS_STORAGE_KEY);
-    if (!raw) return;
-
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return;
-
-    const activeKeySet = new Set(notifications.map((item) => item.raceKey));
-    const normalized = parsed.filter((item: unknown): item is string => typeof item === "string");
-    const keys = Array.from(new Set(normalized.filter((key) => activeKeySet.has(key))));
-
-    if (keys.length !== normalized.length) {
-      window.localStorage.setItem(HIT_NOTIFICATION_NOTIFIED_KEYS_STORAGE_KEY, JSON.stringify(keys));
-    }
-  } catch {
-    // localStorage key pruning is non-fatal
-  }
-};
-
 export const loadHitNotifications = (): HitNotificationRecord[] => {
   if (typeof window === "undefined") return [];
 
@@ -1373,16 +1352,6 @@ export const loadHitNotifications = (): HitNotificationRecord[] => {
 
     const records = validItems.filter((item) => shouldKeepPredictionReviewDate(item.date)).slice(0, 200);
 
-    if (records.length !== validItems.length) {
-      try {
-        window.localStorage.setItem(HIT_NOTIFICATION_STORAGE_KEY, JSON.stringify(records));
-      } catch {
-        // localStorage write failure is non-fatal
-      }
-    }
-
-    pruneStoredHitNotificationKeys(records);
-
     return records;
   } catch {
     return [];
@@ -1391,13 +1360,19 @@ export const loadHitNotifications = (): HitNotificationRecord[] => {
 
 export const saveHitNotifications = (items: HitNotificationRecord[]) => {
   if (typeof window === "undefined") return;
-  const records = items.filter((item) => shouldKeepPredictionReviewDate(item.date)).slice(0, 200);
-  try {
-    window.localStorage.setItem(HIT_NOTIFICATION_STORAGE_KEY, JSON.stringify(records));
-    pruneStoredHitNotificationKeys(records);
-  } catch (error) {
-    console.warn("[HitNotificationStorage] save failed", error);
-  }
+  void withPredictionWriteLock(() => {
+    if (predictionRetentionBlocked(window.localStorage)) throw new Error("Retention recovery pending");
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(HIT_NOTIFICATION_STORAGE_KEY) ?? "[]");
+    if (!Array.isArray(parsed)) throw new Error("Invalid hit display map");
+    const next = [...parsed];
+    for (const item of items) {
+      if (!isDailyWorkDate(item.date) || item.date < getJstOperationalDate()) continue;
+      const matches = next.map((row,index)=>({row,index})).filter(x=>x.row?.id===item.id);
+      if (matches.length>1 || (matches[0] && matches[0].row.date!==item.date)) continue;
+      if (matches.length) next[matches[0].index]=item; else next.push(item);
+    }
+    window.localStorage.setItem(HIT_NOTIFICATION_STORAGE_KEY,JSON.stringify(next));
+  }).catch(error=>console.warn("[HitNotificationStorage] save failed",error));
 };
 
 export const loadHitNotificationKeys = (): string[] => {
@@ -1410,19 +1385,8 @@ export const loadHitNotificationKeys = (): string[] => {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
 
-    const activeKeySet = new Set(loadHitNotifications().map((item) => item.raceKey));
     const normalized = parsed.filter((item: unknown): item is string => typeof item === "string");
-    const keys = normalized.filter((key) => activeKeySet.has(key));
-
-    if (keys.length !== normalized.length) {
-      try {
-        window.localStorage.setItem(HIT_NOTIFICATION_NOTIFIED_KEYS_STORAGE_KEY, JSON.stringify(keys));
-      } catch {
-        // localStorage write failure is non-fatal
-      }
-    }
-
-    return keys;
+    return [...new Set(normalized)];
   } catch {
     return [];
   }
@@ -1430,13 +1394,13 @@ export const loadHitNotificationKeys = (): string[] => {
 
 export const saveHitNotificationKeys = (keys: string[]) => {
   if (typeof window === "undefined") return;
-  const activeKeySet = new Set(loadHitNotifications().map((item) => item.raceKey));
-  const records = Array.from(new Set(keys.filter((key) => activeKeySet.has(key))));
-  try {
-    window.localStorage.setItem(HIT_NOTIFICATION_NOTIFIED_KEYS_STORAGE_KEY, JSON.stringify(records));
-  } catch (error) {
-    console.warn("[HitNotificationStorage] key save failed", error);
-  }
+  void withPredictionWriteLock(()=>{
+    if (predictionRetentionBlocked(window.localStorage)) throw new Error("Retention recovery pending");
+    const parsed: unknown=JSON.parse(window.localStorage.getItem(HIT_NOTIFICATION_NOTIFIED_KEYS_STORAGE_KEY)??"[]");
+    if(!Array.isArray(parsed)) throw new Error("Invalid hit dedupe ledger");
+    const added=keys.filter(key=>typeof key==="string" && !parsed.includes(key));
+    if(added.length) window.localStorage.setItem(HIT_NOTIFICATION_NOTIFIED_KEYS_STORAGE_KEY,JSON.stringify([...parsed,...new Set(added)]));
+  }).catch(error=>console.warn("[HitNotificationStorage] key save failed",error));
 };
 
 export const resolvePredictionEffectivePayout = (hitStatus: PredictionResultHitStatus, payout?: number) => {
@@ -3608,6 +3572,7 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
   };
 
   const cacheEntry = { fetchedAt: Date.now(), data };
+  if (isDailyWorkDate(options.isoDate) && options.isoDate < getJstOperationalDate()) return data;
   predictionWeatherCache.set(cacheKey, cacheEntry);
   if (typeof window !== "undefined") {
     try {
@@ -4635,12 +4600,20 @@ export const loadCachedFavoriteRiderFeed = (): { feed: FavoriteRiderFeedItem[]; 
 
 export const saveCachedFavoriteRiderFeed = (payload: FavoriteRiderFeedFile) => {
   if (typeof window === "undefined") return;
-
-  try {
-    window.localStorage.setItem(FAVORITE_RIDER_FEED_CACHE_STORAGE_KEY, JSON.stringify({ ...payload, cachedDate: TODAY }));
-  } catch {
-    // ignore cache write errors
-  }
+  void withPredictionWriteLock(()=>{
+    if(predictionRetentionBlocked(window.localStorage)) throw new Error("Retention recovery pending");
+    const raw=window.localStorage.getItem(FAVORITE_RIDER_FEED_CACHE_STORAGE_KEY);
+    const current=raw?JSON.parse(raw) as FavoriteRiderFeedFile:null;
+    if(current && !Array.isArray(current.items)) throw new Error("Invalid favorite feed cache");
+    const items=[...(current?.items??[])],day=getJstOperationalDate();
+    const key=(x:FavoriteRiderLineupOverride)=>JSON.stringify([x.rider,x.venue,x.startDate,x.endDate,x.raceNumber??null]);
+    for(const item of payload.items??[]) {
+      if(!isDailyWorkDate(item.startDate) || !isDailyWorkDate(item.endDate) || item.startDate>item.endDate || item.endDate<day) continue;
+      const index=items.findIndex(x=>key(x)===key(item));
+      if(index<0) items.push(item);else items[index]=item;
+    }
+    window.localStorage.setItem(FAVORITE_RIDER_FEED_CACHE_STORAGE_KEY,JSON.stringify({...payload,items,cachedDate:day}));
+  }).catch(()=>{ /* Cache errors do not block official data. */ });
 };
 
 export const fetchFavoriteRiderFeedFile = async (): Promise<{
@@ -4737,11 +4710,14 @@ export const loadStoredDailyMetrics = (): DailyMetricsMap => {
 
 export const saveStoredDailyMetrics = (map: DailyMetricsMap) => {
   if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(DAILY_METRICS_STORAGE_KEY, JSON.stringify(map));
-  } catch (error) {
-    console.warn("[DailyMetricsStorage] save failed", error);
-  }
+  void withPredictionWriteLock(()=>{
+    if(predictionRetentionBlocked(window.localStorage)) throw new Error("Retention recovery pending");
+    const parsed: unknown=JSON.parse(window.localStorage.getItem(DAILY_METRICS_STORAGE_KEY)??"{}");
+    if(!parsed || typeof parsed!=="object" || Array.isArray(parsed)) throw new Error("Invalid daily metrics");
+    const next={...parsed} as DailyMetricsMap,day=getJstOperationalDate();
+    for(const [key,value] of Object.entries(map)) if(isDailyWorkDate(key) && value?.date===key && key>=day) next[key]=value;
+    window.localStorage.setItem(DAILY_METRICS_STORAGE_KEY,JSON.stringify(next));
+  }).catch(error=>console.warn("[DailyMetricsStorage] save failed",error));
 };
 
 export const loadStoredFavoriteRiders = (): FavoriteRiderMap => {
@@ -5712,7 +5688,7 @@ export const todayDate = new Date();
 export const oneMonthLaterDate = new Date();
 oneMonthLaterDate.setMonth(oneMonthLaterDate.getMonth() + 1);
 
-export const TODAY = toIsoDateString(todayDate);
+export const TODAY = getJstOperationalDate();
 export const ONE_MONTH_LATER = toIsoDateString(oneMonthLaterDate);
 
 export const featuredScheduleRaces = raceScheduleData
@@ -10378,6 +10354,12 @@ const resolvedPredictionSourceText = useMemo(
       const { raceKey, text, savedText } = draftStateRef.current;
       if (!raceKey || !text.trim() || text === savedText) return;
       try {
+        const previousRaw=window.sessionStorage.getItem(PREDICTION_SLOT_DRAFT_SESSION_KEY);
+        const previous=previousRaw?JSON.parse(previousRaw):null;
+        if(previous && previous.raceKey!==raceKey && typeof previous.text==="string" && previous.text.trim()) {
+          setPredictionSlotStatus("別の未保存原文を保持しています。原文を保管してから画面を閉じてください");
+          throw new Error("Another unsaved original is protected");
+        }
         window.sessionStorage.setItem(PREDICTION_SLOT_DRAFT_SESSION_KEY,
           JSON.stringify({ raceKey, text, date: draftOperationalDateRef.current }));
       } catch {

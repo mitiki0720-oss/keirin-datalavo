@@ -5,6 +5,7 @@ import MobileDashboardPage from "./pages/MobileDashboardPage";
 import PredictionPage from "./pages/PredictionPage";
 import RacesPage from "./pages/RacesPage";
 import ReviewPage from "./pages/ReviewPage";
+import { getJstOperationalDate, nextJstRetentionBoundary } from "./lib/predictionRetention";
 
 const normalizeHashRoute = (hash: string) => {
   const value = hash.replace(/^#/, "").trim();
@@ -16,28 +17,19 @@ function useAutoRefreshAtDateChange() {
   useEffect(() => {
     if (typeof window === "undefined") return;
 
-    const getDateKey = () => {
-      const now = new Date();
-      const y = now.getFullYear();
-      const m = String(now.getMonth() + 1).padStart(2, "0");
-      const d = String(now.getDate()).padStart(2, "0");
-      return `${y}-${m}-${d}`;
-    };
+    const getDateKey = () => getJstOperationalDate();
 
     const initialDateKey = getDateKey();
 
-    const scheduleReloadAtNextMidnight = () => {
-      const now = new Date();
-      const next = new Date(now);
-      next.setHours(24, 0, 3, 0);
-      const ms = next.getTime() - now.getTime();
+    const scheduleReloadAtNextBoundary = () => {
+      const ms = nextJstRetentionBoundary() - Date.now();
 
       return window.setTimeout(() => {
         window.location.reload();
       }, ms);
     };
 
-    const timeoutId = scheduleReloadAtNextMidnight();
+    const timeoutId = scheduleReloadAtNextBoundary();
 
     const handleVisibilityChange = () => {
       if (document.visibilityState !== "visible") return;
