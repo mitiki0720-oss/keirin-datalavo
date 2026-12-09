@@ -1,5 +1,6 @@
 ﻿import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { raceScheduleData } from "../data/raceScheduleData";
+import { buildPhysicalBankLines, resolvePhysicalBank, type BankWeatherApplicability } from "../lib/physicalBankMaster";
 import { isOfficialResultOnHold } from "../lib/officialResultConflict.mjs";
 import { useRef } from "react";
 import type { DailyMetricItem } from "../types/dailyMetrics";
@@ -3446,7 +3447,7 @@ export const formatPredictionEvidenceTimestamp = (value?: string | null) => {
     new Date(ms + 9 * 3600000).toISOString().replace(/Z$/u, "+09:00");
 };
 
-export function buildPredictionWeatherExportLines(weather: PredictionWeatherData | null, date: string, venueName: string, raceTime?: string, fallback = "天気情報なし") {
+export function buildPredictionWeatherExportLines(weather: PredictionWeatherData | null, date: string, venueName: string, raceTime?: string, fallback = "天気情報なし", applicability: BankWeatherApplicability = "UNKNOWN") {
   const validIso = (v?: string) => Boolean(v && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/u.test(v) && Number.isFinite(Date.parse(v)));
   const strictTime = /^([01]?\d|2[0-3]):[0-5]\d$/u;
   const start = strictTime.test(raceTime ?? "") ? Date.parse(date + "T" + raceTime!.padStart(5,"0") + ":00+09:00") : NaN;
@@ -3484,10 +3485,13 @@ export function buildPredictionWeatherExportLines(weather: PredictionWeatherData
   const fields = [validValue(weather?.weatherCode) && Boolean(weather?.weatherLabel) && weather?.weatherLabel !== "天気情報なし", validValue(weather?.temperatureC), validWind, validDir, validRain];
   const count = fields.filter(Boolean).length;
   const quality = !weather ? "UNAVAILABLE" : reasons.length ? "ASOF_UNVERIFIED" : count === 5 ? "VERIFIED_PRE" : count > 0 ? "PARTIAL_PRE" : "UNAVAILABLE";
-  const usable = quality === "VERIFIED_PRE" || quality === "PARTIAL_PRE";
+  const usable = applicability === "OUTDOOR" && (quality === "VERIFIED_PRE" || quality === "PARTIAL_PRE");
+  const unavailableLabel = applicability === "INDOOR_NA" ? "対象外（屋内・外気象は直接補正しない）" : applicability === "UNKNOWN" ? "屋内外・実開催場未確認／補正保留" : "未取得／事前利用不可";
   const num = (v?: number | null) => validValue(v) ? String(v) : "未取得";
   return [
     "weatherQuality: " + quality,
+    "weatherApplicability: " + applicability,
+    "weatherUse: " + (applicability === "INDOOR_NA" ? "NOT_APPLICABLE" : usable ? "OUTDOOR_MODEL_REFERENCE" : "WITHHELD"),
     "時点判定基準: 予報取得完了時刻と予定発走を比較（発表時刻・予報対象時刻では代用しない）",
     "基準時刻: " + formatPredictionWeatherReferenceForExport(weather?.referenceText ?? fallback),
     "予定発走JST: " + date + " " + (raceTime ?? "未確認"),
@@ -3503,13 +3507,13 @@ export function buildPredictionWeatherExportLines(weather: PredictionWeatherData
     "取得地点: 緯度 " + num(weather?.latitude) + " / 経度 " + num(weather?.longitude) + "（リクエスト地点・地上10mモデル風）",
     "発走との対象時刻差: " + (Number.isFinite(start) && Number.isFinite(targetMs) ? Math.abs(targetMs-start)/60000 + " 分" : "未確認"),
     "検証理由: " + (reasons.length ? reasons.join(" / ") : "対象日・会場・発走時刻・予報対象時刻・元取得時刻を照合"),
-    "天候: " + (usable && fields[0] ? weather!.weatherLabel : "未取得／事前利用不可"),
-    "気温: " + (usable && fields[1] ? num(weather?.temperatureC) + " ℃" : "未取得／事前利用不可"),
-    "風速: " + (usable && validWind ? (weather!.windSpeedKmh! / 3.6).toFixed(2) + " m/s（原値 " + num(weather?.windSpeedKmh) + " km/h、換算前の原値を保存）" : "未取得／事前利用不可"),
-    "風向: " + (usable && validDir ? weather!.windDirectionText + " / " + num(weather?.windDirectionDegrees) + "°（吹いてくる方向）" : "未取得／事前利用不可"),
-    "降水: " + (usable && validRain ? num(weather?.precipitationMm) + " mm（予報対象時刻までの直前1時間合計）" : "未取得／事前利用不可"),
-    "採用予報: " + (usable ? target + " JST" : "事前採用なし"),
-    "利用制限: 予定発走前取得の検査であり、実発走・独立封印・場内実測の証明ではない。欠損・不適格は該当気象補正のみ保留し、他の分析を継続。発走前のみ不足の再取得を試みる。屋内外の適用可否は別判定。",
+    "天候: " + (usable && fields[0] ? weather!.weatherLabel : unavailableLabel),
+    "気温: " + (usable && fields[1] ? num(weather?.temperatureC) + " ℃" : unavailableLabel),
+    "風速: " + (usable && validWind ? (weather!.windSpeedKmh! / 3.6).toFixed(2) + " m/s（原値 " + num(weather?.windSpeedKmh) + " km/h、換算前の原値を保存）" : unavailableLabel),
+    "風向: " + (usable && validDir ? weather!.windDirectionText + " / " + num(weather?.windDirectionDegrees) + "°（吹いてくる方向）" : unavailableLabel),
+    "降水: " + (usable && validRain ? num(weather?.precipitationMm) + " mm（予報対象時刻までの直前1時間合計）" : unavailableLabel),
+    "採用予報: " + (usable ? target + " JST" : applicability === "INDOOR_NA" ? "対象外（外気象）" : "事前採用なし"),
+    "利用制限: 予定発走前取得の検査であり、実発走・独立封印・場内実測の証明ではない。屋内は外部風雨・外気温を直接補正に使用せず、未取得もHOLD理由にしない。屋外のみ確認済みの場外モデル値を参考にできる。実開催場・屋内外不明時は補正保留。他の分析を継続。再取得は発走前のみ、屋内外が確認できた対象項目について行う。",
   ];
 }
 
@@ -4419,26 +4423,6 @@ export const buildPredictionOddsBuckets = (race?: PredictionRaceItem | null, dat
   ];
 };
 
-const buildPredictionVenueSummaryExportLines = ({
-  venueSummary,
-}: {
-  venue: PredictionVenueItem;
-  race: PredictionRaceItem;
-  gradeLabel: string;
-  venueSummary: PredictionVenueSummary;
-}) => {
-  const physicalSource = [venueSummary.bankLength, venueSummary.bankFeature, ...(venueSummary.masterDigest?.bankSpecs ?? [])].join("\n").normalize("NFKC");
-  const patterns = [
-    /(?:周長|バンク長)\s*[:：]?\s*\d+(?:\.\d+)?\s*m/gu,
-    /(?:みなし|見なし|見做し)?直線(?:距離|長)?\s*[:：]?\s*\d+(?:\.\d+)?\s*m/gu,
-    /(?:カント(?:角度|角)?|傾斜(?:角度)?)\s*[:：]?\s*\d+(?:\.\d+)?\s*(?:度|°)(?:\s*\d+\s*(?:分|′|'))?(?:\s*\d+\s*(?:秒|″|"))?/gu,
-    /(?:(?:ホーム|バック|センター)\s*)?(?:幅員|幅)\s*[:：]?\s*\d+(?:\.\d+)?\s*m/gu,
-  ];
-  const specs = [...new Set(patterns.flatMap(pattern => [...physicalSource.matchAll(pattern)].map(match => match[0])))];
-  const circumference = venueSummary.bankLength.normalize("NFKC").match(/\d+(?:\.\d+)?\s*m/u)?.[0];
-  return ["[C. バンク基本仕様]", circumference ? `- 周長: ${circumference}` : "- 周長: 未取得", ...specs.map(spec => `- ${spec}`)];
-};
-
 export const PAST_ANALYSIS_REFERENCE_TEXT = [
   "【最優先：全R分析・欠損再取得・競輪分析DB直接参照・v1.2完全準拠・Web保存互換】",
   "本素材の全対象Rを同じ回答内で番号順に分析してください。競輪予想プロジェクト｜完全運用ルール v1.2を最初に全文確認し、厳密に従ってください。以下は重点指示であり、本則の省略・緩和を認めません。旧版の分析停止指示を混在させず、現行Web移行規定（第09・10-A章）を守ってください。",
@@ -4454,6 +4438,7 @@ export const PAST_ANALYSIS_REFERENCE_TEXT = [
   "全選手の必須30列・登録番号（6桁文字列、先頭0保持）・競走得点・脚質・ギア・B/H/S・逃捲差マ・率と着順度数・近況・今節/前節・年間成績・同走路成績・当所5年・コメント・並びraw・欠場/変更・事前オッズを確認してください。数値の期間・分母・sourceID・数値期間ID・原文値・取得元URL・取得日時・source種別を保存。登録番号は完全一致で照合し、氏名のみや類似名で確定しない。未取得・不明・対象外・実測0を区別する。",
   "不足・古い情報・矛盾があれば発走前に利用可能なネット検索・対象ページ確認で再取得してください。出走表・本人・欠場はKEIRIN.JP、並び・コメント・近況等はKDreams・netkeirin・WINTICKET、バンクは会場公式等を用途別に確認。再取得の成否・対象日/R・URL・元取得時刻（UTC/JST）・値・差異・取得不能理由を記録。取得できない項目のみ保留し、確認済み情報で可能な分析を続ける。未取得の創作・0埋め・unknownのofficial化は禁止。",
   "選手能力・近況・ライン・会場・適格なMonthly/EX・適用可能な気象を中心に分析し、オッズだけで着順評価を固定しない。Monthlyの過去失敗構造・MRG最新採否と、EXの選手・対戦・会場・級班・時間帯・条件別成績を照合。本線・対抗・別線・単騎・主導権・番手・追走不安・ライン崩れ・着順別評価・頭2車の正逆・3着候補漏れ・組合せ漏れ・反対材料を確認。ガールズには男子のライン固定を強制しない。低母数・未検証・SOURCE_ONLY・HOLD・BLOCKED等の品質制限を守り、未検証ルールの自動採用・偽の確率/期待値は禁止。KURARI INDEXは研究専用。",
+  "バンク基本仕様は会場コードと名称を照合した現行参照表を優先し、出典・確認日・改修前後・実開催場を確認する。比較表の数値を全場公式確認済みと扱わず、借上げ・向日町再整備・PIST6等は物理走路と主催名を区別。現行寸法を過去の成績に遡及適用しない。",
   "全Rの屋内外区分を確認。weatherApplicability: INDOOR_NA / OUTDOOR / UNKNOWN。完全屋内は外部風雨の直接補正を適用せず、外気象未取得をHOLD理由にしない。屋外は原則気象庁、代替としてOpen-Meteo等の事前予報を確認し、天気・風向・風速（原単位とm/s、km/h÷3.6）・気温・降水・対象地点/時刻・発表/取得日時・予報/観測/場内実測区分を記録。気象不足・屋内外不明は当該補正のみ停止。バンク周長・みなし直線・カント等を確認し、根拠なく風向を向かい風/追い風へ変換しない。",
   "オッズは取得成功表示でなく券種・実数値・組番・対象R・出典URL・元取得時刻を検証。oddsQuality: VERIFIED_PRE / PARTIAL_PRE / UNAVAILABLE / ASOF_UNVERIFIED。部分取得と全件取得を区別し、必要値を発走前に再取得。不能なら採算・購入評価のみ保留し、展開分析を継続。キャッシュ再利用時刻で元取得時刻を代用しない。",
   "",
@@ -4599,10 +4584,10 @@ export const buildPredictionExportText = ({
     "[B. KDreams 並び予想 / 周回予想]",
     lineupText,
     "",
-    ...buildPredictionVenueSummaryExportLines({ venue, race: exportRace, gradeLabel, venueSummary }),
+    ...buildPhysicalBankLines(venue, date),
     "",
     "[E. 天気 / 風]",
-    ...buildPredictionWeatherExportLines(weather, date, venue.venue, exportRace.time, weatherFallbackText),
+    ...buildPredictionWeatherExportLines(weather, date, venue.venue, exportRace.time, weatherFallbackText, resolvePhysicalBank(venue, date).weatherApplicability),
     "",
     "[F. KDreams 出走表詳細]",
     resolvedRiderBasicText,
@@ -5475,7 +5460,8 @@ export const buildFeaturedRaceData = ({
   const oddsVenueCode = predictionVenue?.venueCode;
   const oddsTone = getFeaturedRaceOddsTone(predictionRace, oddsDate, oddsVenueCode);
   const lineupComment = getFeaturedRaceLineupComment(predictionRace);
-  const weatherComment = getFeaturedRaceWeatherComment(weather);
+  const applicability = predictionVenue ? resolvePhysicalBank(predictionVenue, getJstOperationalDate()).weatherApplicability : "UNKNOWN";
+  const weatherComment = applicability === "INDOOR_NA" ? "屋内バンクのため外気象補正は対象外。" : applicability === "OUTDOOR" ? getFeaturedRaceWeatherComment(weather) : "実開催場・屋内外未確認のため気象補正保留。";
   const venueComment = getFeaturedRaceVenueComment(venueSummary);
   const leadComment = getFeaturedRaceLeadComment(predictionRace);
   const favoriteComment = getFeaturedRaceFavoriteComment(favorites);
@@ -9577,22 +9563,7 @@ export const buildPredictionBatchExportText = ({
     const startR = targetRaces[0]?.raceNo ?? requestedStartR;
     const endR = targetRaces.at(-1)?.raceNo ?? requestedEndR;
 
-    const commonRace = targetRaces[0] ?? venueRaces[0] ?? { raceNo: startR };
-    const commonVenueText = buildPredictionVenueSummaryExportLines({
-      venue: selectedPredictionMaterialVenue,
-      race: commonRace,
-      gradeLabel: selectedVenueGradeLabel,
-      venueSummary: selectedVenueSummary.masterDigest
-        ? {
-            ...selectedVenueSummary,
-            masterDigest: {
-              ...selectedVenueSummary.masterDigest,
-              matchedCategoryLabel: "",
-              matchedCategoryStats: [],
-            },
-          }
-        : selectedVenueSummary,
-    }).join("\n");
+    const commonVenueText = buildPhysicalBankLines(selectedPredictionMaterialVenue, predictionFeed.date).join("\n");
 
 
     const commonRequest = [
@@ -10611,6 +10582,7 @@ if (!selectedSavedPredictionResult.resultOrder) return;
 if (!selectedSavedPredictionResult.resultOrder?.trim()) return;
 if (!selectedPredictionSlotLookup.record?.predictionText?.trim()) return;
 if (!selectedWeather || selectedWeather.forecastKind !== "HOURLY_FORECAST" || !selectedWeather.sourceFetchedAt) return;
+if (!selectedVenue || resolvePhysicalBank(selectedVenue, predictionFeed?.date ?? TODAY).weatherApplicability !== "OUTDOOR") return;
 
     const nextWeatherActual = convertPredictionWeatherToResultWeatherActual(selectedWeather);
 if (ENABLE_PREDICTION_DEBUG_LOGS) {
