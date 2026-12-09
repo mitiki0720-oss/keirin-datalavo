@@ -1,5 +1,9 @@
 ﻿import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { raceScheduleData } from "../data/raceScheduleData";
+import { buildLocalPaperPlanSidecar, downloadLocalPaperPlanSidecar } from "../lib/localPaperPlanSidecar";
+import { buildPhysicalBankLines, resolvePhysicalBank, type BankWeatherApplicability } from "../lib/physicalBankMaster";
+import { makePredictionArchive, isNonformalV12Text, type PredictionArchiveKind } from "../lib/predictionArchiveRouting";
+import { resolveOfficialSaveTiming, verifyPredictionRoster, verifyLocalPlanMetadata, verifyLocalPlanOdds, commitOfficialPaperPlan, type LocalPaperSaveEvidence, type OfficialTimingFeed } from "../lib/officialPredictionSaveTiming";
 import { isOfficialResultOnHold } from "../lib/officialResultConflict.mjs";
 import { useRef } from "react";
 import type { DailyMetricItem } from "../types/dailyMetrics";
@@ -9,7 +13,6 @@ import {
   findPlayerCardByRegistrationNo,
   loadPlayerCardIndex,
   loadPlayerCardMarkdown,
-  normalizeRegistrationNo,
 } from "../lib/playerCards";
 import {
   buildKeirinPredictionExport,
@@ -40,6 +43,8 @@ import {
 import { PredictionRetentionPanel } from "./PredictionRetentionPanel";
 import {
   buildPredictionGptMaterialSourceContract,
+  inspectExplicitPredictionRegistrationNo,
+  resolvePredictionRegistrationNo,
   type PredictionRegistrationIdentityCandidate,
 } from "../lib/predictionGptSourceContract";
 import { loadKurariExRiderExactIndex } from "../lib/kurariExData";
@@ -325,6 +330,7 @@ export type PredictionRaceItem = {
   date?: string;
   venueCode?: string;
   time?: string;
+  officialSchedule?: NonNullable<ReturnType<typeof resolveOfficialSaveTiming>["schedule"]> | null;
   title?: string;
   lineup?: string;
   charilotoLineupRaw?: string;
@@ -342,8 +348,19 @@ export type PredictionRaceItem = {
   lineupObservation?: { date?: string; venueCode?: string; raceNo?: number; provider?: string; fetchedAt?: string } | null;
   sourceNote?: string;
   oddsNote?: string;
-  oddsAcquisition?: { date?: string; venueCode?: string; raceNo?: number; status?: string; provider?: string; requestedAt?: string | null; fetchedAt?: string | null; reason?: string };
-  oddsObservation?: { date?: string; venueCode?: string; raceNo?: number; provider?: string; fetchedAt?: string } | null;
+  oddsAcquisition?: { date?: string; venueCode?: string; raceNo?: number; status?: string; provider?: string; requestedAt?: string | null; fetchedAt?: string | null; reason?: string; sourceUrl?: string | null; httpAttempted?: boolean };
+  oddsObservation?: { date?: string; venueCode?: string; raceNo?: number; provider?: string; fetchedAt?: string; sourceUrl?: string | null } | null;
+  preRaceOddsSnapshot?: {
+    oddsObservation: NonNullable<PredictionRaceItem["oddsObservation"]>;
+    oddsAcquisition?: PredictionRaceItem["oddsAcquisition"];
+    scheduledStartTime: string;
+    riderCars: string[];
+    oddsTrifecta: PredictionTrifectaItem[];
+    oddsPreview?: PredictionOddsPreviewItem[];
+    favoriteCombination?: string;
+    favoriteOdds?: number | null;
+    reusedAt?: string | null;
+  } | null;
   resultNote?: string;
   lead?: string;
   coreBuy?: string;
@@ -512,6 +529,8 @@ export type PredictionRiderItem = {
   registrationNoSource?: string;
   registrationNoStatus?: string;
   registrationNoTrustStatus?: string;
+  registrationNoSourceFetchedAt?: string;
+  registrationNoSourceUrl?: string;
   playerId?: string | number;
   racerId?: string | number;
   athleteId?: string | number;
@@ -662,6 +681,19 @@ export type PredictionWeatherData = {
   referenceText: string;
   sourceUrl?: string;
   sourceFetchedAt?: string;
+  sourceRequestedAt?: string;
+  targetVenue?: string;
+  targetDate?: string | null;
+  targetRaceTime?: string | null;
+  forecastTargetJst?: string;
+  forecastKind?: "HOURLY_FORECAST" | "CURRENT_MODEL_FALLBACK";
+  latitude?: number;
+  longitude?: number;
+  windSpeedKmh?: number | null;
+  windDirectionDegrees?: number | null;
+  temperatureC?: number | null;
+  precipitationMm?: number | null;
+  weatherCode?: number | null;
 };
 
 export type PredictionSlotRecord = {
@@ -672,6 +704,7 @@ export type PredictionSlotRecord = {
   raceNumber: number;
   predictionText: string;
   predictionJson?: StructuredPrediction;
+  saveEvidence?: LocalPaperSaveEvidence;
   savedAt: string;
   saveState?: PredictionSlotSaveState;
 };
@@ -1969,6 +2002,7 @@ export const extractPredictionTrifectaCandidates = (value: string) => {
 };
 
 export const extractPredictionBetEntriesWithFallback = (predictionText: string): PredictionBetEntry[] => {
+  if (isNonformalV12Text(predictionText)) return [];
   const entries = extractPredictionBetEntries(predictionText);
   if (entries.length > 0) return entries;
   const normalizedText = String(predictionText ?? "").normalize("NFKC");
@@ -2411,6 +2445,11 @@ export type PredictionWeatherCacheEntry = {
 type PredictionWeatherPayload = {
   sourceUrl?: string;
   sourceFetchedAt?: string;
+  sourceRequestedAt?: string;
+  timezone?: string;
+  utc_offset_seconds?: number;
+  current_units?: Record<string, string>;
+  hourly_units?: Record<string, string>;
   current?: {
     time?: string;
     temperature_2m?: number;
@@ -2485,7 +2524,7 @@ export const PREDICTION_VENUE_COORDINATE_MAP: Record<string, PredictionVenueCoor
 
 export const predictionWeatherCache = new Map<string, PredictionWeatherCacheEntry>();
 const predictionWeatherPayloadCache = new Map<string, PredictionWeatherPayloadCacheEntry>();
-const PREDICTION_WEATHER_SESSION_CACHE_PREFIX = "kurari-weather-v1:";
+const PREDICTION_WEATHER_SESSION_CACHE_PREFIX = "kurari-weather-v2:";
 export const missingVenueWarningKeys = new Set<string>();
 export const favoriteFeedWarningKeys = new Set<string>();
 export const progressWarningKeys = new Set<string>();
@@ -2506,7 +2545,7 @@ export const normalizePredictionVenueAlias = (value?: string | null) => {
   return normalized;
 };
 
-type KeirinJpEntriesFeed = {
+type KeirinJpEntriesFeed = OfficialTimingFeed & {
   date?: string;
   venues?: Array<{
     date?: string;
@@ -2534,76 +2573,56 @@ type KeirinJpEntryRegistrationCandidate = {
   className?: string;
 };
 
-const normalizePredictionRegistrationNo = (value: unknown) => {
-  const digits = String(value ?? "").normalize("NFKC").replace(/\D/gu, "");
-  return /^\d{5,6}$/u.test(digits) ? digits.padStart(6, "0") : "";
-};
-
 const buildKeirinJpEntryRegistrationLookup = (feed?: KeirinJpEntriesFeed | null) => {
   const lookup = new Map<string, KeirinJpEntryRegistrationCandidate | null>();
-  const add = (key: string, candidate: KeirinJpEntryRegistrationCandidate) => {
-    if (!key || !candidate.registrationNo) return;
-    const current = lookup.get(key);
-    if (current === null) return;
-    if (current && current.registrationNo !== candidate.registrationNo) {
-      lookup.set(key, null);
-      return;
-    }
-    lookup.set(key, candidate);
-  };
-
   for (const venue of feed?.venues ?? []) {
-    const date = String(venue.date ?? feed?.date ?? "").trim();
+    const date = String(venue.date ?? "").trim();
     const venueCode = String(venue.venueCode ?? "").trim();
-    const venueNameKey = normalizePredictionVenueName(venue.venueName);
+    if (date !== feed?.date || !/^\d{2}$/u.test(venueCode)) continue;
     for (const race of venue.races ?? []) {
       const raceNo = Number(race.raceNumber);
-      if (!date || !Number.isFinite(raceNo)) continue;
+      if (!Number.isInteger(raceNo) || raceNo <= 0) continue;
       for (const entry of race.entries ?? []) {
         const carNo = String(entry.carNo ?? "").trim();
-        const registrationNo = normalizePredictionRegistrationNo(entry.registrationNo);
-        if (!carNo || !registrationNo) continue;
-        const candidate = {
-          registrationNo,
-          name: entry.name,
-          prefecture: entry.prefecture,
-          term: entry.graduationTerm,
-          className: entry.raceClass,
-        };
-        if (venueCode) add([date, "code", venueCode, raceNo, carNo].join("|"), candidate);
-        if (venueNameKey) add([date, "venue", venueNameKey, raceNo, carNo].join("|"), candidate);
+        const registrationNo = entry.registrationNo;
+        if (!/^[1-9]$/u.test(carNo) || typeof registrationNo !== "string" || !/^\d{6}$/u.test(registrationNo)) continue;
+        const key = [date, venueCode, raceNo, carNo].join("|");
+        if (lookup.has(key)) { lookup.set(key, null); continue; }
+        lookup.set(key, { registrationNo, name: entry.name, prefecture: entry.prefecture, term: entry.graduationTerm, className: entry.raceClass });
       }
     }
   }
-
   return lookup;
 };
 
-const enrichPredictionFeedWithKeirinJpEntries = (
+const registrationIdentityName = (value: unknown) => String(value ?? "").normalize("NFKC").replace(/\s/gu, "");
+const registrationIdentityPrefecture = (value: unknown) => registrationIdentityName(value).replace(/[都道府県]$/u, "");
+const registrationIdentityTerm = (value: unknown) => registrationIdentityName(value).replace(/期$/u, "");
+
+export const enrichPredictionFeedWithKeirinJpEntries = (
   feed: PredictionTodayFeed,
   entriesFeed?: KeirinJpEntriesFeed | null,
+  nowMs = Date.now(),
 ): PredictionTodayFeed => {
   const lookup = buildKeirinJpEntryRegistrationLookup(entriesFeed);
-  if (lookup.size === 0) return feed;
-
   let changed = false;
   const venues = (feed.venues ?? []).map((venue) => {
     const venueCode = String(venue.venueCode ?? "").trim();
-    const venueNameKey = normalizePredictionVenueName(venue.venue);
     const races = (venue.races ?? []).map((race) => {
+      const timing = resolveOfficialSaveTiming(entriesFeed, {date:feed.date,venue:venue.venue,venueCode,raceNumber:race.raceNo,scheduledStart:race.time,nowMs,resultKnown:race.raceOperationStatus==="finished" || race.resultStatus==="confirmed",cancelled:race.raceOperationStatus==="cancelled",operationBlocked:false});
       const riders = (race.riders ?? []).map((rider) => {
-        if (normalizePredictionRegistrationNo(getPredictionRiderRegistrationNo(rider))) return rider;
+        const explicit = inspectExplicitPredictionRegistrationNo(rider);
+        if (explicit.conflict || explicit.registrationNo !== "null" || !timing.evidence) return rider;
         const carNo = String(rider.carNo ?? "").trim();
-        const raceNo = Number(race.raceNo);
-        if (!carNo || !Number.isFinite(raceNo)) return rider;
-        const codeKey = [feed.date, "code", venueCode, raceNo, carNo].join("|");
-        const venueKey = [feed.date, "venue", venueNameKey, raceNo, carNo].join("|");
-        const candidate = venueCode && lookup.has(codeKey)
-          ? lookup.get(codeKey)
-          : venueNameKey && lookup.has(venueKey)
-            ? lookup.get(venueKey)
-            : undefined;
-        if (!candidate?.registrationNo) return rider;
+        const candidate = lookup.get([feed.date, venueCode, race.raceNo, carNo].join("|"));
+        const name = registrationIdentityName(rider.fullName || rider.name);
+        const prefecture = registrationIdentityPrefecture(rider.prefecture);
+        const term = registrationIdentityTerm(rider.term);
+        if (!candidate || !name || !prefecture || !term
+          || name !== registrationIdentityName(candidate.name)
+          || prefecture !== registrationIdentityPrefecture(candidate.prefecture)
+          || term !== registrationIdentityTerm(candidate.term)
+          || !timing.roster.some(row => row.car === carNo && row.id === candidate.registrationNo && row.name === name)) return rider;
         changed = true;
         return {
           ...rider,
@@ -2611,13 +2630,15 @@ const enrichPredictionFeedWithKeirinJpEntries = (
           registrationNoSource: "keirin-jp-entries",
           registrationNoStatus: "official-entry-match",
           registrationNoTrustStatus: "official-entry-match",
+          registrationNoSourceFetchedAt: timing.evidence.sourceFetchedAt,
+          registrationNoSourceUrl: timing.evidence.sourceUrl,
         };
       });
-      return { ...race, riders };
+      if (timing.schedule) changed = true;
+      return { ...race, riders, officialSchedule:timing.schedule };
     });
     return { ...venue, races };
   });
-
   return changed ? { ...feed, venues } : feed;
 };
 
@@ -3360,13 +3381,13 @@ export const getPredictionWindDirectionLabel = (degrees?: number | null) => {
 };
 
 export const formatPredictionWeatherTemperature = (value: unknown) => {
-  const number = typeof value === "number" ? value : Number(value);
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
   if (!Number.isFinite(number)) return "観測値未提供";
   return `${Math.round(number)}℃`;
 };
 
 export const formatPredictionWeatherNumber = (value: unknown, unit: string, digits = 0) => {
-  const number = typeof value === "number" ? value : Number(value);
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
   if (!Number.isFinite(number)) return "観測値未提供";
   return `${number.toFixed(digits)} ${unit}`;
 };
@@ -3410,6 +3431,83 @@ export const getPredictionWeatherRaceCacheKey = (
 export const formatPredictionWeatherReferenceForExport = (value?: string | null) =>
   normalizePredictionExportValue(value, "時刻情報なし").replace(/^基準時刻\s*[:：]\s*/u, "");
 
+export const formatPredictionEvidenceTimestamp = (value?: string | null) => {
+  if (!value || !/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/u.test(value) || !Number.isFinite(Date.parse(value))) return "未確認";
+  const ms = Date.parse(value);
+  return value + " / UTC " + new Date(ms).toISOString() + " / JST " +
+    new Date(ms + 9 * 3600000).toISOString().replace(/Z$/u, "+09:00");
+};
+
+export function buildPredictionWeatherExportLines(weather: PredictionWeatherData | null, date: string, venueName: string, raceTime?: string, fallback = "天気情報なし", applicability: BankWeatherApplicability = "UNKNOWN") {
+  const validIso = (v?: string) => Boolean(v && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/u.test(v) && Number.isFinite(Date.parse(v)));
+  const strictTime = /^([01]?\d|2[0-3]):[0-5]\d$/u;
+  const start = strictTime.test(raceTime ?? "") ? Date.parse(date + "T" + raceTime!.padStart(5,"0") + ":00+09:00") : NaN;
+  const target = weather?.forecastTargetJst ?? "";
+  const targetMs = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/u.test(target) ? Date.parse(target + ":00+09:00") : NaN;
+  const fetched = validIso(weather?.sourceFetchedAt) ? Date.parse(weather!.sourceFetchedAt!) : NaN;
+  const requested = validIso(weather?.sourceRequestedAt) ? Date.parse(weather!.sourceRequestedAt!) : NaN;
+  const reasons: string[] = [];
+  if (!weather) reasons.push("WEATHER_UNAVAILABLE");
+  if (!Number.isFinite(start)) reasons.push("SCHEDULED_START_UNKNOWN");
+  if (!Number.isFinite(fetched)) reasons.push("ORIGINAL_FETCH_TIME_UNKNOWN");
+  if (!Number.isFinite(requested) || requested > fetched) reasons.push("REQUEST_TIME_UNVERIFIED");
+  if (Number.isFinite(start) && Number.isFinite(fetched) && fetched >= start) reasons.push("AT_OR_AFTER_SCHEDULED_START");
+  let sourceVerified = false;
+  try {
+    if (weather?.sourceUrl) {
+      const u = new URL(weather.sourceUrl);
+      sourceVerified = u.origin === "https://api.open-meteo.com" && u.pathname === "/v1/forecast" &&
+        u.searchParams.get("timezone") === "Asia/Tokyo" &&
+        u.searchParams.get("wind_speed_unit") === "kmh" &&
+        typeof weather.latitude === "number" && Number.isFinite(weather.latitude) &&
+        typeof weather.longitude === "number" && Number.isFinite(weather.longitude) &&
+        u.searchParams.get("latitude") !== null && Number(u.searchParams.get("latitude")) === weather.latitude &&
+        u.searchParams.get("longitude") !== null && Number(u.searchParams.get("longitude")) === weather.longitude;
+    }
+  } catch { /* malformed source remains unverified */ }
+  if (!sourceVerified) reasons.push("SOURCE_URL_UNVERIFIED");
+  if (!weather || weather.targetVenue !== normalizePredictionWeatherLookupName(venueName) || weather.targetDate !== date || weather.targetRaceTime !== raceTime) reasons.push("RACE_CONTEXT_UNVERIFIED");
+  if (!Number.isFinite(targetMs) || target.slice(0,10) !== date || !Number.isFinite(start) || Math.abs(targetMs-start) > 60*60000) reasons.push("FORECAST_TARGET_MISMATCH");
+  if (weather?.forecastKind !== "HOURLY_FORECAST") reasons.push("NOT_RACE_HOURLY_FORECAST");
+  const validValue = (v?: number | null) => typeof v === "number" && Number.isFinite(v);
+  const validWind = validValue(weather?.windSpeedKmh) && weather!.windSpeedKmh! >= 0;
+  const validDir = validValue(weather?.windDirectionDegrees) && weather!.windDirectionDegrees! >= 0 && weather!.windDirectionDegrees! <= 360;
+  const validRain = validValue(weather?.precipitationMm) && weather!.precipitationMm! >= 0;
+  const fields = [validValue(weather?.weatherCode) && Boolean(weather?.weatherLabel) && weather?.weatherLabel !== "天気情報なし", validValue(weather?.temperatureC), validWind, validDir, validRain];
+  const count = fields.filter(Boolean).length;
+  const quality = !weather ? "UNAVAILABLE" : reasons.length ? "ASOF_UNVERIFIED" : count === 5 ? "VERIFIED_PRE" : count > 0 ? "PARTIAL_PRE" : "UNAVAILABLE";
+  const usable = applicability === "OUTDOOR" && (quality === "VERIFIED_PRE" || quality === "PARTIAL_PRE");
+  const unavailableLabel = applicability === "INDOOR_NA" ? "対象外（屋内・外気象は直接補正しない）" : applicability === "UNKNOWN" ? "屋内外・実開催場未確認／補正保留" : "未取得／事前利用不可";
+  const num = (v?: number | null) => validValue(v) ? String(v) : "未取得";
+  return [
+    "weatherQuality: " + quality,
+    "weatherApplicability: " + applicability,
+    "weatherUse: " + (applicability === "INDOOR_NA" ? "NOT_APPLICABLE" : usable ? "OUTDOOR_MODEL_REFERENCE" : "WITHHELD"),
+    "時点判定基準: 予報取得完了時刻と予定発走を比較（発表時刻・予報対象時刻では代用しない）",
+    "基準時刻: " + formatPredictionWeatherReferenceForExport(weather?.referenceText ?? fallback),
+    "予定発走JST: " + date + " " + (raceTime ?? "未確認"),
+    "予報対象時刻JST: " + (Number.isFinite(targetMs) ? target + "+09:00" : "未確認"),
+    "予報対象時刻UTC: " + (Number.isFinite(targetMs) ? new Date(targetMs).toISOString() : "未確認"),
+    "情報区分: " + (weather?.forecastKind ?? "未確認") + "（場外モデル値・場内実測ではない）",
+    "source名: " + (weather ? "Open-Meteo forecast" : "未取得"),
+    "source種別: unknown（公式場内観測として扱わない）",
+    "取得日時: " + formatPredictionEvidenceTimestamp(weather?.sourceFetchedAt),
+    "元リクエスト日時: " + formatPredictionEvidenceTimestamp(weather?.sourceRequestedAt),
+    "予報発表・モデル更新日時: 未取得（取得日時で代用しない）",
+    "取得URL: " + (weather?.sourceUrl ?? "未取得"),
+    "取得地点: 緯度 " + num(weather?.latitude) + " / 経度 " + num(weather?.longitude) + "（リクエスト地点・地上10mモデル風）",
+    "発走との対象時刻差: " + (Number.isFinite(start) && Number.isFinite(targetMs) ? Math.abs(targetMs-start)/60000 + " 分" : "未確認"),
+    "検証理由: " + (reasons.length ? reasons.join(" / ") : "対象日・会場・発走時刻・予報対象時刻・元取得時刻を照合"),
+    "天候: " + (usable && fields[0] ? weather!.weatherLabel : unavailableLabel),
+    "気温: " + (usable && fields[1] ? num(weather?.temperatureC) + " ℃" : unavailableLabel),
+    "風速: " + (usable && validWind ? (weather!.windSpeedKmh! / 3.6).toFixed(2) + " m/s（原値 " + num(weather?.windSpeedKmh) + " km/h、換算前の原値を保存）" : unavailableLabel),
+    "風向: " + (usable && validDir ? weather!.windDirectionText + " / " + num(weather?.windDirectionDegrees) + "°（吹いてくる方向）" : unavailableLabel),
+    "降水: " + (usable && validRain ? num(weather?.precipitationMm) + " mm（予報対象時刻までの直前1時間合計）" : unavailableLabel),
+    "採用予報: " + (usable ? target + " JST" : applicability === "INDOOR_NA" ? "対象外（外気象）" : "事前採用なし"),
+    "利用制限: 予定発走前取得の検査であり、実発走・独立封印・場内実測の証明ではない。屋内は外部風雨・外気温を直接補正に使用せず、未取得もHOLD理由にしない。屋外のみ確認済みの場外モデル値を参考にできる。欠損・不適格・実開催場／屋内外不明は該当気象補正のみ保留し、他の分析を継続。再取得は発走前のみ、屋内外が確認できた対象項目について行う。",
+  ];
+}
+
 export const getPredictionWeatherMinutesFromIso = (isoText?: string | null) => {
   if (!isoText) return null;
   const match = isoText.match(/T(\d{2}:\d{2})/);
@@ -3426,15 +3524,15 @@ export const resolvePredictionHourlyForecastIndex = ({
   raceTime?: string | null;
 }) => {
   const targetMinutes = getPredictionTimeMinutes(raceTime ?? "");
-  if (targetMinutes === null || hourlyTimes.length === 0) return -1;
+  if (!/^([01]?\d|2[0-3]):[0-5]\d$/u.test(raceTime ?? "") || targetMinutes === null || hourlyTimes.length === 0) return -1;
 
   const candidates = hourlyTimes
     .map((time, index) => ({ index, time, date: time.slice(0, 10), minutes: getPredictionWeatherMinutesFromIso(time) }))
-    .filter((item) => item.minutes !== null);
+    .filter((item) => item.minutes !== null && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/u.test(item.time));
   if (candidates.length === 0) return -1;
 
-  const sameDateCandidates = isoDate ? candidates.filter((item) => item.date === isoDate) : candidates;
-  const activeCandidates = sameDateCandidates.length > 0 ? sameDateCandidates : candidates;
+  const activeCandidates = candidates.filter((item) => (!isoDate || item.date === isoDate) && item.minutes !== null && Math.abs(item.minutes - targetMinutes) <= 60);
+  if (activeCandidates.length === 0) return -1;
 
   return activeCandidates.reduce((bestIndex, current) => {
     if (bestIndex === -1) return current.index;
@@ -3516,10 +3614,12 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
     url.searchParams.set("wind_speed_unit", "kmh");
     url.searchParams.set("precipitation_unit", "mm");
 
+    const sourceRequestedAt = new Date().toISOString();
     payloadPromise = fetch(url.toString(), { cache: "no-store" }).then(async (response) => {
       if (!response.ok) throw new Error(`prediction-weather-failed-${response.status}`);
       const payload = await response.json() as PredictionWeatherPayload;
-      return { ...payload, sourceUrl: url.toString(), sourceFetchedAt: new Date().toISOString() };
+      if (payload.utc_offset_seconds !== 32400) throw new Error("prediction-weather-timezone-unverified");
+      return { ...payload, sourceUrl: url.toString(), sourceRequestedAt, sourceFetchedAt: new Date().toISOString() };
     });
     predictionWeatherPayloadCache.set(payloadCacheKey, {
       fetchedAt: Date.now(),
@@ -3535,8 +3635,7 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
     if (sessionCached?.data) return sessionCached.data;
     throw error;
   }
-  const current = payload.current;
-  if (!current) throw new Error("prediction-weather-missing");
+  const current = payload.current ?? {};
 
   const hourlyTimes = payload.hourly?.time ?? [];
   const hourlyIndex = resolvePredictionHourlyForecastIndex({
@@ -3547,6 +3646,12 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
   const selectedHourlyTime = hourlyIndex >= 0 ? hourlyTimes[hourlyIndex] : undefined;
   const selectedHourlyTimeLabel = formatPredictionWeatherUpdatedAt(selectedHourlyTime);
   const useHourly = hourlyIndex >= 0;
+  if (options.isoDate && options.raceTime && !useHourly) throw new Error("prediction-weather-race-forecast-unavailable");
+  const rawTargetTime = useHourly ? selectedHourlyTime : current.time;
+  if (!rawTargetTime) throw new Error("prediction-weather-target-missing");
+  if (options.isoDate && rawTargetTime.slice(0, 10) !== options.isoDate) throw new Error("prediction-weather-target-date-mismatch");
+  const units = useHourly ? payload.hourly_units : payload.current_units;
+  if (units?.wind_speed_10m !== "km/h" || units?.temperature_2m !== "°C" || units?.precipitation !== "mm" || units?.wind_direction_10m !== "°") throw new Error("prediction-weather-units-unverified");
 
   const weatherCode = useHourly ? payload.hourly?.weather_code?.[hourlyIndex] : current.weather_code;
   const temperature = useHourly ? payload.hourly?.temperature_2m?.[hourlyIndex] : current.temperature_2m;
@@ -3555,14 +3660,29 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
   const precipitation = useHourly ? payload.hourly?.precipitation?.[hourlyIndex] : current.precipitation;
   const adoptedTimeText = useHourly ? selectedHourlyTimeLabel : formatPredictionWeatherUpdatedAt(current.time);
 
-  const data = {
+  const finite = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) ? value : null;
+  const nonnegative = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+  const data: PredictionWeatherData = {
     sourceUrl: payload.sourceUrl,
     sourceFetchedAt: payload.sourceFetchedAt,
+    sourceRequestedAt: payload.sourceRequestedAt,
+    targetVenue: normalizedVenueName,
+    targetDate: options.isoDate,
+    targetRaceTime: options.raceTime,
+    forecastTargetJst: rawTargetTime,
+    forecastKind: useHourly ? "HOURLY_FORECAST" : "CURRENT_MODEL_FALLBACK",
+    latitude: coordinates.latitude,
+    longitude: coordinates.longitude,
+    windSpeedKmh: nonnegative(windSpeed),
+    windDirectionDegrees: typeof windDirection === "number" && windDirection >= 0 && windDirection <= 360 ? windDirection : null,
+    temperatureC: finite(temperature),
+    precipitationMm: nonnegative(precipitation),
+    weatherCode: finite(weatherCode),
     weatherLabel: getPredictionWeatherLabelFromCode(typeof weatherCode === "number" ? weatherCode : undefined),
     temperatureText: formatPredictionWeatherTemperature(temperature),
-    windSpeedText: formatPredictionWeatherNumber(windSpeed, "km/h"),
-    windDirectionText: getPredictionWindDirectionLabel(typeof windDirection === "number" ? windDirection : undefined),
-    precipitationText: formatPredictionWeatherNumber(precipitation, "mm", 1),
+    windSpeedText: formatPredictionWeatherNumber(nonnegative(windSpeed), "km/h", 1),
+    windDirectionText: getPredictionWindDirectionLabel(typeof windDirection === "number" && windDirection >= 0 && windDirection <= 360 ? windDirection : undefined),
+    precipitationText: formatPredictionWeatherNumber(nonnegative(precipitation), "mm", 1),
     updatedAtText: adoptedTimeText,
     referenceText: buildPredictionWeatherReferenceText({
       raceTime: options.raceTime,
@@ -3599,8 +3719,8 @@ export const convertPredictionWeatherToResultWeatherActual = (
     windSpeed: weather.windSpeedText ?? "",
     temperature: weather.temperatureText ?? "",
     precipitation: weather.precipitationText ?? "",
-    fetchedAt: weather.updatedAtText ?? new Date().toISOString(),
-    referenceText: weather.referenceText ?? "",
+    fetchedAt: weather.sourceFetchedAt || undefined,
+    referenceText: `${weather.referenceText ?? ""} / 対象時刻JST: ${weather.forecastTargetJst ?? "未確認"} / 場外モデル予報・場内実測ではない`,
     source: "open-meteo",
   };
 };
@@ -4294,40 +4414,41 @@ export const buildPredictionOddsBuckets = (race?: PredictionRaceItem | null, dat
   ];
 };
 
-const buildPredictionVenueSummaryExportLines = ({
-  venueSummary,
-}: {
-  venue: PredictionVenueItem;
-  race: PredictionRaceItem;
-  gradeLabel: string;
-  venueSummary: PredictionVenueSummary;
-}) => {
-  const physicalSource = [venueSummary.bankLength, venueSummary.bankFeature, ...(venueSummary.masterDigest?.bankSpecs ?? [])].join("\n").normalize("NFKC");
-  const patterns = [
-    /(?:周長|バンク長)\s*[:：]?\s*\d+(?:\.\d+)?\s*m/gu,
-    /(?:みなし|見なし|見做し)?直線(?:距離|長)?\s*[:：]?\s*\d+(?:\.\d+)?\s*m/gu,
-    /(?:カント(?:角度|角)?|傾斜(?:角度)?)\s*[:：]?\s*\d+(?:\.\d+)?\s*(?:度|°)(?:\s*\d+\s*(?:分|′|'))?(?:\s*\d+\s*(?:秒|″|"))?/gu,
-    /(?:(?:ホーム|バック|センター)\s*)?(?:幅員|幅)\s*[:：]?\s*\d+(?:\.\d+)?\s*m/gu,
-  ];
-  const specs = [...new Set(patterns.flatMap(pattern => [...physicalSource.matchAll(pattern)].map(match => match[0])))];
-  const circumference = venueSummary.bankLength.normalize("NFKC").match(/\d+(?:\.\d+)?\s*m/u)?.[0];
-  return ["[C. バンク基本仕様]", circumference ? `- 周長: ${circumference}` : "- 周長: 未取得", ...specs.map(spec => `- ${spec}`)];
-};
-
 export const PAST_ANALYSIS_REFERENCE_TEXT = [
+  "【最優先：全R分析・欠損再取得・競輪分析DB直接参照・v1.2完全準拠・Web保存互換】",
+  "本素材の全対象Rを同じ回答内で番号順に分析してください。競輪予想プロジェクト｜完全運用ルール v1.2を最初に全文確認し、厳密に従ってください。以下は重点指示であり、本則の省略・緩和を認めません。旧版の分析停止指示を混在させず、現行Web移行規定（第09・10-A章）を守ってください。",
+  "",
+  "■ 1. 競輪分析DBの直接参照",
   "【過去分析データの参照先】",
-  "競輪予想プロジェクト｜完全運用ルール v1.1に従ってください。",
-  "Monthly・EXなどの過去分析は、現行の競輪分析DBをGoogle Drive／Google Sheets経由で直接参照してください。",
+  "現行DBをGoogle Drive／Google Sheets経由で実際に読み取ってください。DBは読み取り専用です。",
   "https://docs.google.com/spreadsheets/d/1n4iw7orNxBa9kZd-O4NzCw8U4tPkzjFj4HJNhT3hQis/edit",
-  "109→97→92→93を起点に、対象会場・級班・選手・対戦・条件に必要な分析を取得してください。",
-  "固定版と最新日次更新版を区別し、対象日の予想時点までに利用できた版とデータだけを使ってください。後日取得・更新された情報で過去時点の不足を埋めないでください。",
-  "一部しか参照できない場合はDB_PARTIALとして参照済みと未取得を区別し、必要なDB参照を確認できない場合はv1.1のHOLD_DB_ACCESS規定に従ってください。",
-  "本素材は当日の出走情報を中心とした資料です。",
-  "旧Web分析を現行DBの代用にせず、取得できない情報は未取得として扱ってください。",
-  "KURARI INDEXは正式採用前のため、本番予想には使用しないでください。",
-  "発走前の公式情報による補足は可能です。取得元・取得時刻・対象日・登録番号の対応を確認し、既存情報との差異を明示してください。",
-  "v1.1のHOLD規定を優先し、取得不可・未確認・矛盾を推測で埋めたり、候補数を満たすために根拠のない買い目を作らないでください。",
-  "購入点数・投資額の既存契約は通常の予想が成立する場合の条件です。HOLDを解除する指示ではありません。",
+  "必須参照順序：109（A3:G3）→97→92（A53以降・B54）→93→83→49→51→120。最新受領日・登録R数・集計期間・母数・品質状態を確認し、対象会場・級班・選手・対戦・条件に関係するMonthly／EX（26・16・17・58・100・115・116・118等の必要範囲）を実際に参照してください。対象日前の適格な過去観測のみ使用し、固定版と日次差分、受領日と集計終端を区別してください。",
+  "DB_READ_OK／DB_PARTIAL／HOLD_DB_ACCESSを区別。同期失敗だけで諦めず直接読取・範囲分割で再取得。DB_PARTIALは適格な取得済み情報で継続。HOLD_DB_ACCESSはDB依存判断・購入評価を保留し、確認済み当日情報による参考分析を継続。現行互換はC/SKIP・0点・正式HOLD両券面なし。旧DB・旧Web分析・STALE情報で代用しない。共有照会セル・数式・履歴・モデル・採否・DBの書換え禁止。",
+  "",
+  "■ 2. 当日情報・再取得・徹底分析",
+  "全選手の必須30列・登録番号（6桁文字列、先頭0保持）・競走得点・脚質・ギア・B/H/S・逃捲差マ・率と着順度数・近況・今節/前節・年間成績・同走路成績・当所5年・コメント・並びraw・欠場/変更・事前オッズを確認してください。数値の期間・分母・sourceID・数値期間ID・原文値・取得元URL・取得日時・source種別を保存。登録番号は完全一致で照合し、氏名のみや類似名で確定しない。未取得・不明・対象外・実測0を区別する。",
+  "不足・古い情報・矛盾があれば発走前に利用可能なネット検索・対象ページ確認で再取得してください。出走表・本人・欠場はKEIRIN.JP、並び・コメント・近況等はKDreams・netkeirin・WINTICKET、バンクは会場公式等を用途別に確認。再取得の成否・対象日/R・URL・元取得時刻（UTC/JST）・値・差異・取得不能理由を記録。取得できない項目のみ保留し、確認済み情報で可能な分析を続ける。未取得の創作・0埋め・unknownのofficial化は禁止。",
+  "選手能力・近況・ライン・会場・適格なMonthly/EX・適用可能な気象を中心に分析し、オッズだけで着順評価を固定しない。Monthlyの過去失敗構造・MRG最新採否と、EXの選手・対戦・会場・級班・時間帯・条件別成績を照合。本線・対抗・別線・単騎・主導権・番手・追走不安・ライン崩れ・着順別評価・頭2車の正逆・3着候補漏れ・組合せ漏れ・反対材料を確認。ガールズには男子のライン固定を強制しない。低母数・未検証・SOURCE_ONLY・HOLD・BLOCKED等の品質制限を守り、未検証ルールの自動採用・偽の確率/期待値は禁止。KURARI INDEXは研究専用。",
+  "バンク基本仕様は会場コードと名称を照合した現行参照表を優先し、出典・確認日・改修前後・実開催場を確認する。比較表の数値を全場公式確認済みと扱わず、借上げ・向日町再整備・PIST6等は物理走路と主催名を区別。現行寸法を過去の成績に遡及適用しない。",
+  "全Rの屋内外区分を確認。weatherApplicability: INDOOR_NA / OUTDOOR / UNKNOWNとweatherQuality（取得品質）・weatherUse（適用可否）を区別。NOT_APPLICABLE・WITHHELDは補正しない。完全屋内は外部風雨の直接補正を適用せず、外気象未取得をHOLD理由にしない。屋外は原則気象庁、代替としてOpen-Meteo等の事前予報を確認し、天気・風向・風速（原単位とm/s、km/h÷3.6）・気温・降水・対象地点/時刻・発表/取得日時・予報/観測/場内実測区分を記録。気象不足・屋内外不明は当該補正のみ停止。バンク周長・みなし直線・カント等を確認し、根拠なく風向を向かい風/追い風へ変換しない。",
+  "オッズは取得成功表示でなく券種・実数値・組番・対象R・出典URL・元取得時刻を検証。oddsQuality: VERIFIED_PRE / PARTIAL_PRE / UNAVAILABLE / ASOF_UNVERIFIED。部分取得と全件取得を区別し、必要値を発走前に再取得。不能なら採算・購入評価のみ保留し、展開分析を継続。キャッシュ再利用時刻で元取得時刻を代用しない。",
+  "",
+  "■ 3. 時点・分析状態・点数・集計適格性",
+  "発走予定・締切・実発走（確認可能なら）・実際の現在JSTを確認し回答直前にも再確認。analysisTimeClass: PRE_START / POST_START_REFERENCE / RESULT_KNOWN / TIME_UNKNOWN。発走後・時点不明・結果既知を正式事前予想にしない。結果未参照の発走後参考分析は時点確認可能な発走前保存資料のみ。発走後に結果・最終オッズ・更新個票を補足検索しない。結果既知なら新規候補を作らず事後分析担当へ引き継ぐ。同日結果・未来・対象R結果を事前根拠に混入しない。取得時刻・予想作成時刻・購入確定時刻・独立時点証拠は分離し、ZはUTC、JSTは+09:00。時刻を捏造しない。",
+  "analysisStatus: COMPLETE / PARTIAL / INSUFFICIENT / CANCELLED、analysisGrade: A/B/C/未確定、evaluationEligibility: PRE_ELIGIBLE / REFERENCE_ONLY / EXCLUDED / UNVERIFIEDを分析時点・情報品質・購入予定と独立判定。互換ヘッダーのCと実質評価を区別。PRE_ELIGIBLEは既存品質・時点ゲートに適合する場合のみ。",
+  "現行Web互換：A/BUYは3連単8〜10点、B/VALUE_BUYは10〜14点、C/SKIPは購入0点。購入予定と実投票を区別。investmentYen=purchasePoints×100、candidateCountは購入候補＋影候補の重複なし実数。18点固定購入・候補水増し・欠場車番・重複・無条件増点・原則2車単の新規購入は禁止。",
+  "Cでも本線・対抗・着順別評価を行い、根拠のある参考候補は第09章の「■参考分析（購入・正式成績対象外）」に文章で分離。参考候補は固定点数未決定、4列券面行にせずpurchasePoints・investmentYen・candidateCount・shadowPoints・正式成績に含めない。通常の事前C/SKIPのみ適格な影候補を保存可。オッズ不足で採算根拠が足りない場合はC/SKIP・0点、参考候補は本文のみ。DB取得失敗・発走後・時点不明・結果既知等の現行Web正式HOLDはC/SKIP・0点、両券面欄なし、candidateCount: 0、predictionStatus: HOLDとreasonCodesを保持。DB_ACCESS: HOLD_DB_ACCESSを隠さない。結果既知・適格資料なし・重大な出走者矛盾・中止では新規参考組番も生成しない。公式中止/不成立はCANCELLED・EXCLUDED、通常予想・着順・当否・損失対象外。参考分析で既存正式原本を上書きしない。同じRを上書きする場合は参考原文を別TXTに保管。",
+  "",
+  "■ 4. 出力・Web保存互換【厳守】",
+  "対象Rを省略せず、1R＝独立したtextコードブロック1個、番号昇順。固定単Rヘッダー、7キー（date/venue/race/raceSelectGrade/purchaseDecision/purchasePoints/investmentYen）、6見出し（【出走表】【並び】【展開】【買い目】【影目】【設計メモ】）を規定順に各1回。COPY RANGEの実対象集合に一致させる。両券面欄には規定の4列形式（各01から連番）または「なし」単独のみ記載。正式見出し以外の行頭を「買い目」「影目」「影買い目」（【付きも含む）にせず、購入候補・影候補等を使う。固定キー再掲・他Rヘッダー・全R集計表・追加の独立【…】見出し・本文内コードフェンス禁止。小見出しは■。",
+  "各Rに全車の必須30列・近況等の数値証拠・展開・気象・DB_ACCESS・実参照シート/範囲/条件/数値/期間/母数/品質/利用または不使用理由・source名/URL/種類/取得日時・再取得記録・未確認事項・purchaseFinalizedAt・oddsSourceTime・predictionCreatedJST・PRED_ASOF_STATUS・predictionStatus・reasonCodes・analysisStatus・analysisTimeClass・analysisGrade・oddsQuality・weatherQuality・weatherApplicability・weatherUse・evaluationEligibilityを保存。新メタは原文保存用で現行parserの構造化保存を保証しない。",
+  "projectRuleVersion: v1.2",
+  "INDEX: RESEARCH_ONLY_NOT_USED",
+  "",
+  "■ 5. 最終品質監査【必須】",
+  "回答直前に発走時点を再確認し、P01～P22およびP22a～eを全Rに実施。完成本文をNFKC正規化・改行統一・各行trim後に検査し、禁止行頭・見出し・固定キー・連番・点数・金額・候補数・重複・対象R数・正式HOLD空券面・参考分析の混入なしを照合。可能ならコードで検査し提出前に修正。実行していない検査をPASSとせず、静的検査・実parser・Web実保存・TXT/TSV抽出を区別する。",
+  "情報不足・DB取得失敗・発走済みRも省略せず可能な分析を継続し、分析状態と現行Web互換の正式HOLDを区別する。保存エラーの再掲は元の内容・候補・判断・時刻・出典を保持し形式のみ修正。事後の正式予想生成・原本の遡及変更は禁止。",
+  "確認質問・前置き・総括は不要です。予想本体の独立したtextコードブロックのみ出力してください。",
 ].join("\n");
 
 export const buildPredictionExportText = ({
@@ -4394,7 +4515,7 @@ export const buildPredictionExportText = ({
     const sourceLabel = getPredictionOperationLabel(venue, exportRace) || operationLabel;
     const reason = getPredictionOperationReason(venue, exportRace);
     return [
-      ...(includePastAnalysisReference ? [PAST_ANALYSIS_REFERENCE_TEXT, ""] : []),
+      ...(includePastAnalysisReference ? [PAST_ANALYSIS_REFERENCE_TEXT, "", buildKeirinPredictionOutputFormatContract({ date, venue: venue.venue, targetRaceNumbers: [exportRace.raceNo] }), ""] : []),
       exSourceContractText,
       "",
       "[A. レース基本情報]",
@@ -4428,7 +4549,7 @@ export const buildPredictionExportText = ({
   void memo;
 
   return [
-    ...(includePastAnalysisReference ? [PAST_ANALYSIS_REFERENCE_TEXT, ""] : []),
+    ...(includePastAnalysisReference ? [PAST_ANALYSIS_REFERENCE_TEXT, "", buildKeirinPredictionOutputFormatContract({ date, venue: venue.venue, targetRaceNumbers: [exportRace.raceNo] }), ""] : []),
     exSourceContractText,
     "",
     "[A. レース基本情報]",
@@ -4440,7 +4561,10 @@ export const buildPredictionExportText = ({
     `グレード: ${normalizePredictionExportValue(gradeLabel, "グレード情報なし")}`,
     `race_id: ${raceIdLabel}`,
     `レースタイトル: ${raceTitleLabel}`,
-    `公式出走表取得記録: ${feed?.source?.officialEntriesFetchCompletedAt || feed?.source?.officialEntriesGeneratedAt || "未取得"}（予想確定時刻・実投票時刻ではない）`,
+    `公式投票締切JST: ${exportRace.officialSchedule?.deadlineJst ?? "未確認"}（KEIRIN.JP掲載値・実発売状態の証明ではない）`,
+    `公式締切取得記録: ${formatPredictionEvidenceTimestamp(exportRace.officialSchedule?.sourceFetchedAt)} / 一覧取得URL: ${exportRace.officialSchedule?.sourceUrl ?? "未取得"}`,
+    `公式出走表取得記録: ${formatPredictionEvidenceTimestamp(feed?.source?.officialEntriesFetchCompletedAt)}（予想確定時刻・実投票時刻ではない）`,
+    `公式出走表生成記録: ${formatPredictionEvidenceTimestamp(feed?.source?.officialEntriesGeneratedAt)}（取得完了時刻で代用しない）`,
     "【予想出力の固定契約】",
     "ruleVersion: v2026-10",
     "ticketMode: ABC_8_TO_14_SHADOW_VALUE_TRIFECTA",
@@ -4453,20 +4577,10 @@ export const buildPredictionExportText = ({
     "[B. KDreams 並び予想 / 周回予想]",
     lineupText,
     "",
-    ...buildPredictionVenueSummaryExportLines({ venue, race: exportRace, gradeLabel, venueSummary }),
+    ...buildPhysicalBankLines(venue, date),
     "",
     "[E. 天気 / 風]",
-    `基準時刻: ${formatPredictionWeatherReferenceForExport(weather?.referenceText ?? weatherFallbackText)}`,
-    `天候: ${normalizePredictionExportValue(weather?.weatherLabel ?? weatherFallbackText, "天気情報なし")}`,
-    `気温: ${normalizePredictionExportValue(weather?.temperatureText ?? weatherFallbackText, "気温情報なし")}`,
-    `風速: ${normalizePredictionExportValue(weather?.windSpeedText ?? weatherFallbackText, "風速情報なし")}`,
-    `風向: ${normalizePredictionExportValue(weather?.windDirectionText ?? weatherFallbackText, "風向情報なし")}`,
-    `降水: ${normalizePredictionExportValue(weather?.precipitationText ?? weatherFallbackText, "降水情報なし")}`,
-    `採用予報: ${normalizePredictionExportValue(weather?.updatedAtText ?? weatherFallbackText, "時刻情報なし")}`,
-    `source名: ${weather ? "Open-Meteo forecast（場外地点の予報／場内実測ではない）" : "未取得"}`,
-    "source種別: unknown（公式場内観測として扱わない）",
-    `取得日時: ${weather?.sourceFetchedAt || "未取得（予報対象時刻で代用しない）"}`,
-    `取得URL: ${weather?.sourceUrl || "未取得"}`,
+    ...buildPredictionWeatherExportLines(weather, date, venue.venue, exportRace.time, weatherFallbackText, resolvePhysicalBank(venue, date).weatherApplicability),
     "",
     "[F. KDreams 出走表詳細]",
     resolvedRiderBasicText,
@@ -5339,7 +5453,8 @@ export const buildFeaturedRaceData = ({
   const oddsVenueCode = predictionVenue?.venueCode;
   const oddsTone = getFeaturedRaceOddsTone(predictionRace, oddsDate, oddsVenueCode);
   const lineupComment = getFeaturedRaceLineupComment(predictionRace);
-  const weatherComment = getFeaturedRaceWeatherComment(weather);
+  const applicability = predictionVenue ? resolvePhysicalBank(predictionVenue, getJstOperationalDate()).weatherApplicability : "UNKNOWN";
+  const weatherComment = applicability === "INDOOR_NA" ? "屋内バンクのため外気象補正は対象外。" : applicability === "OUTDOOR" ? getFeaturedRaceWeatherComment(weather) : "実開催場・屋内外未確認のため気象補正保留。";
   const venueComment = getFeaturedRaceVenueComment(venueSummary);
   const leadComment = getFeaturedRaceLeadComment(predictionRace);
   const favoriteComment = getFeaturedRaceFavoriteComment(favorites);
@@ -8453,21 +8568,8 @@ function normalizePredictionPlayerName(value?: string | null) {
 }
 
 function getPredictionRiderRegistrationNo(rider: PredictionRiderItem) {
-  const candidates = [
-    rider.registrationNo,
-    rider.registrationNumber,
-    rider.registrationId,
-    rider.playerId,
-    rider.racerId,
-    rider.athleteId,
-  ];
-
-  for (const candidate of candidates) {
-    const normalized = normalizeRegistrationNo(candidate);
-    if (normalized) return normalized;
-  }
-
-  return "";
+  const registration = resolvePredictionRegistrationNo(rider, []);
+  return registration.registrationNo === "null" ? "" : registration.registrationNo;
 }
 
 function normalizePredictionExportValue(value: unknown, fallback = "情報なし") {
@@ -8841,44 +8943,94 @@ function buildPredictionDataAnalysisExport(contexts: PredictionExportRiderContex
   ].join("\n");
 }
 
-function buildPredictionOddsExport(race: PredictionRaceItem, date?: string, venueCode?: string) {
-  const observedAt = race.oddsObservation?.fetchedAt ?? "";
-  const verified = hasVerifiedPredictionOdds(race, date, venueCode);
-  const normalizedOddsNote = verified ? dedupePredictionNoteParts(splitPredictionNoteParts(race.oddsNote))
-    .filter((part) => /kdreams/i.test(part))
-    .slice(0, 2)
-    .join(" / ") : "";
-  const verifiedOddsByCombination = new Map(
-    verified ? (race.oddsTrifecta ?? []).map((item) => [item.combination, item.odds] as const) : []
-  );
-  const previewText = verified && (race.oddsPreview ?? []).length > 0
-    ? (race.oddsPreview ?? [])
-      .filter((item) => verifiedOddsByCombination.get(item.combo) === Number(item.odds.replace(/倍\s*$/u, "")))
-      .map((item) => `- ${item.tag ?? "オッズ"}: ${item.combo} ${item.odds}`).join("\n")
-    : "";
-  const popularText = (verified ? race.oddsTrifecta ?? [] : []).slice(0, 15)
-    .map((item) => `- ${item.combination} ${item.odds.toFixed(1)}倍${item.popularity ? ` / ${item.popularity}人気` : ""}`)
-    .join("\n");
-  const favoriteText =
-    verified && race.favoriteCombination && typeof race.favoriteOdds === "number"
-      && verifiedOddsByCombination.get(race.favoriteCombination) === race.favoriteOdds
-      ? `- 一番人気オッズ: ${race.favoriteCombination} ${race.favoriteOdds.toFixed(1)}倍`
-      : "";
-  const hasOddsMaterial = Boolean(favoriteText || (race.oddsPreview ?? []).length > 0 || (race.oddsTrifecta ?? []).length > 0);
-  const missingStatusText = verified && hasOddsMaterial ? ""
-    : hasOddsMaterial ? "- 事前3連単オッズ: 検証不成立" : `- ${getPredictionOddsUnavailableLabel(race.oddsNote)}`;
+export function buildPredictionOddsExport(race: PredictionRaceItem, date?: string, venueCode?: string) {
+  // The latest/result odds fields remain unchanged for all other consumers.
+  const snapshot = race.preRaceOddsSnapshot;
+  const hasSnapshot = Boolean(snapshot);
+  const materialRace: PredictionRaceItem = snapshot ? {
+    ...race,
+    oddsObservation: snapshot.oddsObservation,
+    oddsAcquisition: snapshot.oddsAcquisition,
+    oddsTrifecta: snapshot.oddsTrifecta,
+    oddsPreview: snapshot.oddsPreview,
+    favoriteCombination: snapshot.favoriteCombination,
+    favoriteOdds: snapshot.favoriteOdds,
+  } : race;
+  const observation = materialRace.oddsObservation;
+  const observedAt = observation?.fetchedAt ?? "";
+  const observedMs = Date.parse(observedAt);
+  const validIso = (value: string) => /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/u.test(value) && Number.isFinite(Date.parse(value));
+  const formatTime = formatPredictionEvidenceTimestamp;
+  const plannedStart = date && /^\d{1,2}:\d{2}$/u.test(race.time ?? "")
+    ? Date.parse(date + "T" + race.time!.padStart(5, "0") + ":00+09:00") : NaN;
+  const originalStart = snapshot && date && /^\d{2}:\d{2}$/u.test(snapshot.scheduledStartTime)
+    ? Date.parse(date + "T" + snapshot.scheduledStartTime + ":00+09:00") : NaN;
+  const url = observation?.sourceUrl ?? "";
+  const urlMatch = url.match(/^https:\/\/keirin\.kdreams\.jp\/[a-z0-9-]+\/racedetail\/(\d{16})\/\?pageType=odds&kakeshikiType=3rentan$/iu);
+  const raceId = urlMatch?.[1] ?? "";
+  const eventStart = raceId ? Date.parse(raceId.slice(2,6) + "-" + raceId.slice(6,8) + "-" + raceId.slice(8,10) + "T00:00:00+09:00") : NaN;
+  const targetDay = date ? Date.parse(date + "T00:00:00+09:00") : NaN;
+  const validUrl = Boolean(urlMatch && raceId.slice(0,2) === venueCode &&
+    Number(raceId.slice(-4)) === race.raceNo && Number.isFinite(eventStart) && Number.isFinite(targetDay) &&
+    Math.floor((targetDay - eventStart) / 86400000) + 1 === Number(raceId.slice(10,12)));
+  const cars = (race.riders ?? []).map(rider => String(rider.carNo ?? "")).sort();
+  const validRoster = cars.length >= 3 && cars.length <= 9 && new Set(cars).size === cars.length && cars.every(car => /^[1-9]$/u.test(car));
+  const sameRoster = !snapshot || (Array.isArray(snapshot.riderCars) && snapshot.riderCars.slice().sort().join(",") === cars.join(","));
+  const acquisition = materialRace.oddsAcquisition;
+  const items = materialRace.oddsTrifecta ?? [];
+  const latestItems = race.oddsTrifecta ?? [];
+  const reasons: string[] = [];
+  if (!items.length) reasons.push("NO_TRIFECTA_VALUES");
+  if (!validIso(observedAt)) reasons.push("ORIGINAL_FETCH_TIME_UNKNOWN");
+  if (!Number.isFinite(plannedStart)) reasons.push("SCHEDULED_START_UNKNOWN");
+  if (Number.isFinite(observedMs) && Number.isFinite(plannedStart) && observedMs >= plannedStart) reasons.push("AT_OR_AFTER_SCHEDULED_START");
+  if (snapshot && (!Number.isFinite(originalStart) || observedMs >= originalStart)) reasons.push("ORIGINAL_SCHEDULE_CUTOFF_INVALID");
+  if (!url) reasons.push("SOURCE_URL_NOT_RECORDED");
+  else if (!validUrl) reasons.push("SOURCE_URL_IDENTITY_MISMATCH");
+  if (!validRoster || !sameRoster) reasons.push("ROSTER_UNVERIFIED_OR_CHANGED");
+  if (race.oddsAcquisition?.status === "identity-conflict-blocked") reasons.push("LATEST_ACQUISITION_IDENTITY_CONFLICT");
+  if (observation?.date !== date || observation?.venueCode !== venueCode || observation?.raceNo !== race.raceNo ||
+      observation?.provider !== "kdreams" || !date || !venueCode) reasons.push("OBSERVATION_IDENTITY_MISMATCH");
+  if (validIso(observedAt) && new Date(observedMs + 9 * 3600000).toISOString().slice(0,10) !== date) reasons.push("OBSERVATION_JST_DATE_MISMATCH");
+  // Original acquisition must be tied to the numeric snapshot. For a legacy latest record,
+  // a missing URL or a replaced acquisition is never reconstructed from the racedetail URL.
+  if (!acquisition || acquisition.status !== "odds-verified" || acquisition.httpAttempted !== true ||
+      acquisition.date !== date || acquisition.venueCode !== venueCode || acquisition.raceNo !== race.raceNo ||
+      acquisition.provider !== "kdreams" || acquisition.sourceUrl !== url || acquisition.fetchedAt !== observedAt ||
+      !validIso(acquisition.requestedAt ?? "") || Date.parse(acquisition.requestedAt ?? "") > observedMs) reasons.push("ORIGINAL_ACQUISITION_EVIDENCE_UNVERIFIED");
+  if (!hasVerifiedPredictionOdds(materialRace, date, venueCode)) reasons.push("EXISTING_ODDS_VALIDATION_FAILED");
+  const expected = validRoster ? cars.length * (cars.length - 1) * (cars.length - 2) : null;
+  const verified = reasons.length === 0;
+  const quality = verified ? (items.length === expected ? "VERIFIED_PRE" : "PARTIAL_PRE")
+    : (items.length || latestItems.length ? "ASOF_UNVERIFIED" : "UNAVAILABLE");
   const blocks = [
-    ...(race.oddsAcquisition ? [`- 取得状態: ${!verified && race.oddsAcquisition.status === "odds-verified" ? "画面側検証未成立" : race.oddsAcquisition.status ?? "未確認"}${race.oddsAcquisition.reason ? ` / ${race.oddsAcquisition.reason}` : ""}`] : []),
-    ...(verified ? [`- オッズ取得元・時刻: ${race.oddsObservation?.provider} / ${observedAt}`] : []),
-    ...(!verified && hasOddsMaterial ? ["- 出典・時刻・組番・倍率の照合未成立: 事前オッズとして採算判断に使用禁止"] : []),
-    ...(normalizedOddsNote ? [`- オッズ注記: ${normalizedOddsNote}`] : []),
-    ...(missingStatusText ? [missingStatusText] : []),
-    ...(favoriteText ? [favoriteText] : []),
-    ...(previewText ? ["[オッズプレビュー]", previewText] : []),
-    ...(popularText ? ["[3連単上位15件]", popularText] : []),
-  ].filter(Boolean);
-
-  return blocks.length > 0 ? blocks.join("\n\n") : getPredictionOddsUnavailableLabel(race.oddsNote);
+    "- oddsQuality: " + quality,
+    "- 最新取得処理状態: " + (race.oddsAcquisition?.status ?? "未確認") + (race.oddsAcquisition?.reason ? " / " + race.oddsAcquisition.reason : ""),
+    "- 採用対象: " + (hasSnapshot ? "独立事前オッズsnapshot" : "現行オッズ記録（事前条件を独立検証）"),
+    "- 元取得時刻: " + formatTime(observedAt),
+    "- 元取得URL: " + (validUrl ? url : "未確認（推測生成しない）"),
+    "- 元リクエスト時刻: " + formatTime(acquisition?.requestedAt),
+    "- キャッシュ再利用時刻: " + (snapshot ? formatTime(snapshot.reusedAt) : "未記録"),
+    "- 予定発走JST: " + (date ?? "未確認") + " " + (race.time ?? "未確認"),
+    ...(snapshot ? ["- 保存時の予定発走JST: " + (date ?? "未確認") + " " + snapshot.scheduledStartTime] : []),
+    "- 事前判定: 予定発走時刻基準（締切・実発走・独立封印の証明ではない）",
+    "- 件数: 期待組数（掲載車番基準）=" + (expected ?? "未確認") + " / 保持=" + items.length + " / 検証済・出力=" + (verified ? items.length : 0),
+  ];
+  if (!verified) {
+    blocks.push("- 検証理由: " + reasons.join(" / "));
+    blocks.push("- 事前3連単オッズ: 未確認の数値は出力しない。発走前のみ不足の再取得を試み、不能なら採算評価のみ保留し展開分析を継続。");
+    return blocks.join("\n");
+  }
+  blocks.push("- 検証理由: 取得元・組番・倍率・予定発走前の元時刻を照合済み。未掲載組の値は未取得。");
+  if (quality === "PARTIAL_PRE") blocks.push("- 部分取得: 必要な未掲載組は発走前のみ再確認。全組合せ取得とみなさない。");
+  blocks.push("[3連単検証済み全取得組]");
+  blocks.push("形式: 組番=倍率(掲載人気がある場合のみ#人気)。順位・倍率を補完しない。");
+  // Compact, lossless transfer: each verified combination once, no top-15 truncation.
+  for (let i = 0; i < items.length; i += 8) {
+    blocks.push(items.slice(i, i + 8).map(item => item.combination + "=" + String(item.odds) +
+      (Number.isInteger(item.popularity) && (item.popularity ?? 0) > 0 ? "#" + item.popularity : "")).join(" / "));
+  }
+  return blocks.join("\n");
 }
 
 function buildPredictionMemoExport(race: PredictionRaceItem, memo: string) {
@@ -9391,31 +9543,16 @@ export const buildPredictionBatchExportText = ({
     const startR = targetRaces[0]?.raceNo ?? requestedStartR;
     const endR = targetRaces.at(-1)?.raceNo ?? requestedEndR;
 
-    const commonRace = targetRaces[0] ?? venueRaces[0] ?? { raceNo: startR };
-    const commonVenueText = buildPredictionVenueSummaryExportLines({
-      venue: selectedPredictionMaterialVenue,
-      race: commonRace,
-      gradeLabel: selectedVenueGradeLabel,
-      venueSummary: selectedVenueSummary.masterDigest
-        ? {
-            ...selectedVenueSummary,
-            masterDigest: {
-              ...selectedVenueSummary.masterDigest,
-              matchedCategoryLabel: "",
-              matchedCategoryStats: [],
-            },
-          }
-        : selectedVenueSummary,
-    }).join("\n");
+    const commonVenueText = buildPhysicalBankLines(selectedPredictionMaterialVenue, predictionFeed.date).join("\n");
 
 
     const commonRequest = [
+PAST_ANALYSIS_REFERENCE_TEXT,
+"",
 "====================",
 "【まとめ予想依頼】",
 `${selectedPredictionMaterialVenue.venue}競輪場${selectedVenueGradeLabel}、${predictionFeed.date}、対象R: ${startR}R〜${endR}Rを、当日情報に基づく可変点数ルールでまとめて予想してください。`,
 "====================",
-"",
-PAST_ANALYSIS_REFERENCE_TEXT,
 "",
 buildKeirinPredictionOutputFormatContract({
         date: predictionFeed.date,
@@ -9429,7 +9566,7 @@ buildKeirinPredictionOutputFormatContract({
 "",
 "※事前オッズは取得時刻・sourceが確認できる場合だけ採算判断に使い、展開・並び・近況・現行DBの取得情報と併せて評価してください。",
 "※対象Rごとに、1Rずつコピーしやすい形で分けて出力してください。",
-"※素材外の補足は現行DB直接参照または発走前の公式情報で行い、取得元と時刻を明示してください。取得不可は未取得とし、推測補完しないでください。",
+"※素材外の補足は現行DB直接参照または発走前の情報源で再取得し、取得元と時刻を明示してください。取得不可は未取得とし、該当項目のみ保留。確認済み情報で可能な分析を継続し、推測補完しないでください。",
 "※登録番号・source情報は各Rの【EX source contract】と【出走表】を優先してください。",
 "",
 "～絶対にほしい情報～",
@@ -9450,7 +9587,7 @@ buildKeirinPredictionOutputFormatContract({
 "出力ルール:",
 "- 各Rごとに【出走表】【並び】【展開】【買い目】【影目】【設計メモ】を契約どおりの順序で分ける",
 "- 出走表には上記13項目を必ず入れる",
-"- 登録番号が未取得の場合は、発走前の公式情報または現行DBで同一性を照合する。確認できない場合は未取得を維持し、v1.1のHOLD規定に従う。",
+"- 登録番号が未取得の場合は、発走前の公式情報または現行DBで同一性を照合する。確認できない場合は未取得を維持し、本人に依存するDB照合を保留する。重大な出走者矛盾が解消不能な場合のみ全体HOLD。",
 "- source種別が unknown の場合は unknown のまま出す",
 "- 予想本文では、展開根拠・買い目・点数判断をRごとに分ける",
 "====================",
@@ -9458,14 +9595,14 @@ buildKeirinPredictionOutputFormatContract({
 "====================",
 "【共通ルール】",
 "- 18点固定購入は禁止。3連単8〜14点可変、1点100円固定",
-"- 頭候補数・主要展開・当日情報・現行DB・事前オッズを確認し、v1.1のHOLD判定を優先する。旧Web seedは使用しない",
-"- 最初にraceSelectGrade=A/B/C、purchaseDecision=BUY/VALUE_BUY/SKIPを判定する",
+"- 当日選手情報・主要展開・現行DB・会場・適用可能な気象を中心に分析する。事前オッズは検証済みの値だけ採算評価に使う。不足時は再取得後に項目別保留。旧Web seedは使用しない",
+"- 分析状態・実質評価A/B/C/未確定・時点・情報品質・正式集計適格性を先に整理し、現行Web互換のraceSelectGradeとpurchaseDecisionを別に判定する",
 "- A/HITは8〜10点。2〜3分戦だけでAとせず、頭2人以内、主要1/2着枝、3着接続、追走不安、事前オッズ、購入採算を検査する",
 "- B/VALUEは10〜12点中心。異なる展開と3着への接続を説明できる強い根拠がある場合のみ14点",
-"- C/SKIPは購入0点。影候補も根拠がある場合だけ扱い、不足はv1.1のHOLD規定に従う",
-"- 通常予想が成立する場合は既存の18候補契約に従って購入と影買い目を分ける。候補数のための推測補完は禁止。18候補と18点購入を混同しない",
+"- C/SKIPは購入0点でも本線・対抗・着順別評価を行う。参考候補は第09章どおり本文に分離し、券面行・候補数・正式成績へ含めない。通常の事前C/SKIPだけ適格な影候補を保持可。正式HOLDは両券面なし",
+"- 通常予想が成立する場合は既存の候補枠と購入/影候補の分離を維持する。candidateCountは実際の券面候補数、18未満は理由を記録し、水増しは禁止。本文の参考候補は含めない",
 "- 主要1着-2着の枝ごとに本線3番手、別線自力・別線番手の3着、単騎・追込、番手差しと先行残り、同じ3車の順序入替、別線頭＋本線の自然順を確認する",
-"- 影候補はVALUE-1〜5を再評価し、3条件以上でも購入確定とせず、最大1〜2点の入れ替え昇格だけを検討する",
+"- VALUE-1〜5は有効な定義・版と根拠を確認できる場合のみ適用する。確認不能な条件・昇格を創作しない",
 "- 昇格は低評価購入候補との入れ替えのみ。A/Bの購入上限を超えない",
 "- 頭候補は原則2〜4人。5人以上必要ならC/SKIPを検討する",
 "- 追加点は新しい頭ではなく2着・3着補正を優先。根拠の薄い大穴固定枠は置かない",
@@ -9473,15 +9610,15 @@ buildKeirinPredictionOutputFormatContract({
 "- investmentYen=購入買い目数*100。影買い目は投資額に含めない",
 "- 予想時のrace/ticket証跡は可能な範囲で本文に記録する。詳細メタ項目は簡易JSONに全件構造化保存される仕様ではない",
 "- purchaseFinalizedAtとoddsSourceTimeは実際に確認できる時刻だけ記す。発走後なら警告し、source取得時刻で買い目確定時刻を代用しない",
-"- 処理順: 当日情報・DB・発走前公式情報の確認 → v1.1のHOLD判定 → 通常予想が成立する場合のみ既存点数契約でA/B/C判定・購入/影分離・投資額算出",
+"- 処理順: 対象R/時点確認 → 当日素材・DB読取 → 不足情報再取得 → 項目別品質判定 → 可能な展開・着順分析 → 実質評価と購入/正式集計適格性の独立判定 → 現行Web互換出力・QA",
 "====================",
 "",
 "====================",
 "【fake補完禁止ルール】",
 "- 当日素材、直接参照した現行DB、発走前の公式情報を区別して使い、取得元・時刻を明示する。",
-"- 取得できない情報は未取得とし、HOLDを優先する。候補数や必須欄を埋めるための生成はしない。",
+"- 取得できない情報は未取得とし、該当項目のみ保留。取得済み情報による分析を継続する。候補数や必須欄を埋めるための生成はしない。",
 "- 登録番号・source種別は各Rのsource contractを優先し、推測補完しない。",
-"- null / unavailable / unknownを勝手にofficial扱いしない。",
+"- null / unavailable / unknownを勝手にofficial扱いしない。屋内気象の対象外と未取得、実測0は区別する。",
 "====================",
 "",
 "====================",
@@ -9564,6 +9701,7 @@ export function PredictionPage() {
   const draftOperationalDateRef = useRef(getJstOperationalDate());
   const draftStateRef = useRef({ raceKey: "", text: "", savedText: "" });
   const [predictionExportStatus, setPredictionExportStatus] = useState("");
+  const [paperPlanExportStatus, setPaperPlanExportStatus] = useState("");
   const [publishedPredictionDates, setPublishedPredictionDates] = useState<string[]>([]);
   const [copyStatus, setCopyStatus] = useState("");
   const [predictionBatchRange, setPredictionBatchRange] = useState<PredictionBatchRangePreset>("1-7");
@@ -10227,7 +10365,16 @@ if (!nextSlots[currentKey] && nextSlots[legacyKey]) {
 
   const summaryKey = selectedVenue ? normalizePredictionVenueName(selectedVenue.venue) : "";
   const selectedVenueSummary = summaryKey ? venueSummaryMap[summaryKey] ?? DEFAULT_PREDICTION_VENUE_SUMMARY : DEFAULT_PREDICTION_VENUE_SUMMARY;
-  const selectedWeather = selectedVenue ? weatherByVenue[selectedVenue.venue] ?? null : null;
+  const selectedWeatherKey = selectedVenue && selectedRace
+    ? getPredictionWeatherRaceCacheKey(predictionFeed?.date ?? TODAY, selectedVenue.venue, selectedRace.raceNo, selectedRace.time)
+    : "";
+  const venueWeather = selectedVenue ? weatherByVenue[selectedVenue.venue] ?? null : null;
+  const candidateWeather = (selectedWeatherKey ? weatherByRace[selectedWeatherKey] : null) ?? venueWeather;
+  const selectedWeather = candidateWeather && selectedVenue &&
+    candidateWeather.targetVenue === normalizePredictionWeatherLookupName(selectedVenue.venue) &&
+    candidateWeather.targetDate === (predictionFeed?.date ?? TODAY) &&
+    candidateWeather.targetRaceTime === selectedRace?.time
+    ? candidateWeather : null;
   const selectedWeatherFallbackText = selectedVenue
     ? weatherStatusByVenue[selectedVenue.venue] || (weatherLoadingVenue === selectedVenue.venue ? "取得中" : "天気情報なし")
     : "天気情報なし";
@@ -10335,8 +10482,8 @@ if (!nextSlots[currentKey] && nextSlots[legacyKey]) {
   console.log("[selectedSavedPredictionResult checkpoint]", selectedSavedPredictionResult);
 }
 const resolvedPredictionSourceText = useMemo(
-    () => resolvePredictionSourceText(selectedPredictionSlotLookup.record?.predictionText ?? "", predictionSlotDraft ?? ""),
-    [predictionSlotDraft, selectedPredictionSlotLookup.record?.predictionText]
+    () => resolvePredictionSourceText(selectedPredictionSlotLookup.record?.predictionText ?? "", ""),
+    [selectedPredictionSlotLookup.record?.predictionText]
   );
   const selectedPredictionTickets = useMemo(
     () => extractPredictionBetEntriesWithFallback(resolvedPredictionSourceText),
@@ -10415,7 +10562,8 @@ if (!selectedSavedPredictionResult) return;
 if (!selectedSavedPredictionResult.resultOrder) return;
 if (!selectedSavedPredictionResult.resultOrder?.trim()) return;
 if (!selectedPredictionSlotLookup.record?.predictionText?.trim()) return;
-if (!selectedWeather) return;
+if (!selectedWeather || selectedWeather.forecastKind !== "HOURLY_FORECAST" || !selectedWeather.sourceFetchedAt) return;
+if (!selectedVenue || resolvePhysicalBank(selectedVenue, predictionFeed?.date ?? TODAY).weatherApplicability !== "OUTDOOR") return;
 
     const nextWeatherActual = convertPredictionWeatherToResultWeatherActual(selectedWeather);
 if (ENABLE_PREDICTION_DEBUG_LOGS) {
@@ -10455,6 +10603,8 @@ if (current.weatherActual) return;
     selectedSavedPredictionResult,
     selectedPredictionSlotLookup.record?.predictionText,
     selectedWeather,
+    selectedVenue,
+    predictionFeed?.date,
   ]);
 
   // Warn only for clearly undersized saved bet sets. The current rule is A/B/C selection:
@@ -10910,82 +11060,145 @@ selectedWeatherFallbackText
     setPredictionExportStatus("ダウンロード済み / PC側取込待ち");
   };
 
-  const handlePredictionSlotSave = async () => {
-    if (!predictionFeed || !selectedVenue || !selectedRace || !selectedPredictionSlotRaceKey) return;
-    const activeDate = getJstOperationalDate();
-    if (draftOperationalDateRef.current !== activeDate || predictionFeed.date !== activeDate) {
-      setPredictionSlotStatus("営業日が切り替わりました。予想文は保持しています。画面を更新し、内容を確認してください");
-      return;
-    }
-    if (!predictionSlotDraft.trim()) {
-      setPredictionSlotStatus("予想本文を貼り付けてから保存してください");
-      return;
-    }
-
+  const handlePaperPlanEvidenceExport = () => {
+    if (!predictionFeed) { setPaperPlanExportStatus("当日データ未取得"); return; }
     try {
-      const outcome = await withPredictionWriteLock(() => {
-        if (getJstOperationalDate() !== activeDate) return {status:"blocked"} as const;
-        return saveValidatedPredictionSlot(window.localStorage, {
-        raceKey: selectedPredictionSlotRaceKey,
-        raceId: selectedVenue.raceIds?.[selectedRace.raceNo - 1] ?? "",
-        venue: selectedVenue.venue,
-        date: predictionFeed.date,
-        raceNumber: selectedRace.raceNo,
-        predictionText: predictionSlotDraft,
-        savedAt: new Date().toISOString(),
-        });
-      });
-      if (outcome.status === "invalid") {
-        setPredictionSlotStatus(outcome.errors.includes("selected-race-mismatch")
-          ? "本文の日付・会場・Rが選択と一致しないため保存していません。貼付原文は保持しています"
-          : "単Rの見出し・購入点数・投資額を確認してください。保存していません。貼付原文は保持しています");
-        return;
-      }
-      if (outcome.status === "blocked") {
-        draftStateRef.current.savedText = "";
-        setSavedPredictionSlots(loadStoredPredictionSlots());
-        setSavedPredictionResults(loadStoredPredictionResults());
-        setPredictionSlotStatus("保存不整合：このRは集計・出力から除外しています。貼付原文は保持しています");
-        return;
-      }
-      if (outcome.status !== "saved") {
-        setPredictionSlotStatus("保存できませんでした。保存済みの値と貼付原文は変更していません");
-        return;
-      }
-      setSavedPredictionSlots(loadStoredPredictionSlots());
-      setSavedPredictionResults(loadStoredPredictionResults());
-      discardPredictionDraftBackup();
-      setPredictionSlotStatus("保存済み");
+      if (predictionRetentionBlocked(window.localStorage)) throw Error("原本整理の復旧待ち");
+      // Read the raw map: filtered views can hide duplicate aliases or pending writes.
+      // Synchronous read and build; no storage writes or current-clock backdating.
+      const raw = window.localStorage.getItem(PREDICTION_SLOT_STORAGE_KEY);
+      const payload = buildLocalPaperPlanSidecar(predictionFeed, raw === null ? {} : JSON.parse(raw));
+      const reasons = Object.entries(payload.excluded).map(([k,n]) => k+" "+n+"件").join(" / ");
+      if (!payload.recordCount) { setPaperPlanExportStatus("証拠付き対象なし"+(reasons ? " / "+reasons : "")); return; }
+      downloadLocalPaperPlanSidecar(payload);
+      setPaperPlanExportStatus("出力要求: "+payload.recordCount+"R（券面0のC "+payload.zeroTicketSkipCount+"R）"+(reasons ? " / 除外: "+reasons : "")+"。端末への保存完了は要確認。");
     } catch (error) {
-      console.error("[PredictionPage] slot save failed", error);
-      setPredictionSlotStatus("保存できませんでした。ブラウザ保存容量の可能性があります");
+      setPaperPlanExportStatus("出力中止: "+(error instanceof Error ? error.message : "保存データ確認不能"));
     }
   };
 
-  const handlePredictionSlotClear = async () => {
-    if (!selectedPredictionSlotRaceKey) return;
+  const downloadPredictionArchive = (raw: string, target: {date:string;venue:string;raceNumber:number}, kind: PredictionArchiveKind) => {
+    const archive = makePredictionArchive(raw, target, kind, new Date().toISOString(), window.crypto.randomUUID());
+    const blob = new Blob([archive.text], {type:"text/plain;charset=utf-8"});
+    const url = window.URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = archive.filename;
     try {
-      const guards = readPredictionSaveGuards(window.localStorage);
-      if (guards.pending.has(selectedPredictionSlotRaceKey)) {
-        setPredictionSlotStatus("保存不整合のため削除せず、原本を保持しています");
-        return;
-      }
+      document.body.appendChild(anchor);
+      anchor.click();
+    } finally {
+      anchor.remove();
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+    }
+  };
+
+  const handlePredictionRawArchive = () => {
+    if (!predictionFeed || !selectedVenue || !selectedRace || !predictionSlotDraft.trim()) return;
+    try {
+      downloadPredictionArchive(predictionSlotDraft, {date:predictionFeed.date,venue:selectedVenue.venue,raceNumber:selectedRace.raceNo}, "raw-draft");
+      setPredictionSlotStatus("未検証原文TXTのダウンロードを開始しました。保存先を確認してください。正式原本・成績は変更していません");
     } catch {
-      setPredictionSlotStatus("保存状態を確認できないため削除していません");
+      setPredictionSlotStatus("原文TXTを出力できませんでした。貼付原文は保持しています");
+    }
+  };
+
+  const handlePredictionSlotSave = async () => {
+    if (!predictionFeed || !selectedVenue || !selectedRace || !selectedPredictionSlotRaceKey) return;
+    if (!predictionSlotDraft.trim()) {
+      setPredictionSlotStatus("予想本文を貼り付けてください");
       return;
     }
-    const next = { ...savedPredictionSlots };
-    delete next[selectedPredictionSlotRaceKey];
-    const slotSaved = await withPredictionWriteLock(() => saveStoredPredictionSlots(next,savedPredictionSlots)).catch(()=>false);
-    if (!slotSaved) {
-      setPredictionSlotStatus("保存できませんでした。ブラウザ保存容量の可能性があります");
-      return;
+    // Preserve the exact clicked draft/target even if selection changes while waiting.
+    const raw = predictionSlotDraft;
+    const target = {date:predictionFeed.date,venue:selectedVenue.venue,raceNumber:selectedRace.raceNo};
+    const raceKey = selectedPredictionSlotRaceKey;
+    try {
+      const outcome = await withPredictionWriteLock(async () => {
+        const fetchFresh = async <T,>(url:string):Promise<T|null> => {
+          try {
+            const response=await fetch(url+"?t="+Date.now(),{cache:"no-store",signal:AbortSignal.timeout(10000)});
+            return response.ok?await response.json() as T:null;
+          } catch { return null; }
+        };
+        const [official, currentFeed] = await Promise.all([fetchFresh<OfficialTimingFeed>(PREDICTION_KEIRIN_JP_ENTRIES_DATA_URL),fetchFresh<PredictionTodayFeed>(PREDICTION_TODAY_DATA_URL)]);
+        const matchingVenues = currentFeed?.date===target.date && Array.isArray(currentFeed.venues) ? currentFeed.venues.filter(v=>v.venueCode===selectedVenue.venueCode&&normalizePredictionVenueName(v.venue)===normalizePredictionVenueName(target.venue)) : [];
+        const currentVenue = matchingVenues.length===1?matchingVenues[0]:undefined;
+        const matchingRaces = Array.isArray(currentVenue?.races)?currentVenue.races.filter(r=>r.raceNo===target.raceNumber):[];
+        const currentRace = matchingRaces.length===1?matchingRaces[0]:undefined;
+        const currentRaceId = currentVenue && currentRace ? getPredictionRaceIdForVenue(currentVenue,currentRace):"";
+        const selectedRaceId = getPredictionRaceIdForVenue(selectedVenue,selectedRace);
+        let existingOriginal = false, exactOriginal = false, storageReadable = true, resultKnown = false;
+        try {
+          const readMap = (key: string): Record<string, unknown> => {
+            const data = window.localStorage.getItem(key);
+            const value: unknown = data === null ? {} : JSON.parse(data);
+            if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("invalid storage");
+            return value as Record<string, unknown>;
+          };
+          const matches = (key:string, value:unknown) => {
+            if (key === raceKey) return true;
+            if (!value || typeof value !== "object") return false;
+            const row = value as Partial<PredictionSlotRecord>;
+            return row.date === target.date && normalizePredictionVenueName(row.venue ?? "") === normalizePredictionVenueName(target.venue) && Number(row.raceNumber) === target.raceNumber;
+          };
+          const originalRows = Object.entries(readMap(PREDICTION_SLOT_STORAGE_KEY)).filter(([k,v])=>matches(k,v));
+          existingOriginal = originalRows.length > 0;
+          exactOriginal = originalRows.length === 1 && (originalRows[0][1] as Partial<PredictionSlotRecord> | null)?.predictionText === raw;
+          resultKnown = Object.entries(readMap(PREDICTION_RESULT_STORAGE_KEY)).some(([k,v]) => {
+            if (!matches(k,v)) return false;
+            const row = v as Partial<PredictionResultRecord> | null;
+            return Boolean(row?.resultOrder?.trim() || row?.manualHitStatus || (row?.hitStatus && row.hitStatus !== "pending"));
+          });
+          if (readPredictionSaveGuards(window.localStorage).pending.has(raceKey)) storageReadable=false;
+        } catch { storageReadable=false; }
+        const known=(race?:PredictionRaceItem|null)=>Boolean(race&&(race.resultStatus==="confirmed"||race.result?.status==="confirmed"||race.resultTop3?.length||race.raceOperationStatus==="finished"));
+        const cancelled=Boolean((currentRace?.raceOperationStatus==="cancelled"&&currentRace.raceOperationSource==="KEIRIN.JP:JSJ012")||(currentVenue?.venueOperationStatus==="cancelled"&&currentVenue.venueOperationSource?.startsWith("KEIRIN.JP:")));
+        const blocked=!currentRace||!currentVenue||!currentRaceId||currentRaceId!==selectedRaceId||
+          currentRace.time!==selectedRace.time||currentRace.raceOperationStatus!=="scheduled"||isOfficialResultOnHold(currentRace)||
+          isPredictionRaceExcludedByOperation(currentVenue,currentRace)||isPredictionRaceExcludedByOperation(selectedVenue,selectedRace)||
+          getJstOperationalDate()!==target.date||draftOperationalDateRef.current!==target.date;
+        const timing = resolveOfficialSaveTiming(official,{...target,venueCode:String(selectedVenue.venueCode??""),scheduledStart:selectedRace.time,nowMs:Date.now(),resultKnown:resultKnown||known(selectedRace)||known(currentRace),cancelled,operationBlocked:blocked});
+        const currentRiders=currentRace?.riders??[];
+        const currentRosterMatched=currentRiders.length===timing.roster.length&&new Set(currentRiders.map(r=>String(r.carNo))).size===currentRiders.length&&currentRiders.every(r=>timing.roster.some(o=>o.car===String(r.carNo)&&o.id===String(getPredictionRiderRegistrationNo(r)??"")&&o.name===String(r.name??"").normalize("NFKC").replace(/\s/gu,"")));
+        const rosterMatched=currentRosterMatched&&verifyPredictionRoster(raw,target,timing.roster);
+        const metadataMatched=verifyLocalPlanMetadata(raw);
+        const oddsSnapshot=currentRace?.preRaceOddsSnapshot;
+        const oddsText=currentRace?buildPredictionOddsExport(currentRace,target.date,selectedVenue.venueCode):"";
+        const oddsQuality=oddsText.match(/^- oddsQuality: (\S+)/m)?.[1]??"UNAVAILABLE";
+        const oddsMatched=verifyLocalPlanOdds(raw,target,{quality:oddsQuality,observedAt:(oddsSnapshot?.oddsObservation??currentRace?.oddsObservation)?.fetchedAt,cutoffJst:timing.evidence?.deadlineJst,checkedAt:timing.evidence?.checkedAt,combinations:(oddsSnapshot?.oddsTrifecta??currentRace?.oddsTrifecta??[]).map(o=>o.combination)});
+        return commitOfficialPaperPlan({raw,target,timing,guard:{storageReadable,existingOriginal,exactOriginal},rosterMatched,metadataMatched,oddsMatched,
+          getWriteClock:()=>({savedAt:new Date().toISOString(),operationalDate:getJstOperationalDate()}),
+          write:(savedAt,saveEvidence)=>saveValidatedPredictionSlot(window.localStorage,{...target,raceKey,raceId:currentRaceId,predictionText:raw,savedAt,saveEvidence})});
+      });
+      if (outcome.action === "write-result") {
+        setSavedPredictionSlots(loadStoredPredictionSlots());
+        setSavedPredictionResults(loadStoredPredictionResults());
+        if(outcome.result.status==="saved") {
+          if(draftStateRef.current.raceKey===raceKey&&draftStateRef.current.text===raw)discardPredictionDraftBackup();
+          setPredictionSlotStatus("事前予定原本を保存しました（紙上評価用・実投票／独立封印ではありません）");
+        } else setPredictionSlotStatus("正式保存未完了："+outcome.result.status+"。貼付原文は保持しています");
+      } else if (outcome.action === "archive") {
+        downloadPredictionArchive(raw,target,outcome.kind);
+        setPredictionSlotStatus("別TXTのダウンロードを開始しました（"+outcome.kind+" / "+outcome.reasons.join(" / ")+"）。保存先を確認してください。正式原本・成績は変更していません");
+      } else if (outcome.action === "unchanged") {
+        setPredictionSlotStatus("同一原本を保持しています。変更していません");
+      } else {
+        setPredictionSlotStatus("正式保存していません："+outcome.reasons.join(" / ")+"。貼付原文は保持しています");
+      }
+    } catch (error) {
+      console.error("[PredictionPage] guarded save failed", error);
+      setPredictionSlotStatus("判定・書き出しに失敗しました。貼付原文を保持しています");
     }
-    setSavedPredictionSlots(loadStoredPredictionSlots());
+  };
+
+  const handlePredictionSlotClear = () => {
+    if (predictionSlotDraft.trim() && predictionSlotDraft !== (selectedSavedPredictionSlot?.predictionText ?? "")
+      && !window.confirm("未保存の貼付原文をクリアしますか？ 必要なら先に原文TXTを保管してください。")) return;
     discardPredictionDraftBackup();
     draftOperationalDateRef.current = getJstOperationalDate();
     setPredictionSlotDraft("");
-    setPredictionSlotStatus("削除しました");
+    setPredictionSlotStatus("貼付欄のみクリアしました。正式原本・成績は変更していません");
   };
 
   const predictionExportFileName = predictionFeed && selectedVenue && selectedRace
@@ -11164,6 +11377,8 @@ selectedWeatherFallbackText
             >
               今日の予想JSONをダウンロード
             </button>
+            <button type="button" onClick={handlePaperPlanEvidenceExport} disabled={!predictionFeed} style={{ border: "1px solid #d8cbed", borderRadius: "9999px", padding: "12px 16px", background: "#fff", color: "#6d4fc2", fontWeight: 900, fontSize: "12px", cursor: predictionFeed ? "pointer" : "not-allowed" }}>判断・保存証拠JSON（別保管）</button>
+            <div style={{ fontSize: "11px", color: "#64748b", lineHeight: 1.7 }}>通常C・券面0件を含む。旧日次取込・Monthly・EX・INDEX用ではありません。独立封印・実投票の証明なし。{paperPlanExportStatus ? " / "+paperPlanExportStatus : ""}</div>
           </section>)}
 
           <section style={{ borderRadius: "38px", border: "1px solid #ebe3f3", background: "linear-gradient(135deg, rgba(255,255,255,0.98) 0%, rgba(250,243,255,0.98) 52%, rgba(244,250,255,0.98) 100%)", boxShadow: "0 22px 46px rgba(15, 23, 42, 0.06)", padding: "30px 30px 30px" }}>
@@ -11384,6 +11599,8 @@ selectedWeatherFallbackText
                   >
                     当日予想JSONを書き出す
                   </button>
+                  <button type="button" onClick={handlePaperPlanEvidenceExport} disabled={!predictionFeed} style={{ border: "1px solid #d8cbed", borderRadius: "9999px", padding: "12px 16px", background: "#fff", color: "#6d4fc2", fontWeight: 900, fontSize: "12px", cursor: predictionFeed ? "pointer" : "not-allowed" }}>判断・保存証拠JSON（別保管）</button>
+            <div style={{ fontSize: "11px", color: "#64748b", lineHeight: 1.7 }}>通常C・券面0件を含む。旧日次取込・Monthly・EX・INDEX用ではありません。独立封印・実投票の証明なし。{paperPlanExportStatus ? " / "+paperPlanExportStatus : ""}</div>
                   <div style={{ fontSize: "10px", color: predictionExportSummary.exportRaceCount > 0 ? "#7b8a9d" : "#9a3412", lineHeight: 1.65 }}>
                     {predictionExportSummary.exportRaceCount > 0
                       ? `keirin-predictions-${predictionExportSummary.date}.json / ${predictionExportStatus || (isPredictionExportPublished ? "公開JSON反映済み" : "PC側取込待ち")}`
@@ -11472,7 +11689,7 @@ selectedWeatherFallbackText
                   <div>
                     <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.18em", color: "#8c63c7", marginBottom: "10px" }}>GPT PREDICTION</div>
                     <div style={{ fontSize: "28px", fontWeight: 900, color: "#081224", marginBottom: "8px", lineHeight: 1.15 }}>GPT予想貼り付け欄</div>
-                    <div style={{ fontSize: "13px", color: "#526072", lineHeight: 1.9 }}>GPTから返ってきた予想文を貼り付けて保存します。保存した予想はReview側の振り返りやKURARI EX連携に利用します。</div>
+                    <div style={{ fontSize: "13px", color: "#526072", lineHeight: 1.9 }}>GPTの単R原文を貼り付けます。正式保存の適格性を検証し、参考・時点確認待ち・旧形式は別TXTへ書き出します。未保存原文は正式券面・集計に使用しません。</div>
                   </div>
                   {predictionSlotStatus || selectedPredictionSaveBlocked ? <span role="status" style={{ minWidth: 0, overflowWrap: "anywhere", padding: "6px 10px", fontSize: "12px", fontWeight: 900, color: "#7a67b8" }}>{selectedPredictionSaveBlocked ? "保存不整合：このRは集計・出力から除外しています" : predictionSlotStatus}</span> : null}
                 </div>
@@ -11545,8 +11762,9 @@ selectedWeatherFallbackText
                         boxShadow: "0 12px 24px rgba(103, 96, 184, 0.18)",
                       }}
                     >
-                      保存
+                      判定・保存／別TXT
                     </button>
+                    <button type="button" onClick={handlePredictionRawArchive} style={{ borderRadius: "9999px", padding: "12px 16px", border: "1px solid #e0d6f4", background: "#fff", cursor: "pointer" }}>貼付原文TXT（未検証）</button>
 
                     <button
                       type="button"
@@ -11564,7 +11782,7 @@ selectedWeatherFallbackText
                         cursor: "pointer",
                       }}
                     >
-                      クリア
+                      貼付欄クリア
                     </button>
                   </div>
                   <div style={{ borderRadius: "20px", border: "1px solid #ece4f6", background: "rgba(255,255,255,0.90)", padding: "14px 16px" }}>

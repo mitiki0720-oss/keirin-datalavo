@@ -8,6 +8,7 @@ import {
   lookupKurariExRaceRiskForRace,
 } from "./kurariExData";
 import { isKeirinPredictionHeld } from "./keirinPredictionCanonicalFormat";
+import { isNonformalV12Text } from "./predictionArchiveRouting";
 
 export type KeirinPredictionExportFeedRace = {
   raceNo: number;
@@ -525,6 +526,10 @@ export function buildKeirinPredictionExport(
   let raceIdCount = 0;
 
   for (const slot of todaySlots) {
+    if (isNonformalV12Text(String(slot.predictionText ?? ""))) {
+      exclude("v1.2 nonformal record");
+      continue;
+    }
     if (slot.saveState === "pending" || isKeirinPredictionHeld(slot.predictionText, slot.predictionJson?.betPlan)) {
       exclude("prediction on hold");
       continue;

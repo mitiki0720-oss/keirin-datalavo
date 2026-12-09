@@ -29,7 +29,7 @@ export function classifyOddsPage({ html = "", oddsCount = 0, valid = false } = {
 
 export function createOddsAcquisition({ date, venueCode, raceNo, phase, status, racecard = null,
   provider = "kdreams", requestedAt = null, fetchedAt = null, httpAttempted = false,
-  httpStatus = null, reason = "" }) {
+  httpStatus = null, reason = "", sourceUrl = null }) {
   if (!STATUSES.has(status)) throw new Error(`unsupported odds status: ${status}`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date)) || !/^\d{2}$/.test(String(venueCode)) ||
       !Number.isInteger(Number(raceNo)) || Number(raceNo) < 1) throw new Error("odds race identity invalid");
@@ -41,7 +41,8 @@ export function createOddsAcquisition({ date, venueCode, raceNo, phase, status, 
   if (status === "odds-verified" && (!httpAttempted || !fetchedAt)) throw new Error("verified odds require fetch evidence");
   if (status !== "odds-verified" && fetchedAt) throw new Error("only verified odds may have fetchedAt");
   return { date, venueCode: String(venueCode), raceNo: Number(raceNo), phase, provider, status,
-    racecard, httpAttempted, requestedAt, fetchedAt, httpStatus, reason };
+    racecard, httpAttempted, requestedAt, fetchedAt, httpStatus, reason,
+    ...(httpAttempted && sourceUrl ? { sourceUrl } : {}) };
 }
 
 export function validateKdreamsRaceLink(link, venue, raceNo, targetDate) {
@@ -109,4 +110,65 @@ export function reusableVerifiedOdds(race, { date, venueCode, raceNo, riderCars 
     favoriteOdds: race.favoriteOdds ?? null, favoriteCombination: race.favoriteCombination ?? "",
     oddsObservation: evidence,
   };
+}
+
+/** Preserve a dated, same-race pre-scheduled-start observation separately from latest/result odds.
+ * Never reconstruct a missing URL or timestamp; an old snapshot is not a new observation.
+ * Current roster/time must still be verified by the material consumer. */
+export function retainPreRaceOddsSnapshot(previous, fresh, { date, venueCode, raceNo, riderCars, startTime, reusedAt }) {
+  const code = String(venueCode ?? "");
+  const cars = [...new Set((riderCars ?? []).map(String))].sort();
+  const normalizedStart = /^\d{1,2}:\d{2}$/.test(String(startTime ?? "")) ? String(startTime).padStart(5, "0") : "";
+  const startMs = normalizedStart ? Date.parse(`${date}T${normalizedStart}:00+09:00`) : NaN;
+  const isIso = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
+  const identityMatches = (o) => o?.date === date && o.venueCode === code && o.raceNo === Number(raceNo) && o.provider === "kdreams";
+  const urlMatches = (url) => {
+    const m = String(url ?? "").match(/^https:\/\/keirin\.kdreams\.jp\/[a-z0-9-]+\/racedetail\/(\d{16})\/\?pageType=odds&kakeshikiType=3rentan$/i);
+    if (!m || m[1].slice(0,2) !== code || Number(m[1].slice(-4)) !== Number(raceNo)) return false;
+    const id = m[1];
+    const start = Date.parse(`${id.slice(2,6)}-${id.slice(6,8)}-${id.slice(8,10)}T00:00:00+09:00`);
+    const target = Date.parse(`${date}T00:00:00+09:00`);
+    return Number.isFinite(start) && Number.isFinite(target) && Math.floor((target-start)/86400000)+1 === Number(id.slice(10,12));
+  };
+  const valid = (snapshot) => {
+    const o = snapshot?.oddsObservation;
+    if (!identityMatches(o) || !isIso(o.fetchedAt) || !urlMatches(o.sourceUrl)) return false;
+    const ts = Date.parse(o.fetchedAt);
+    const cutoff = Date.parse(`${date}T${snapshot.scheduledStartTime}:00+09:00`);
+    return new Date(ts + 9*3600000).toISOString().slice(0,10) === date &&
+      Number.isFinite(cutoff) && ts < cutoff &&
+      Array.isArray(snapshot.riderCars) && snapshot.riderCars.length >= 3 &&
+      validateTrifectaOdds(snapshot.oddsTrifecta, snapshot.riderCars).valid;
+  };
+  const old = previous?.preRaceOddsSnapshot;
+  const oldValid = valid(old);
+  const acquisition = fresh?.oddsAcquisition;
+  const observation = fresh?.oddsObservation;
+  let candidate = null;
+  if (acquisition?.status === "odds-verified" && acquisition.httpAttempted === true &&
+      identityMatches(acquisition) && acquisition.fetchedAt === observation?.fetchedAt &&
+      acquisition.sourceUrl === observation?.sourceUrl &&
+      isIso(acquisition.requestedAt) && Date.parse(acquisition.requestedAt) <= Date.parse(observation.fetchedAt) &&
+      Number.isFinite(startMs) && cars.length >= 3 && cars.length <= 9 &&
+      cars.every(car => /^[1-9]$/.test(car)) && cars.length === (riderCars ?? []).length) {
+    const snapshot = {
+      oddsObservation: { ...observation },
+      oddsAcquisition: { date: acquisition.date, venueCode: acquisition.venueCode, raceNo: acquisition.raceNo,
+        provider: acquisition.provider, status: acquisition.status, requestedAt: acquisition.requestedAt,
+        fetchedAt: acquisition.fetchedAt, sourceUrl: acquisition.sourceUrl, httpAttempted: true },
+      scheduledStartTime: normalizedStart,
+      riderCars: cars,
+      oddsTrifecta: fresh.oddsTrifecta,
+      oddsPreview: fresh.oddsPreview ?? [],
+      favoriteCombination: fresh.favoriteCombination ?? "",
+      favoriteOdds: fresh.favoriteOdds ?? null,
+      reusedAt: null,
+    };
+    if (valid(snapshot)) candidate = snapshot;
+  }
+  if (candidate && (!oldValid || Date.parse(candidate.oddsObservation.fetchedAt) > Date.parse(old.oddsObservation.fetchedAt))) return candidate;
+  if (oldValid) {
+    return { ...old, reusedAt: isIso(reusedAt) && Date.parse(reusedAt) >= Date.parse(old.oddsObservation.fetchedAt) ? reusedAt : old.reusedAt ?? null };
+  }
+  return null;
 }

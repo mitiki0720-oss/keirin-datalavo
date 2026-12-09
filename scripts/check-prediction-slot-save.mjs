@@ -8,11 +8,13 @@ const bundle = await build({
   stdin: { contents: `
     export * from "./src/lib/predictionSlotSave";
     export * from "./src/lib/keirinPredictionCanonicalFormat";
+    export * from "./src/lib/officialPredictionSaveTiming";
     export { saveValidatedPredictionSlot, extractPredictionBetEntriesWithFallback,
       loadStoredPredictionSlots, loadStoredPredictionResults, saveStoredPredictionSlots,
       saveStoredPredictionResults, mergeGeneratedResultsIntoSavedPredictionResults, getJstOperationalDate }
       from "./src/pages/PageImplementations";
     export { buildKeirinPredictionExport } from "./src/lib/keirinPredictionExport";
+    export { buildLocalPaperPlanSidecar } from "./src/lib/localPaperPlanSidecar";
     export { evaluateReviewRacePerformance, aggregateReviewPerformance } from "./src/lib/reviewPerformanceMetrics";
     export { __testReview } from "./src/pages/ReviewPage";
     export { getMobilePredictionPresentation } from "./src/lib/mobilePredictionPresentation";
@@ -330,4 +332,62 @@ test("existing untagged v1.1 hold original excludes stale manual and auto data w
   assert.deepEqual(m.snapshot(), before);
   assert.equal(api.saveStoredPredictionResults({}), true);
   assert.deepEqual(m.snapshot(), before);
+});
+
+test("STEP2-06A gated writer preserves original, legacy JSON and evidence in real slot writer",()=>{
+  const m=memory();
+  const target={date,venue,raceNumber,venueCode:"99",scheduledStart:"12:00",nowMs:Date.parse(date+"T11:00:00+09:00"),resultKnown:false,cancelled:false,operationBlocked:false};
+  const roster=Array.from({length:5},(_,i)=>({carNo:String(i+1),registrationNo:String(i+1).padStart(6,"0"),name:"TEST "+(i+1)}));
+  const official={date,generatedAt:date+"T10:00:01+09:00",source:{provider:"KEIRIN.JP",entryType:"JSJ006",detailType:"JSJ001",expectedDate:date,fetchStartedAt:date+"T09:59:00+09:00",fetchCompletedAt:date+"T10:00:00+09:00",resolvedListUrl:"https://keirin.jp/pc/json?type=JSJ048"},venues:[{date,venueCode:"99",venueName:venue,races:[{raceNumber,entryStatus:"available",operationStatus:"scheduled",raceEnded:false,raceMeta:{deadlineTime:"11:57",startTime:"12:00"},entries:roster}]}]};
+  const raw=buy.replace("【出走表】\nTEST_ONLY",["【出走表】",...roster.map(r=>[r.carNo,r.name,r.registrationNo,...Array.from({length:27},(_,i)=>i===6?"出走・欠場なし":"TEST_ONLY")].join(" | "))].join("\n"))+
+    "\nprojectRuleVersion: v1.2\nanalysisStatus: COMPLETE\nanalysisTimeClass: PRE_START\nevaluationEligibility: PRE_ELIGIBLE\nanalysisGrade: A\nDB_ACCESS: DB_READ_OK\nDB_ID: 1n4iw7orNxBa9kZd-O4NzCw8U4tPkzjFj4HJNhT3hQis\nINDEX: RESEARCH_ONLY_NOT_USED\noddsQuality: VERIFIED_PRE\nweatherApplicability: OUTDOOR\npredictionStatus: READY\ncandidateCount: 18\nreasonCodes: なし\noddsSourceTime: "+date+"T10:30:00+09:00";
+  const timing=api.resolveOfficialSaveTiming(official,target);
+  const guard={storageReadable:true,existingOriginal:false,exactOriginal:false};
+  const input={raw,target,timing,guard,rosterMatched:api.verifyPredictionRoster(raw,target,timing.roster),metadataMatched:api.verifyLocalPlanMetadata(raw),
+    oddsMatched:api.verifyLocalPlanOdds(raw,target,{quality:"VERIFIED_PRE",observedAt:date+"T10:30:00+09:00",cutoffJst:timing.evidence.deadlineJst,checkedAt:timing.evidence.checkedAt,combinations:combinations.slice(0,8)}),
+    getWriteClock:()=>({savedAt:date+"T11:00:01+09:00",operationalDate:date}),
+    write:(clock,saveEvidence)=>api.saveValidatedPredictionSlot(m.storage,{...record(raw),savedAt:clock,saveEvidence})};
+  const outcome=api.commitOfficialPaperPlan(input);
+  assert.equal(outcome.action,"write-result");assert.equal(outcome.result.status,"saved");
+  const slot=api.loadStoredPredictionSlots()[raceKey];
+  assert.equal(slot.predictionText,raw);assert.equal(slot.saveEvidence.independentSeal,false);
+  assert.equal(slot.saveEvidence.scope,"LOCAL_PAPER_PLAN");
+  assert.equal(slot.predictionJson.betPlan.purchaseTicketIndices.length,8);
+  assert.equal(slot.predictionJson.betPlan.shadowTicketIndices.length,10);
+  const exported=api.buildKeirinPredictionExport(feed,api.loadStoredPredictionSlots()).payload;
+  assert.equal(exported.items.length,1);assert.equal(validateDailyPredictionExport(exported).errors.length,0);
+  const before=m.snapshot();
+  assert.equal(api.commitOfficialPaperPlan({...input,guard:{...guard,existingOriginal:true}}).kind,"original-review");
+  assert.equal(api.commitOfficialPaperPlan({...input,getWriteClock:()=>({savedAt:date+"T11:57:00+09:00",operationalDate:date})}).kind,"late-review");
+  assert.deepEqual(m.snapshot(),before);
+});
+
+test("STEP2-07B actual gated writer -> evidence sidecar without changing daily schema",()=>{
+  const rid="99"+date.replaceAll("-","")+"010001", key="prediction-slot:"+rid;
+  const evidenceFeed={date,venues:[{venue,venueCode:"99",raceIds:[rid],races:[{raceNo:1}]}]};
+  const target={date,venue,raceNumber,venueCode:"99",scheduledStart:"12:00",nowMs:Date.parse(date+"T11:00:00+09:00"),resultKnown:false,cancelled:false,operationBlocked:false};
+  const roster=Array.from({length:5},(_,i)=>({carNo:String(i+1),registrationNo:String(i+1).padStart(6,"0"),name:"TEST "+(i+1)}));
+  const official={date,generatedAt:date+"T10:00:01+09:00",source:{provider:"KEIRIN.JP",entryType:"JSJ006",detailType:"JSJ001",expectedDate:date,fetchStartedAt:date+"T09:59:00+09:00",fetchCompletedAt:date+"T10:00:00+09:00",resolvedListUrl:"https://keirin.jp/pc/json?type=JSJ048"},venues:[{date,venueCode:"99",venueName:venue,races:[{raceNumber,entryStatus:"available",operationStatus:"scheduled",raceEnded:false,raceMeta:{deadlineTime:"11:57",startTime:"12:00"},entries:roster}]}]};
+  for (const [grade,decision,n,h] of [["A","BUY",8,10],["B","VALUE_BUY",14,4],["C","SKIP",0,18],["C","SKIP",0,0]]) {
+    const m=memory();
+    const raw=fixture(grade,decision,n,h).replace("【出走表】\nTEST_ONLY",["【出走表】",...roster.map(r=>[r.carNo,r.name,r.registrationNo,...Array.from({length:27},(_,i)=>i===6?"出走・欠場なし":"TEST_ONLY")].join(" | "))].join("\n"))+
+      "\nprojectRuleVersion: v1.2\nanalysisStatus: COMPLETE\nanalysisTimeClass: PRE_START\nevaluationEligibility: PRE_ELIGIBLE\nanalysisGrade: "+grade+"\nDB_ACCESS: DB_READ_OK\nDB_ID: 1n4iw7orNxBa9kZd-O4NzCw8U4tPkzjFj4HJNhT3hQis\nINDEX: RESEARCH_ONLY_NOT_USED\noddsQuality: "+(n?"VERIFIED_PRE":"UNAVAILABLE")+"\nweatherApplicability: OUTDOOR\npredictionStatus: READY\ncandidateCount: "+(n+h)+"\nreasonCodes: TEST_ONLY\noddsSourceTime: "+date+"T10:30:00+09:00";
+    const timing=api.resolveOfficialSaveTiming(official,target);
+    const out=api.commitOfficialPaperPlan({raw,target,timing,guard:{storageReadable:true,existingOriginal:false,exactOriginal:false},
+      rosterMatched:api.verifyPredictionRoster(raw,target,timing.roster),metadataMatched:api.verifyLocalPlanMetadata(raw),
+      oddsMatched:api.verifyLocalPlanOdds(raw,target,{quality:n?"VERIFIED_PRE":"UNAVAILABLE",observedAt:date+"T10:30:00+09:00",cutoffJst:timing.evidence.deadlineJst,checkedAt:timing.evidence.checkedAt,combinations:combinations.slice(0,n)}),
+      getWriteClock:()=>({savedAt:date+"T11:00:01+09:00",operationalDate:date}),
+      write:(clock,saveEvidence)=>api.saveValidatedPredictionSlot(m.storage,{...record(raw),raceKey:key,raceId:rid,savedAt:clock,saveEvidence})});
+    assert.equal(out.action,"write-result");assert.equal(out.result.status,"saved");
+    const map=JSON.parse(m.storage.getItem(slots)),before=m.snapshot();
+    const sidecar=api.buildLocalPaperPlanSidecar(evidenceFeed,map,date+"T13:00:00+09:00");
+    assert.equal(sidecar.recordCount,1);assert.equal(sidecar.records[0].predictionText,raw);
+    assert.deepEqual(sidecar.records[0].saveEvidence,map[key].saveEvidence);
+    assert.equal(sidecar.records[0].purchasePoints,n);assert.equal(sidecar.records[0].shadowPoints,h);
+    assert.equal(sidecar.records[0].actualStakeYen,null);assert.equal(sidecar.records[0].formalStatisticsAuthorized,false);
+    assert.equal(validateDailyPredictionExport(sidecar).valid,false);
+    const daily=api.buildKeirinPredictionExport(evidenceFeed,map).payload;
+    assert.equal(daily.items.length,n+h?1:0);assert.equal(validateDailyPredictionExport(daily).valid,true);
+    assert.deepEqual(m.snapshot(),before);
+  }
 });
