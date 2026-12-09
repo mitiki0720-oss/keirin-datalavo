@@ -1,0 +1,84 @@
+import { validateKeirinPredictionSave } from "./keirinPredictionCanonicalFormat";
+import type { PredictionSaveTarget, PredictionSaveContext } from "./predictionSaveRouting";
+
+// Source-backed scheduled deadline, NOT evidence of actual sales status or actual start.
+export type OfficialTimingFeed = {
+  date?:string;
+  generatedAt?:string;
+  source?:{provider?:string;entryType?:string;detailType?:string;expectedDate?:string;fetchStartedAt?:string;fetchCompletedAt?:string;resolvedListUrl?:string};
+  venues?:Array<{date?:string;venueCode?:string|number;venueName?:string;races?:Array<{
+    raceNumber?:string|number;entryStatus?:string;operationStatus?:string;raceEnded?:boolean;
+    raceMeta?:{deadlineTime?:string;startTime?:string};
+    entries?:Array<{carNo?:string|number;registrationNo?:string|number;name?:string}>;
+  }> }>;
+};
+type TimingInput = PredictionSaveTarget & {venueCode:string; scheduledStart?:string; nowMs:number; resultKnown:boolean; cancelled:boolean; operationBlocked:boolean};
+const instant=(v:unknown):v is string=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(v)&&Number.isFinite(Date.parse(v));
+const name=(v:unknown)=>String(v??"").normalize("NFKC").replace(/\s/gu,"");
+const venueName=(v:unknown)=>name(v).replace(/競輪場|競輪/gu,"");
+const hm=(v:unknown)=>typeof v==="string"&&/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(v)?v.padStart(5,"0"):"";
+const at=(date:string,time:unknown)=>hm(time)?Date.parse(date+"T"+hm(time)+":00+09:00"):NaN;
+export function resolveOfficialSaveTiming(feed:OfficialTimingFeed|null|undefined,target:TimingInput) {
+  const reasons:string[]=[];
+  const source=feed?.source;
+  const now=target.nowMs;
+  const start=at(target.date,target.scheduledStart);
+  const currentDay=Number.isFinite(now)?new Date(now+9*3600000).toISOString().slice(0,10):"";
+  const fetched=instant(source?.fetchCompletedAt)?Date.parse(source.fetchCompletedAt):NaN;
+  const requested=instant(source?.fetchStartedAt)?Date.parse(source.fetchStartedAt):NaN;
+  const generated=instant(feed?.generatedAt)?Date.parse(feed.generatedAt):NaN;
+  // Same-day source snapshot; no claim it is a live sales-status response.
+  if(feed?.date!==target.date||source?.expectedDate!==target.date||currentDay!==target.date) reasons.push("OFFICIAL_DATE_MISMATCH");
+  if(source?.provider!=="KEIRIN.JP"||source.entryType!=="JSJ006"||source.detailType!=="JSJ001"||
+    !/^https:\/\/(?:www\.)?keirin\.jp\/pc\/json\?[^\s#]+$/.test(source.resolvedListUrl??"")) reasons.push("OFFICIAL_SOURCE_UNVERIFIED");
+  if(!Number.isFinite(fetched)||!Number.isFinite(requested)||!Number.isFinite(generated)||requested>fetched||fetched>generated||generated>now||
+    (Number.isFinite(fetched)&&new Date(fetched+9*3600000).toISOString().slice(0,10)!==target.date)) reasons.push("OFFICIAL_FETCH_CLOCK_INVALID");
+  const venues=Array.isArray(feed?.venues)?feed.venues.filter(v=>String(v.venueCode??"")===target.venueCode):[];
+  const venue=venues.length===1?venues[0]:undefined;
+  if(!/^\d{2}$/.test(target.venueCode)||!venue||venue.date!==target.date||venueName(venue.venueName)!==venueName(target.venue)) reasons.push("OFFICIAL_VENUE_MISMATCH");
+  const rows=Array.isArray(venue?.races)?venue.races.filter(r=>Number(r.raceNumber)===target.raceNumber):[];
+  const row=rows.length===1?rows[0]:undefined;
+  if(!row||row.entryStatus!=="available") reasons.push("OFFICIAL_RACE_UNAVAILABLE");
+  const officialStart=at(target.date,row?.raceMeta?.startTime);
+  const deadline=at(target.date,row?.raceMeta?.deadlineTime);
+  if(!Number.isFinite(start)||!Number.isFinite(officialStart)||start!==officialStart) reasons.push("START_TIME_CONFLICT");
+  if(!Number.isFinite(deadline)||!(deadline<officialStart)) reasons.push("DEADLINE_UNVERIFIED");
+  if(Number.isFinite(deadline)&&fetched>=deadline) reasons.push("SOURCE_AT_OR_AFTER_DEADLINE");
+  const resultKnown=target.resultKnown||row?.raceEnded===true||row?.operationStatus==="finished";
+  if(row?.operationStatus!=="scheduled"||row.raceEnded!==false||target.operationBlocked) reasons.push("OPERATION_NOT_CONFIRMED_SCHEDULED");
+  if(resultKnown||target.cancelled) reasons.push("RESULT_OR_CANCELLATION");
+  const roster=Array.isArray(row?.entries)?row.entries.map(r=>({car:String(r.carNo??""),id:typeof r.registrationNo==="string"?r.registrationNo:"",name:name(r.name)})):[];
+  if(roster.length<3||roster.length>9||roster.some(r=>!/^[1-9]$/.test(r.car)||!/^\d{6}$/.test(r.id)||!r.name)||
+    new Set(roster.map(r=>r.car)).size!==roster.length||new Set(roster.map(r=>r.id)).size!==roster.length) reasons.push("OFFICIAL_ROSTER_INVALID");
+  const reached=Number.isFinite(start)&&now>=start||Number.isFinite(deadline)&&now>=deadline;
+  const timing:PredictionSaveContext["timing"]=reached?"AT_OR_AFTER_CUTOFF":reasons.length?"UNKNOWN":"BEFORE_CUTOFF";
+  return {context:{timing,resultKnown,cancelled:target.cancelled} as PredictionSaveContext,reasons,roster,
+    evidence:timing==="BEFORE_CUTOFF"?{source:"KEIRIN.JP:JSJ001/JSJ006",sourceUrl:source!.resolvedListUrl!,sourceFetchedAt:source!.fetchCompletedAt!,scheduledStartJst:target.date+"T"+hm(row?.raceMeta?.startTime)+":00+09:00",deadlineJst:target.date+"T"+hm(row?.raceMeta?.deadlineTime)+":00+09:00",checkedAt:new Date(now).toISOString(),actualStart:"UNVERIFIED",actualSaleStatus:"UNVERIFIED",independentSeal:false as const}:null};
+}
+
+export function verifyPredictionRoster(raw:string,target:PredictionSaveTarget,roster:ReturnType<typeof resolveOfficialSaveTiming>["roster"]) {
+  const parsed=validateKeirinPredictionSave(raw,target);
+  if(!parsed.isValid)return false;
+  const lines=raw.normalize("NFKC").replace(/\r\n?/g,"\n").split("\n").map(x=>x.trim());
+  const start=lines.indexOf("【出走表】"),end=lines.indexOf("【並び】");
+  if(start<0||end<=start)return false;
+  const rows=lines.slice(start+1,end).flatMap(line=>{
+    const cells=line.split("|").map(x=>x.trim());
+    if(!/^[1-9]$/.test(cells[0]??""))return [];
+    return [{car:cells[0],name:name(cells[1]),id:cells[2]??"",state:cells[9]??"",columns:cells.length}];
+  });
+  if(rows.length!==roster.length||new Set(rows.map(r=>r.car)).size!==rows.length||
+    rows.some(r=>r.columns!==30||!/^\d{6}$/.test(r.id)||!r.state||/欠場|取消|除外|未確認|不明|変更|unknown|withdraw/i.test(r.state)||
+      !roster.some(o=>o.car===r.car&&o.id===r.id&&o.name===r.name))) return false;
+  const cars=new Set(roster.map(r=>r.car));
+  return [...parsed.purchaseTickets,...parsed.shadowTickets].every(t=>t.combination.split("-").every(c=>cars.has(c)));
+}
+
+// Local paper-plan quality gate only: no independent assertion about DB usage,
+// forecast accuracy, purchase execution, or original prediction creation time.
+export function verifyLocalPlanMetadata(raw:string) {
+  const lines=raw.normalize("NFKC").replace(/\r\n?/g,"\n").split("\n").map(x=>x.trim());
+  const memo=lines.slice(lines.indexOf("【設計メモ】")+1);
+  const one=(k:string,v:string)=>lines.filter(l=>l.startsWith(k+":")).length===1&&memo.includes(k+": "+v);
+  return one("DB_ID","1n4iw7orNxBa9kZd-O4NzCw8U4tPkzjFj4HJNhT3hQis")&&one("INDEX","RESEARCH_ONLY_NOT_USED");
+}
