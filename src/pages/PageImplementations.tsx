@@ -13,7 +13,6 @@ import {
   findPlayerCardByRegistrationNo,
   loadPlayerCardIndex,
   loadPlayerCardMarkdown,
-  normalizeRegistrationNo,
 } from "../lib/playerCards";
 import {
   buildKeirinPredictionExport,
@@ -44,6 +43,8 @@ import {
 import { PredictionRetentionPanel } from "./PredictionRetentionPanel";
 import {
   buildPredictionGptMaterialSourceContract,
+  inspectExplicitPredictionRegistrationNo,
+  resolvePredictionRegistrationNo,
   type PredictionRegistrationIdentityCandidate,
 } from "../lib/predictionGptSourceContract";
 import { loadKurariExRiderExactIndex } from "../lib/kurariExData";
@@ -528,6 +529,8 @@ export type PredictionRiderItem = {
   registrationNoSource?: string;
   registrationNoStatus?: string;
   registrationNoTrustStatus?: string;
+  registrationNoSourceFetchedAt?: string;
+  registrationNoSourceUrl?: string;
   playerId?: string | number;
   racerId?: string | number;
   athleteId?: string | number;
@@ -2570,76 +2573,56 @@ type KeirinJpEntryRegistrationCandidate = {
   className?: string;
 };
 
-const normalizePredictionRegistrationNo = (value: unknown) => {
-  const digits = String(value ?? "").normalize("NFKC").replace(/\D/gu, "");
-  return /^\d{5,6}$/u.test(digits) ? digits.padStart(6, "0") : "";
-};
-
 const buildKeirinJpEntryRegistrationLookup = (feed?: KeirinJpEntriesFeed | null) => {
   const lookup = new Map<string, KeirinJpEntryRegistrationCandidate | null>();
-  const add = (key: string, candidate: KeirinJpEntryRegistrationCandidate) => {
-    if (!key || !candidate.registrationNo) return;
-    const current = lookup.get(key);
-    if (current === null) return;
-    if (current && current.registrationNo !== candidate.registrationNo) {
-      lookup.set(key, null);
-      return;
-    }
-    lookup.set(key, candidate);
-  };
-
   for (const venue of feed?.venues ?? []) {
-    const date = String(venue.date ?? feed?.date ?? "").trim();
+    const date = String(venue.date ?? "").trim();
     const venueCode = String(venue.venueCode ?? "").trim();
-    const venueNameKey = normalizePredictionVenueName(venue.venueName);
+    if (date !== feed?.date || !/^\d{2}$/u.test(venueCode)) continue;
     for (const race of venue.races ?? []) {
       const raceNo = Number(race.raceNumber);
-      if (!date || !Number.isFinite(raceNo)) continue;
+      if (!Number.isInteger(raceNo) || raceNo <= 0) continue;
       for (const entry of race.entries ?? []) {
         const carNo = String(entry.carNo ?? "").trim();
-        const registrationNo = normalizePredictionRegistrationNo(entry.registrationNo);
-        if (!carNo || !registrationNo) continue;
-        const candidate = {
-          registrationNo,
-          name: entry.name,
-          prefecture: entry.prefecture,
-          term: entry.graduationTerm,
-          className: entry.raceClass,
-        };
-        if (venueCode) add([date, "code", venueCode, raceNo, carNo].join("|"), candidate);
-        if (venueNameKey) add([date, "venue", venueNameKey, raceNo, carNo].join("|"), candidate);
+        const registrationNo = entry.registrationNo;
+        if (!/^[1-9]$/u.test(carNo) || typeof registrationNo !== "string" || !/^\d{6}$/u.test(registrationNo)) continue;
+        const key = [date, venueCode, raceNo, carNo].join("|");
+        if (lookup.has(key)) { lookup.set(key, null); continue; }
+        lookup.set(key, { registrationNo, name: entry.name, prefecture: entry.prefecture, term: entry.graduationTerm, className: entry.raceClass });
       }
     }
   }
-
   return lookup;
 };
 
-const enrichPredictionFeedWithKeirinJpEntries = (
+const registrationIdentityName = (value: unknown) => String(value ?? "").normalize("NFKC").replace(/\s/gu, "");
+const registrationIdentityPrefecture = (value: unknown) => registrationIdentityName(value).replace(/[都道府県]$/u, "");
+const registrationIdentityTerm = (value: unknown) => registrationIdentityName(value).replace(/期$/u, "");
+
+export const enrichPredictionFeedWithKeirinJpEntries = (
   feed: PredictionTodayFeed,
   entriesFeed?: KeirinJpEntriesFeed | null,
+  nowMs = Date.now(),
 ): PredictionTodayFeed => {
   const lookup = buildKeirinJpEntryRegistrationLookup(entriesFeed);
-  if (lookup.size === 0) return feed;
-
   let changed = false;
   const venues = (feed.venues ?? []).map((venue) => {
     const venueCode = String(venue.venueCode ?? "").trim();
-    const venueNameKey = normalizePredictionVenueName(venue.venue);
     const races = (venue.races ?? []).map((race) => {
+      const timing = resolveOfficialSaveTiming(entriesFeed, {date:feed.date,venue:venue.venue,venueCode,raceNumber:race.raceNo,scheduledStart:race.time,nowMs,resultKnown:race.raceOperationStatus==="finished" || race.resultStatus==="confirmed",cancelled:race.raceOperationStatus==="cancelled",operationBlocked:false});
       const riders = (race.riders ?? []).map((rider) => {
-        if (normalizePredictionRegistrationNo(getPredictionRiderRegistrationNo(rider))) return rider;
+        const explicit = inspectExplicitPredictionRegistrationNo(rider);
+        if (explicit.conflict || explicit.registrationNo !== "null" || !timing.evidence) return rider;
         const carNo = String(rider.carNo ?? "").trim();
-        const raceNo = Number(race.raceNo);
-        if (!carNo || !Number.isFinite(raceNo)) return rider;
-        const codeKey = [feed.date, "code", venueCode, raceNo, carNo].join("|");
-        const venueKey = [feed.date, "venue", venueNameKey, raceNo, carNo].join("|");
-        const candidate = venueCode && lookup.has(codeKey)
-          ? lookup.get(codeKey)
-          : venueNameKey && lookup.has(venueKey)
-            ? lookup.get(venueKey)
-            : undefined;
-        if (!candidate?.registrationNo) return rider;
+        const candidate = lookup.get([feed.date, venueCode, race.raceNo, carNo].join("|"));
+        const name = registrationIdentityName(rider.fullName || rider.name);
+        const prefecture = registrationIdentityPrefecture(rider.prefecture);
+        const term = registrationIdentityTerm(rider.term);
+        if (!candidate || !name || !prefecture || !term
+          || name !== registrationIdentityName(candidate.name)
+          || prefecture !== registrationIdentityPrefecture(candidate.prefecture)
+          || term !== registrationIdentityTerm(candidate.term)
+          || !timing.roster.some(row => row.car === carNo && row.id === candidate.registrationNo && row.name === name)) return rider;
         changed = true;
         return {
           ...rider,
@@ -2647,15 +2630,15 @@ const enrichPredictionFeedWithKeirinJpEntries = (
           registrationNoSource: "keirin-jp-entries",
           registrationNoStatus: "official-entry-match",
           registrationNoTrustStatus: "official-entry-match",
+          registrationNoSourceFetchedAt: timing.evidence.sourceFetchedAt,
+          registrationNoSourceUrl: timing.evidence.sourceUrl,
         };
       });
-      const schedule = resolveOfficialSaveTiming(entriesFeed, {date:feed.date,venue:venue.venue,venueCode,raceNumber:race.raceNo,scheduledStart:race.time,nowMs:Date.now(),resultKnown:false,cancelled:false,operationBlocked:false}).schedule;
-      if (schedule) changed = true;
-      return { ...race, riders, officialSchedule:schedule };
+      if (timing.schedule) changed = true;
+      return { ...race, riders, officialSchedule:timing.schedule };
     });
     return { ...venue, races };
   });
-
   return changed ? { ...feed, venues } : feed;
 };
 
@@ -8585,21 +8568,8 @@ function normalizePredictionPlayerName(value?: string | null) {
 }
 
 function getPredictionRiderRegistrationNo(rider: PredictionRiderItem) {
-  const candidates = [
-    rider.registrationNo,
-    rider.registrationNumber,
-    rider.registrationId,
-    rider.playerId,
-    rider.racerId,
-    rider.athleteId,
-  ];
-
-  for (const candidate of candidates) {
-    const normalized = normalizeRegistrationNo(candidate);
-    if (normalized) return normalized;
-  }
-
-  return "";
+  const registration = resolvePredictionRegistrationNo(rider, []);
+  return registration.registrationNo === "null" ? "" : registration.registrationNo;
 }
 
 function normalizePredictionExportValue(value: unknown, fallback = "情報なし") {
