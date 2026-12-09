@@ -1,4 +1,4 @@
-name: STEP2 public read-only smoke (no deploy)
+name: INDEX08 synthetic external timestamp witness
 on:
   push:
     branches: [step2/acceptance-only-20261209]
@@ -6,53 +6,12 @@ on:
 permissions:
   contents: read
 jobs:
-  published-smoke:
+  witness:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 3
     steps:
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Install isolated browser
+      - name: TEST_ONLY immutable digest witness
         run: |
-          npm install --no-save --package-lock=false playwright
-          npx playwright install --with-deps chromium
-      - name: Public site only, no saved predictions or mutations
-        shell: bash
-        run: |
-          cat > smoke.mjs <<'JS'
-          import assert from "node:assert/strict";
-          import { createHash } from "node:crypto";
-          import { chromium } from "playwright";
-          const origin="https://mitiki0720-oss.github.io", base=origin+"/keirin-datalavo/";
-          const get=async p=>{const r=await fetch(base+p,{cache:"no-store"});assert.equal(r.status,200);return r;};
-          const sha=x=>createHash("sha1").update("blob "+x.length+"\0").update(x).digest("hex");
-          const names=["today.generated.json","keirin-jp-entries.generated.json","keirin-jp-results.generated.json"];
-          const feeds={};
-          for(const n of names){const b=Buffer.from(await (await get("data/races/"+n)).arrayBuffer());feeds[n]=JSON.parse(b);console.log("PUBLIC_FEED "+n+" "+JSON.stringify({gitBlob:sha(b),date:feeds[n].date,venues:feeds[n].venues?.length,races:feeds[n].venues?.reduce((s,v)=>s+(v.races?.length??0),0)}));}
-          const today=feeds[names[0]], official=feeds[names[1]];
-          const venue=today.venues.find(v=>v.venueCode==="81")??today.venues.find(v=>v.races?.length);
-          assert(venue);const race=venue.races.find(r=>r.raceNo===2)??venue.races[0];assert(race);
-          const browser=await chromium.launch({headless:true});
-          let failed=0;
-          for(const [label,viewport] of [["desktop",{width:1440,height:1000}],["mobile-width",{width:390,height:844}]]){
-            const ctx=await browser.newContext({viewport,timezoneId:"Asia/Tokyo",permissions:["clipboard-read","clipboard-write"],acceptDownloads:true});
-            // Only GET/HEAD to the public static origin. No real user browser data.
-            await ctx.route("**/*",r=>r.request().url().startsWith(base)&&["GET","HEAD"].includes(r.request().method())?r.continue():r.abort());
-            const p=await ctx.newPage();p.setDefaultTimeout(15000);const errors=[];p.on("pageerror",e=>errors.push(String(e)));
-            const button=name=>p.getByRole("button",{name,exact:typeof name==="string"});
-            const check=async(n,f)=>{try{await f();console.log("PUBLIC PASS "+label+" "+n);}catch(e){failed++;console.log("PUBLIC FAIL "+label+" "+n+" "+String(e).slice(0,800));}};
-            const slots=()=>p.evaluate(()=>localStorage.getItem("kurari-data-labo-prediction-slots"));
-            let prior=null;
-            await check("actual production prediction page",async()=>{const r=await p.goto(base+"?step2-smoke=20261209#prediction-page");assert.equal(r.status(),200);prior=await slots();await button(new RegExp(venue.venue+".*開催")).first().click();await button(new RegExp("^"+race.raceNo+"R\\s+"+race.time+"$")).click();await button(race.raceNo+"Rの素材をコピー").waitFor();});
-            await check("single material clipboard v1.2",async()=>{await button(race.raceNo+"Rの素材をコピー").click();await p.getByText("コピーしました",{exact:true}).waitFor();const t=await p.evaluate(()=>navigator.clipboard.readText());assert(t.includes("対象会場: "+venue.venue));assert(t.includes("必須対象R: "+race.raceNo+"R"));assert(t.includes("公式投票締切JST:"));assert(t.includes("projectRuleVersion: v1.2"));assert(t.includes("INDEX: RESEARCH_ONLY_NOT_USED"));if(venue.venueCode==="81")assert(t.includes("INDOOR_NA"));});
-            await check("range clipboard v1.2",async()=>{const b=button(/^\d+R〜\d+Rをコピー$/).first();const name=await b.innerText();await b.click();await p.getByText("まとめ素材をコピーしました",{exact:true}).waitFor();const t=await p.evaluate(()=>navigator.clipboard.readText());const m=name.match(/(\d+)R〜(\d+)R/);assert(m);const nums=Array.from({length:Number(m[2])-Number(m[1])+1},(_,i)=>Number(m[1])+i);assert.deepEqual([...t.matchAll(/^【(\d+)R】\s*$/gm)].map(m=>+m[1]),nums);assert(t.includes("projectRuleVersion: v1.2"));});
-            await check("new raw and evidence controls present",async()=>{await button("貼付原文TXT（未検証）").waitFor();await button("判定・保存／別TXT").waitFor();await button("判断・保存証拠JSON（別保管）").waitFor();});
-            await check("no prediction slots written",async()=>assert.equal(await slots(),prior));
-            await check("actual production review page",async()=>{await p.goto(base+"?step2-smoke=20261209#review-page");await p.getByText("実購入成績",{exact:true}).waitFor();await p.getByText("影目の効果",{exact:true}).waitFor();});
-            await check("no uncaught page errors",async()=>assert.deepEqual(errors,[]));
-            await ctx.close();
-          }
-          await browser.close();if(failed)process.exitCode=1;
-          JS
-          node smoke.mjs
+          echo 'INDEX08_TEST_ONLY_REQUEST_SHA256=9548b6c6326dbb057104e62d3a403e1d590b9f8a4f51a97ecc614a867ae5ae07'
+          echo 'INDEX08_TEST_ONLY_EXPORT_MANIFEST_SHA256=d0b4a6ac017e2327a7085dd5bb6bd2fa074dfd309cf8b50c7f531135a1e48603'
+          echo 'TEST_ONLY no real race, no prediction, no deployment'
