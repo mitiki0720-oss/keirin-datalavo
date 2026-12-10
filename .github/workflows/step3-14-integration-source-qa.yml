@@ -1,0 +1,20 @@
+name: STEP3-14 official exceptions and integration source QA
+on:
+  push:
+    branches: [ "step3/index08-integration-qa-20261210" ]
+    paths: [ ".github/workflows/step3-14-integration-source-qa.yml" ]
+permissions:
+  contents: read
+jobs:
+  result-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/index08-step314-integration-source-qa.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: index08-step314-source-receipt
+          path: step314-source-receipt.json
+          retention-days: 7
+          if-no-files-found: error
