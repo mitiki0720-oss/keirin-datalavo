@@ -1,4 +1,4 @@
-name: WEB Step 1 prediction material QA
+name: WEB Steps 1 and 2 prediction material QA
 on:
   push:
     branches: [ "web/prediction-material-time-20261210" ]
@@ -16,5 +16,5 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Focused prompt and save route checks
-        run: node --test scripts/check-web-step1-prediction-time.mjs scripts/check-prediction-save-routing.mjs scripts/check-prediction-archive-routing.mjs scripts/check-official-prediction-save-timing.mjs
+        run: node --test scripts/check-web-step1-prediction-time.mjs scripts/check-web-step2-numeric.mjs scripts/check-prediction-save-routing.mjs scripts/check-prediction-archive-routing.mjs scripts/check-official-prediction-save-timing.mjs
       - run: npm run build:github
