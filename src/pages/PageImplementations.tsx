@@ -4429,7 +4429,7 @@ export const buildPredictionOddsBuckets = (race?: PredictionRaceItem | null, dat
 export const PAST_ANALYSIS_REFERENCE_TEXT = [
   "【予想実行依頼｜WEB改善 STEP1：時刻に関係なく全Rを分析】",
   "以下の素材は説明用ではなく予想実行の依頼です。対象日・会場・Rを確認し、各Rの展開・1着／2着／3着候補・本線／対抗／別展開を実際に分析して出力してください。締切・発走・結果確定を理由に対象Rを省略したり、分析を中止したりしないでください。正式事前予想と事後参考は別扱いです。",
-  "本素材の全対象Rを同じ回答内で番号順に分析してください。競輪予想プロジェクト｜完全運用ルール v1.2を参照し、確認できない場合は未確認と明示してください。今回のユーザー指定による時刻無制限の参考分析は予想ページに限って優先し、それ以外の品質・Web保存互換条件（第09・10-A章）を維持してください。事後分析プロジェクトの原本・正式成績・INDEX研究の採否は変更しません。",
+  "本素材の全対象Rを同じ回答内で番号順に分析してください。競輪予想プロジェクト｜完全運用ルールの最新版（現行v1.3）を全文確認し、旧指示より優先してください。確認できない場合は未確認と明示し、未確認のまま正式事前適格としない。第09・10-A・17章のWeb保存互換を維持し、結果既知では新規参考組番も生成しない。事後分析プロジェクトの原本・正式成績・INDEX研究の採否は変更しません。",
   "",
   "■ 1. 競輪分析DBの直接参照",
   "【過去分析データの参照先】",
@@ -4444,23 +4444,25 @@ export const PAST_ANALYSIS_REFERENCE_TEXT = [
   "選手能力・近況・ライン・会場・適格なMonthly/EX・適用可能な気象を中心に分析し、オッズだけで着順評価を固定しない。Monthlyの過去失敗構造・MRG最新採否と、EXの選手・対戦・会場・級班・時間帯・条件別成績を照合。本線・対抗・別線・単騎・主導権・番手・追走不安・ライン崩れ・着順別評価・頭2車の正逆・3着候補漏れ・組合せ漏れ・反対材料を確認。ガールズには男子のライン固定を強制しない。低母数・未検証・SOURCE_ONLY・HOLD・BLOCKED等の品質制限を守り、未検証ルールの自動採用・偽の確率/期待値は禁止。KURARI INDEXは研究専用。",
   "バンク基本仕様は会場コードと名称を照合した現行参照表を優先し、出典・確認日・改修前後・実開催場を確認する。比較表の数値を全場公式確認済みと扱わず、借上げ・向日町再整備・PIST6等は物理走路と主催名を区別。現行寸法を過去の成績に遡及適用しない。",
   "全Rの屋内外区分を確認。weatherApplicability: INDOOR_NA / OUTDOOR / UNKNOWNとweatherQuality（取得品質）・weatherUse（適用可否）を区別。NOT_APPLICABLE・WITHHELDは補正しない。完全屋内は外部風雨の直接補正を適用せず、外気象未取得をHOLD理由にしない。屋外は原則気象庁、代替としてOpen-Meteo等の事前予報を確認し、天気・風向・風速（原単位とm/s、km/h÷3.6）・気温・降水・対象地点/時刻・発表/取得日時・予報/観測/場内実測区分を記録。気象不足・屋内外不明は当該補正のみ停止。バンク周長・みなし直線・カント等を確認し、根拠なく風向を向かい風/追い風へ変換しない。",
-  "オッズは取得成功表示でなく券種・実数値・組番・対象R・出典URL・元取得時刻を検証。oddsQuality: VERIFIED_PRE / PARTIAL_PRE / UNAVAILABLE / ASOF_UNVERIFIED。部分取得と全件取得を区別し、必要値を発走前に再取得。不能なら採算・購入評価のみ保留し、展開分析を継続。キャッシュ再利用時刻で元取得時刻を代用しない。",
+  "オッズは取得成功表示でなく券種・実数値・組番・対象R・出典URL・元取得時刻を検証。oddsQuality: VERIFIED_PRE / PARTIAL_PRE / UNAVAILABLE / ASOF_UNVERIFIED。部分取得と全件取得を区別し、必要値を締切前・発走前に再取得。締切不明・締切後の値は正式採算に不使用。不能なら採算・購入評価のみ保留し、展開分析を継続。キャッシュ再利用時刻で元取得時刻を代用しない。",
   "",
   "■ 3. 時点・分析状態・点数・集計適格性",
-  "発走予定・締切は確認できるKドリームス掲載値を優先し、KEIRIN.JP掲載値は別記。取得不能なら未確認とし、推測や固定分数で補わない。実発走と現在JST（回答直前も確認）を別記。analysisTimeClass: PRE_START / POST_START_REFERENCE / RESULT_KNOWN / TIME_UNKNOWN。締切後（発走前を含む）・発走後・結果確定後・時点不明でも分析は継続するが、正式事前予想にしない。締切後・発走後はPOST_START_REFERENCE（締切後未発走の場合はその旨も明記）、結果確定後・既知はRESULT_KNOWN。事後は対象Rの締切前・発走前と確認可能な保存資料および対象日より前の適格DB観測だけを使用し、結果・払戻・確定オッズ・事後気象・更新個票を取得／参照しない。既に結果を知っている場合はその旨を明示し、独立した事前予想とは主張しない。取得時刻・実際の作成時刻・購入確定時刻・独立時点証拠は分離し、時刻を捏造しない。",
+  "発走予定・締切は確認できるKドリームス掲載値を優先し、KEIRIN.JP掲載値は別記。取得不能なら未確認とし、推測や固定分数で補わない。実発走と現在JST（回答直前も確認）を別記。analysisTimeClass: PRE_START / POST_START_REFERENCE / RESULT_KNOWN / TIME_UNKNOWN。締切後（発走前を含む）・発走後・結果確定後・時点不明でも分析は継続するが、正式事前予想にしない。締切後未発走と確認できる場合はPRE_STARTのまま正式HOLD・REFERENCE_ONLY（時点を偽らない）。発走後はPOST_START_REFERENCE、結果確定後・既知はRESULT_KNOWN。事後は対象Rの締切前・発走前と確認可能な保存資料および対象日より前の適格DB観測だけを使用し、結果・払戻・確定オッズ・事後気象・更新個票を取得／参照しない。既に結果を知っている場合はその旨を明示し、独立した事前予想とは主張しない。取得時刻・実際の作成時刻・購入確定時刻・独立時点証拠は分離し、時刻を捏造しない。",
   "analysisStatus: COMPLETE / PARTIAL / INSUFFICIENT / CANCELLED、analysisGrade: A/B/C/未確定、evaluationEligibility: PRE_ELIGIBLE / REFERENCE_ONLY / EXCLUDED / UNVERIFIEDを分析時点・情報品質・購入予定と独立判定。互換ヘッダーのCと実質評価を区別。PRE_ELIGIBLEは既存品質・時点ゲートに適合する場合のみ。",
   "現行Web互換：A/BUYは3連単8〜10点、B/VALUE_BUYは10〜14点、C/SKIPは購入0点。購入予定と実投票を区別。investmentYen=purchasePoints×100、candidateCountは購入候補＋影候補の重複なし実数。18点固定購入・候補水増し・欠場車番・重複・無条件増点・原則2車単の新規購入は禁止。",
-  "Cでも本線・対抗・着順別評価を行い、根拠のある参考候補は第09章の「■参考分析（購入・正式成績対象外）」に文章で分離。参考候補は固定点数未決定、4列券面行にせずpurchasePoints・investmentYen・candidateCount・shadowPoints・正式成績に含めない。通常の事前C/SKIPのみ適格な影候補を保存可。オッズ不足で採算根拠が足りない場合はC/SKIP・0点、参考候補は本文のみ。DB取得失敗・発走後・時点不明・結果既知等の現行Web正式HOLDはC/SKIP・0点、両券面欄なし、candidateCount: 0、predictionStatus: HOLDとreasonCodesを保持。DB_ACCESS: HOLD_DB_ACCESSを隠さない。締切後・発走後・結果確定後は、適格な事前資料が十分なら「■参考分析（購入・正式成績対象外）」に本線候補・別展開候補を文章で明示し、正式な買い目・影目の欄は「なし」とする。既知結果を根拠にしない。資料不足でも確認済みの展開・着順別分析を継続し、具体的候補を裏付けられない場合は未取得／判定不能と明記する。重大な出走者矛盾・中止では参考組番を生成しない。公式中止/不成立はCANCELLED・EXCLUDED、通常予想・着順・当否・損失対象外。参考分析で既存正式原本を上書きしない。同じRを上書きする場合は参考原文を別TXTに保管。",
+  "Cでも本線・対抗・着順別評価を行い、根拠のある参考候補は第09章の「■参考分析（購入・正式成績対象外）」に文章で分離。参考候補は固定点数未決定、4列券面行にせずpurchasePoints・investmentYen・candidateCount・shadowPoints・正式成績に含めない。通常の事前C/SKIPのみ適格な影候補を保存可。オッズ不足で採算根拠が足りない場合はC/SKIP・0点、参考候補は本文のみ。DB取得失敗・発走後・時点不明・結果既知等の現行Web正式HOLDはC/SKIP・0点、両券面欄なし、candidateCount: 0、predictionStatus: HOLDとreasonCodesを保持。DB_ACCESS: HOLD_DB_ACCESSを隠さない。締切後・発走後で結果未参照かつ適格な事前資料が十分な場合のみ「■参考分析（購入・正式成績対象外）」に本線候補・別展開候補を文章で記載し、正式な買い目・影目の欄は「なし」とする。結果既知は新規参考組番も生成せず分析担当へ引き継ぐ。資料不足でも確認済みの展開・着順別分析を継続し、具体的候補を裏付けられない場合は未取得／判定不能と明記する。重大な出走者矛盾・中止では参考組番を生成しない。公式中止/不成立はCANCELLED・EXCLUDED、通常予想・着順・当否・損失対象外。参考分析で既存正式原本を上書きしない。同じRを上書きする場合は参考原文を別TXTに保管。",
   "",
   "■ 4. 出力・Web保存互換【厳守】",
   "対象Rを省略せず、1R＝独立したtextコードブロック1個、番号昇順。固定単Rヘッダー、7キー（date/venue/race/raceSelectGrade/purchaseDecision/purchasePoints/investmentYen）、6見出し（【出走表】【並び】【展開】【買い目】【影目】【設計メモ】）を規定順に各1回。COPY RANGEの実対象集合に一致させる。両券面欄には規定の4列形式（各01から連番）または「なし」単独のみ記載。正式見出し以外の行頭を「買い目」「影目」「影買い目」（【付きも含む）にせず、購入候補・影候補等を使う。固定キー再掲・他Rヘッダー・全R集計表・追加の独立【…】見出し・本文内コードフェンス禁止。小見出しは■。",
   "各Rに全車の必須30列・近況等の数値証拠・展開・気象・DB_ACCESS・実参照シート/範囲/条件/数値/期間/母数/品質/利用または不使用理由・source名/URL/種類/取得日時・再取得記録・未確認事項・purchaseFinalizedAt・oddsSourceTime・predictionCreatedJST・PRED_ASOF_STATUS・predictionStatus・reasonCodes・analysisStatus・analysisTimeClass・analysisGrade・oddsQuality・weatherQuality・weatherApplicability・weatherUse・evaluationEligibilityを保存。新メタは原文保存用で現行parserの構造化保存を保証しない。",
-  "projectRuleVersion: v1.2",
-  "WEB改善 STEP1の事後参考はanalysisTimeClass: POST_START_REFERENCE または RESULT_KNOWN（時点不明はTIME_UNKNOWN）、evaluationEligibility: REFERENCE_ONLY、predictionStatus: HOLD、purchaseFinalizedAt: null、candidateCount: 0、購入・影欄なし。元の事前原本を上書きせず別TXTとして保存する。",
+  "projectRuleVersion: v1.3",
+  "DB_ID: 1n4iw7orNxBa9kZd-O4NzCw8U4tPkzjFj4HJNhT3hQis",
+  "第17章・P23～P26: N素材の予約キーだけを設計メモに原文転記し、再計算・確率丸め・購入判断への混入は禁止。MATERIAL_MATCHED、validated、保存時刻・独立封印をGPTが宣言しない。原文とWeb保存証拠は別管理。分析v1.4／DB121～124は参考比較・原文保管のための区画で、SOURCE_ONLYや未採用情報を本番根拠にしない。",
+  "WEB改善 STEP1の参考はanalysisTimeClass: PRE_START（締切後未発走と確認済み）/ POST_START_REFERENCE / RESULT_KNOWN / TIME_UNKNOWNの該当値、evaluationEligibility: REFERENCE_ONLY、predictionStatus: HOLD、purchaseFinalizedAt: null、candidateCount: 0、購入・影欄なし。元の事前原本を上書きせず別TXTとして保存する。",
   "INDEX: RESEARCH_ONLY_NOT_USED",
   "",
   "■ 5. 最終品質監査【必須】",
-  "回答直前に発走時点を再確認し、P01～P22およびP22a～eを全Rに実施。完成本文をNFKC正規化・改行統一・各行trim後に検査し、禁止行頭・見出し・固定キー・連番・点数・金額・候補数・重複・対象R数・正式HOLD空券面・参考分析の混入なしを照合。可能ならコードで検査し提出前に修正。実行していない検査をPASSとせず、静的検査・実parser・Web実保存・TXT/TSV抽出を区別する。",
+  "回答直前に発走時点を再確認し、P01～P26およびP22a～eを全Rに実施。完成本文をNFKC正規化・改行統一・各行trim後に検査し、禁止行頭・見出し・固定キー・連番・点数・金額・候補数・重複・対象R数・正式HOLD空券面・参考分析の混入なしを照合。可能ならコードで検査し提出前に修正。実行していない検査をPASSとせず、静的検査・実parser・Web実保存・TXT/TSV抽出を区別する。",
   "情報不足・DB取得失敗・締切済み・発走済み・結果確定済みRも省略せず可能な参考分析を継続し、分析状態と現行Web互換の正式HOLDを区別する。保存エラーの再掲は元の内容・候補・判断・時刻・出典を保持し形式のみ修正。事後の正式予想生成・原本の遡及変更は禁止。",
   "確認質問・前置き・総括は不要です。予想本体の独立したtextコードブロックのみ出力してください。",
 ].join("\n");
@@ -4625,11 +4627,56 @@ export const buildPredictionExportText = ({
     "[M. 補足ソース]",
     buildPredictionMemoExport(exportRace, memo),
     "",
+    "[O. 選手別数値出典・期間対応]",
+    ...buildPredictionFieldEvidenceLines(exportRiders, exportRace),
+    "",
     "[N. 数値比較素材]",
-    "第3方式・非購入。以下の行を設計メモに転記（確率・順位はWeb計算済み）。",
-    ...numericMemoLines(numericFromMaterial({date,start:exportRace.time,raceId:getPredictionRaceIdForVenue(venue,exportRace),riders:exportRiders})),
+    "第3方式・非購入。予約キー行のみ設計メモに転記（確率・順位はWeb計算済み）。診断行は原文説明として扱い、数値比較の予約キーにしない。",
+    ...buildNumericMaterialExportLines(date, exportRace, venue, exportRiders),
   ].join("\n");
 };
+
+// Field-group identifiers are local to this race, not a proof of independent observation.
+export function buildPredictionFieldEvidenceLines(riders: PredictionRiderItem[], race: PredictionRaceItem) {
+  const cutoff = Date.parse(race.officialSchedule?.deadlineJst ?? "");
+  const start = Date.parse(race.officialSchedule?.scheduledStartJst ?? "");
+  const asof = (value?: string) => {
+    const ms = Date.parse(value ?? "");
+    return !value || !/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/u.test(value) || !Number.isFinite(ms) || !Number.isFinite(cutoff) || !Number.isFinite(start)
+      ? "ASOF_UNVERIFIED" : ms >= cutoff || ms >= start ? "AT_OR_AFTER_PUBLISHED_CUTOFF" : "BEFORE_PUBLISHED_CUTOFF_NOT_SEALED";
+  };
+  const rows = riders.flatMap(rider => {
+    const prefix = "R" + race.raceNo + "C" + rider.carNo;
+    const kd = rider.supplementarySource;
+    const groups = [
+      {sourceID:prefix+"-REG",fields:"登録番号",value:rider.registrationNo??null,sourceName:rider.registrationNoSource??null,sourceUrl:rider.registrationNoSourceUrl??null,fetchedAt:rider.registrationNoSourceFetchedAt??null,sourceType:"unknown",status:rider.registrationNoStatus??null},
+      {sourceID:prefix+"-H",fields:"H",value:rider.h??null,sourceName:rider.hSource??null,sourceUrl:null,fetchedAt:null,sourceType:"unknown",status:"FIELD_TIMESTAMP_NOT_RECORDED"},
+      {sourceID:prefix+"-KD",fields:"F/G/H/I/J 補足取得元（値別元時刻が独立記録されていない場合は未確認）",value:null,sourceName:kd?.name??null,sourceUrl:kd?.url??null,fetchedAt:kd?.fetchedAt??null,sourceType:kd?.type??"unknown",status:"GROUP_SOURCE_ONLY"},
+    ];
+    const periods = [
+      ["RECENT",rider.recentStats?.period??null,rider.recentStats?.starts??null],
+      ["YEAR",rider.yearlyStats?"年間":null,rider.yearlyStats?.starts??null],
+      ["TRACK",rider.sameTrackYearlyStats?"同走路年間":null,rider.sameTrackYearlyStats?.starts??null],
+      ["LOCAL5",rider.localFiveYearStats?"当所5年":null,rider.localFiveYearStats?.starts??null],
+      ["H",null,null],
+    ].map(([id,period,denominator])=>({periodID:prefix+"-"+id,sourceID:prefix+(id==="H"?"-H":"-KD"),period,periodStart:null,periodEnd:null,denominator}));
+    return [...groups.map(g=>"sourceRecord: "+JSON.stringify({...g,carNo:rider.carNo,asof:asof(g.fetchedAt??undefined)})),...periods.map(x=>"periodRecord: "+JSON.stringify(x))];
+  });
+  return ["sourceRecord/periodRecordはR内の対応ID。nullは未取得。登録番号・Hの元時刻を出走表一括取得時刻やKDreams補足時刻で代用しない。KDはグループ出典のみで全項目の時点証明ではない。原文F～Jの値・期間・分母を保持し、未照合の値は保留。",...rows];
+}
+function buildNumericMaterialExportLines(date: string, race: PredictionRaceItem, venue: PredictionVenueItem, riders: PredictionRiderItem[]) {
+  const comparison = numericFromMaterial({date,start:race.time,raceId:getPredictionRaceIdForVenue(venue,race),riders});
+  const lines = numericMemoLines(comparison);
+  if(comparison.status==="UNAVAILABLE" && comparison.reason==="SCORE_MISSING_OR_CONFLICT") {
+    const scoreValue=(value:unknown)=>typeof value==="number"?value:typeof value==="string"&&/^\d+(?:\.\d+)?$/.test(value.trim())?Number(value):NaN;
+    for(const rider of riders) {
+      const score=scoreValue(rider.totalScore??rider.score),other=rider.totalScore!=null&&rider.score!=null?scoreValue(rider.score):score;
+      if(!Number.isFinite(score)||score<40||score>130||!Number.isFinite(other)||other<40||other>130||score!==other)
+        lines.push("数値診断: "+JSON.stringify({carNo:rider.carNo,score:rider.score??null,totalScore:rider.totalScore??null,source:rider.supplementarySource??null,reason:comparison.reason}));
+    }
+  }
+  return lines;
+}
 
 const buildPredictionBatchRaceCoreText = (material: string) => {
   const excludedSections = new Set(["C", "D"]);
@@ -8983,6 +9030,13 @@ export function buildPredictionOddsExport(race: PredictionRaceItem, date?: strin
   const formatTime = formatPredictionEvidenceTimestamp;
   const plannedStart = date && /^\d{1,2}:\d{2}$/u.test(race.time ?? "")
     ? Date.parse(date + "T" + race.time!.padStart(5, "0") + ":00+09:00") : NaN;
+  const schedule = race.officialSchedule;
+  const cutoff = schedule?.deadlineJst ?? "";
+  const cutoffMs = Date.parse(cutoff);
+  const cutoffKnown = validIso(cutoff) && validIso(schedule?.sourceFetchedAt ?? "") &&
+    schedule?.source === "KEIRIN.JP:JSJ001/JSJ006" && Boolean(schedule.sourceUrl) &&
+    Number.isFinite(plannedStart) && Date.parse(schedule.scheduledStartJst) === plannedStart &&
+    new Date(cutoffMs + 9 * 3600000).toISOString().slice(0,10) === date && cutoffMs <= plannedStart;
   const originalStart = snapshot && date && /^\d{2}:\d{2}$/u.test(snapshot.scheduledStartTime)
     ? Date.parse(date + "T" + snapshot.scheduledStartTime + ":00+09:00") : NaN;
   const url = observation?.sourceUrl ?? "";
@@ -9003,6 +9057,8 @@ export function buildPredictionOddsExport(race: PredictionRaceItem, date?: strin
   if (!items.length) reasons.push("NO_TRIFECTA_VALUES");
   if (!validIso(observedAt)) reasons.push("ORIGINAL_FETCH_TIME_UNKNOWN");
   if (!Number.isFinite(plannedStart)) reasons.push("SCHEDULED_START_UNKNOWN");
+  if (!cutoffKnown) reasons.push("PUBLISHED_DEADLINE_UNVERIFIED");
+  else if (observedMs >= cutoffMs) reasons.push("AT_OR_AFTER_PUBLISHED_DEADLINE");
   if (Number.isFinite(observedMs) && Number.isFinite(plannedStart) && observedMs >= plannedStart) reasons.push("AT_OR_AFTER_SCHEDULED_START");
   if (snapshot && (!Number.isFinite(originalStart) || observedMs >= originalStart)) reasons.push("ORIGINAL_SCHEDULE_CUTOFF_INVALID");
   if (!url) reasons.push("SOURCE_URL_NOT_RECORDED");
@@ -9033,15 +9089,18 @@ export function buildPredictionOddsExport(race: PredictionRaceItem, date?: strin
     "- キャッシュ再利用時刻: " + (snapshot ? formatTime(snapshot.reusedAt) : "未記録"),
     "- 予定発走JST: " + (date ?? "未確認") + " " + (race.time ?? "未確認"),
     ...(snapshot ? ["- 保存時の予定発走JST: " + (date ?? "未確認") + " " + snapshot.scheduledStartTime] : []),
-    "- 事前判定: 予定発走時刻基準（締切・実発走・独立封印の証明ではない）",
+    "- 掲載締切JST: " + (cutoffKnown ? cutoff : "未確認"),
+    "- 締切出典: " + (cutoffKnown ? schedule!.sourceUrl : "未確認"),
+    "- 締切情報取得時刻: " + formatTime(schedule?.sourceFetchedAt),
+    "- 事前判定: KEIRIN.JP掲載締切と予定発走の両方より前の元取得時刻（実発売状態・実発走・独立封印の証明ではない。KDreams掲載締切が確認できる場合は別途照合）",
     "- 件数: 期待組数（掲載車番基準）=" + (expected ?? "未確認") + " / 保持=" + items.length + " / 検証済・出力=" + (verified ? items.length : 0),
   ];
   if (!verified) {
     blocks.push("- 検証理由: " + reasons.join(" / "));
-    blocks.push("- 事前3連単オッズ: 未確認の数値は出力しない。発走前のみ不足の再取得を試み、不能なら採算評価のみ保留し展開分析を継続。");
+    blocks.push("- 事前3連単オッズ: 未確認の数値は事前素材に出力しない（元データは変更しない）。締切前・発走前のみ不足の再取得を試み、不能なら採算評価のみ保留し展開分析を継続。");
     return blocks.join("\n");
   }
-  blocks.push("- 検証理由: 取得元・組番・倍率・予定発走前の元時刻を照合済み。未掲載組の値は未取得。");
+  blocks.push("- 検証理由: 取得元・組番・倍率・掲載締切前かつ予定発走前の元時刻を照合済み。未掲載組の値は未取得。");
   if (quality === "PARTIAL_PRE") blocks.push("- 部分取得: 必要な未掲載組は発走前のみ再確認。全組合せ取得とみなさない。");
   blocks.push("[3連単検証済み全取得組]");
   blocks.push("形式: 組番=倍率(掲載人気がある場合のみ#人気)。順位・倍率を補完しない。");
@@ -9581,8 +9640,7 @@ buildKeirinPredictionOutputFormatContract({
       }),
 "",
 "====================",
-"【まとめ予想依頼テンプレ / 最重要】",
-"{会場名}競輪場{グレード}、{日付}、対象R: {対象R範囲}を、当日情報に基づく可変点数ルールでまとめて予想してください。",
+"【入力情報の確認】",
 "",
 "※事前オッズは取得時刻・sourceが確認できる場合だけ採算判断に使い、展開・並び・近況・現行DBの取得情報と併せて評価してください。",
 "※対象Rごとに、1Rずつコピーしやすい形で分けて出力してください。",
@@ -9619,7 +9677,7 @@ buildKeirinPredictionOutputFormatContract({
 "- 分析状態・実質評価A/B/C/未確定・時点・情報品質・正式集計適格性を先に整理し、現行Web互換のraceSelectGradeとpurchaseDecisionを別に判定する",
 "- A/HITは8〜10点。2〜3分戦だけでAとせず、頭2人以内、主要1/2着枝、3着接続、追走不安、事前オッズ、購入採算を検査する",
 "- B/VALUEは10〜12点中心。異なる展開と3着への接続を説明できる強い根拠がある場合のみ14点",
-"- C/SKIPは購入0点でも本線・対抗・着順別評価を行う。締切後・発走後・結果確定後も、事前資料に根拠があれば本文の■参考分析に本線候補・別展開候補を記載。券面行・候補数・正式成績に含めない。通常の事前C/SKIPだけ適格な影候補を保持可。正式HOLDは両券面なし",
+"- C/SKIPは購入0点でも本線・対抗・着順別評価を行う。締切後・発走後の結果未参照Rのみ、適格な事前資料に根拠があれば本文の■参考分析に記載。結果既知では新規参考組番なし。券面行・候補数・正式成績に含めない。通常の事前C/SKIPだけ適格な影候補を保持可。正式HOLDは両券面なし",
 "- 通常予想が成立する場合は既存の候補枠と購入/影候補の分離を維持する。candidateCountは実際の券面候補数、18未満は理由を記録し、水増しは禁止。本文の参考候補は含めない",
 "- 主要1着-2着の枝ごとに本線3番手、別線自力・別線番手の3着、単騎・追込、番手差しと先行残り、同じ3車の順序入替、別線頭＋本線の自然順を確認する",
 "- VALUE-1〜5は有効な定義・版と根拠を確認できる場合のみ適用する。確認不能な条件・昇格を創作しない",
@@ -11193,7 +11251,7 @@ selectedWeatherFallbackText
         const rosterMatched=currentRosterMatched&&verifyPredictionRoster(raw,target,timing.roster);
         const metadataMatched=verifyLocalPlanMetadata(raw);
         const oddsSnapshot=currentRace?.preRaceOddsSnapshot;
-        const oddsText=currentRace?buildPredictionOddsExport(currentRace,target.date,selectedVenue.venueCode):"";
+        const oddsText=currentRace?buildPredictionOddsExport({...currentRace,officialSchedule:timing.schedule},target.date,selectedVenue.venueCode):"";
         const oddsQuality=oddsText.match(/^- oddsQuality: (\S+)/m)?.[1]??"UNAVAILABLE";
         const oddsMatched=verifyLocalPlanOdds(raw,target,{quality:oddsQuality,observedAt:(oddsSnapshot?.oddsObservation??currentRace?.oddsObservation)?.fetchedAt,cutoffJst:timing.evidence?.deadlineJst,checkedAt:timing.evidence?.checkedAt,combinations:(oddsSnapshot?.oddsTrifecta??currentRace?.oddsTrifecta??[]).map(o=>o.combination)});
         const expectedNumeric = numericFromMaterial({date:target.date,start:currentRace?.time,raceId:currentRaceId,riders:currentRiders,cancelled});

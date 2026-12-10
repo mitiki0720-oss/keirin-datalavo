@@ -244,7 +244,7 @@ export function validateKeirinPredictionSave(
     errors.push("single-raceSelectGrade-required");
   }
   // v1.2 §10-A / P22a,d: strict new-write contract, without changing legacy reads.
-  const isV12Write = lines.some(line => /^(?:projectRuleVersion[ \t]*:[ \t]*v1\.2\b|analysisStatus[ \t]*:|analysisTimeClass[ \t]*:|evaluationEligibility[ \t]*:|analysisGrade[ \t]*:)/iu.test(line));
+  const isV12Write = lines.some(line => /^(?:projectRuleVersion[ \t]*:[ \t]*v1\.[23]\b|analysisStatus[ \t]*:|analysisTimeClass[ \t]*:|evaluationEligibility[ \t]*:|analysisGrade[ \t]*:)/iu.test(line));
   if (isV12Write) {
     if (gradeFields.length !== 1 || lines.filter(line => /^raceSelectGrade[ \t]*:/iu.test(line)).length !== 1) {
       errors.push("v12-single-raceSelectGrade-required");
@@ -335,8 +335,8 @@ export function buildKeirinPredictionOutputFormatContract(input: {
     "  【買い目】",
     "  なし",
     "- 見出しは【出走表】【並び】【展開】【買い目】【影目】【設計メモ】の順序・名称を変えない。",
-    "- WEB改善 STEP1：締切・発走・結果確定を理由に分析を中止しない。Cの参考本線・欠損時・締切後／発走後／結果確定後の参考分析は展開または設計メモ内の■参考分析（購入・正式成績対象外）へ文章で記録。事前資料で裏付けられる本線候補・別展開候補は明示し、4列券面行にせず、purchasePoints・investmentYen・candidateCount・shadowPointsに含めない。",
-    "- 全体HOLDまたは現行Webで正式HOLDと認識されるRはC/SKIP・0点、両券面欄なし、candidateCount: 0。predictionStatus: HOLDと実際のreasonCodesを保持。DB取得失敗はDB_ACCESS: HOLD_DB_ACCESSを隠さない。事後参考はevaluationEligibility: REFERENCE_ONLY、predictionStatus: HOLD、purchaseFinalizedAt: null、analysisTimeClass: POST_START_REFERENCE / RESULT_KNOWN / TIME_UNKNOWNの該当値。結果を知っている場合は明記し、対象R結果・払戻・確定オッズ・事後更新情報を根拠にしない。適格な事前資料で裏付けられない具体的候補は判定不能とする。重大矛盾・中止では新規参考組番を作らない。",
+    "- WEB改善 STEP1：締切・発走・結果確定を理由に分析を中止しない。Cの参考本線・欠損時・締切後／発走後／結果確定後の参考分析は展開または設計メモ内の■参考分析（購入・正式成績対象外）へ文章で記録。結果未参照で適格な事前資料に裏付けられる本線候補・別展開候補のみ明示し、4列券面行にせず、purchasePoints・investmentYen・candidateCount・shadowPointsに含めない。",
+    "- 全体HOLDまたは現行Webで正式HOLDと認識されるRはC/SKIP・0点、両券面欄なし、candidateCount: 0。predictionStatus: HOLDと実際のreasonCodesを保持。DB取得失敗はDB_ACCESS: HOLD_DB_ACCESSを隠さない。事後参考はevaluationEligibility: REFERENCE_ONLY、predictionStatus: HOLD、purchaseFinalizedAt: null、analysisTimeClass: PRE_START（締切後未発走確認時） / POST_START_REFERENCE / RESULT_KNOWN / TIME_UNKNOWNの該当値。結果を知っている場合は明記し、対象R結果・払戻・確定オッズ・事後更新情報を根拠にしない。適格な事前資料で裏付けられない具体的候補は判定不能とする。結果既知・重大矛盾・中止では新規参考組番を作らない。",
     "- 冒頭の単Rヘッダーと固定7キー、6見出しは各1回。追加小見出しは■を使用。正式見出し以外の行頭を買い目・影目・影買い目（【付きも含む）にしない。本文内コードフェンス禁止。",
     "- 参考分析で既存の正式事前原本を上書きしない。同一Rの保存が上書きになる場合は参考分析原文を別TXTに保管。参考候補は正式集計対象外。",
     NUMERIC_PROMPT,
