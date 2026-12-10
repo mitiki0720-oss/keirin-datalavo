@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {chromium} from "playwright";
 import {build} from "esbuild";
-import {mkdir} from "node:fs/promises";
+import {mkdir,readFile} from "node:fs/promises";
 const base=process.env.WEB_TEST_ROOT??"http://127.0.0.1:4173/keirin-datalavo/";
 const origin=new URL(base).origin;
 const browser=await chromium.launch({headless:true});
@@ -91,6 +91,28 @@ try{
  }
  await money.scrollIntoViewIfNeeded();await shot(page,"synthetic-large-money");assert.deepEqual(errors,[]);
  await ctx.close();passed++;console.log("PASS synthetic large-money and numeric result (browser fixture only)");
+ // Real checked-in official source: read-only browser fixture, no generated-data writes.
+ const actualFeed=JSON.parse(await readFile("public/data/races/today.generated.json","utf8"));
+ const actualOfficial=JSON.parse(await readFile("public/data/races/keirin-jp-results.generated.json","utf8"));
+ if(actualFeed.date==="2026-12-10"&&actualOfficial.date===actualFeed.date&&date===actualFeed.date){
+  const realCtx=await browser.newContext({viewport:{width:1440,height:900},permissions:["clipboard-read","clipboard-write"],acceptDownloads:true});
+  const realPage=await realCtx.newPage(),realErrors=[];realPage.on("pageerror",e=>realErrors.push(e.message));
+  await realPage.route("**/data/races/today.generated.json*",r=>r.fulfill({json:actualFeed}));
+  await realPage.route("**/data/races/keirin-jp-results.generated.json*",r=>r.fulfill({json:actualOfficial}));
+  await realPage.goto(base+"#review-page");
+  const card=realPage.locator("#review-venue-cards").getByRole("button").filter({hasText:"佐世保"}).first();
+  await card.waitFor({timeout:60000});await card.click();
+  const area=realPage.locator("#review-export-material");
+  await area.getByText(/結果まとめをコピー.*12\/12/).first().waitFor({timeout:30000});
+  await area.getByRole("button",{name:"コピー",exact:true}).last().click();
+  await realPage.waitForFunction(async()=> (await navigator.clipboard.readText()).includes("【12R】"),{},{timeout:30000});
+  const copied=await realPage.evaluate(()=>navigator.clipboard.readText());
+  assert.equal([...copied.matchAll(/^【(\d+)R】$/gm)].length,12);assert.match(copied,/事故棄権/);assert.match(copied,/5-2-4/);
+  const downloaded=realPage.waitForEvent("download",{timeout:30000});await area.getByRole("button",{name:"TXT",exact:true}).last().click();
+  const dl=await downloaded;const body=await readFile(await dl.path(),"utf8");
+  assert.equal([...body.matchAll(/^【(\d+)R】$/gm)].length,12);assert.match(body,/事故棄権/);
+  assert.deepEqual(realErrors,[]);await shot(realPage,"sasebo-12-results");await realCtx.close();passed++;console.log("PASS SASEBO actual 12/12 clipboard and TXT");
+ }
  for(const width of [390,430]){
   const ctx=await browser.newContext({viewport:{width,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
   const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));

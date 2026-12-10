@@ -991,6 +991,7 @@ function mergeReviewRaceWithSnapshot(
     return withOfficialResultHold({ ...snapshotRace, ...feedRace }, snapshotRace.officialResultConflict);
   }
 
+  const officialPublication=feedRace.officialResultDisplayOnly || (feedRace.result?.status==="confirmed" && (feedRace.result.officialResultSource??feedRace.officialResultSource)==="KEIRIN.JP");
   return {
     ...snapshotRace,
     ...feedRace,
@@ -1008,9 +1009,9 @@ function mergeReviewRaceWithSnapshot(
     favoriteOdds: feedRace.favoriteOdds ?? snapshotRace.favoriteOdds,
     favoriteCombination: feedRace.favoriteCombination || snapshotRace.favoriteCombination,
     resultStatus: feedRace.resultStatus || snapshotRace.resultStatus,
-    resultTop3: isReviewAllRefundRace(feedRace) ? [] : feedRace.resultTop3?.length ? feedRace.resultTop3 : snapshotRace.resultTop3,
+    resultTop3: isReviewAllRefundRace(feedRace) ? [] : officialPublication ? feedRace.resultTop3 : feedRace.resultTop3?.length ? feedRace.resultTop3 : snapshotRace.resultTop3,
     payouts: feedRace.payouts ?? snapshotRace.payouts,
-    result: isReviewAllRefundRace(feedRace) ? feedRace.result : mergePredictionRaceResult(feedRace.result, snapshotRace.result),
+    result: isReviewAllRefundRace(feedRace) || officialPublication ? feedRace.result : mergePredictionRaceResult(feedRace.result, snapshotRace.result),
     riders: feedRace.riders?.length ? feedRace.riders : snapshotRace.riders,
     officialResultSource: feedRace.officialResultSource || snapshotRace.officialResultSource,
     sourceName: feedRace.sourceName || snapshotRace.sourceName,
@@ -2238,6 +2239,7 @@ function buildVenueGroups(
 // Export persisted metadata separately from GPT text; no reconstructed timestamps or seals.
 export function buildReviewStoredPredictionEvidence(race: Pick<VenueReviewRace,"raceKey"|"recordedSavedAt"|"saveState"|"saveEvidence"|"predictionJson">) {
   const comparison=race.predictionJson?.numericComparison;
+  const numeric=reviewRefundObject(comparison);
   return ["■Web保存証拠（予想原文とは別・独立封印ではない）",
     "recordLocator: "+race.raceKey,
     "recordedSaveState: "+(race.saveState??"未取得"),
@@ -2245,7 +2247,7 @@ export function buildReviewStoredPredictionEvidence(race: Pick<VenueReviewRace,"
     "recordedCutoffJst: "+(race.saveEvidence?.deadlineJst??"未取得"),
     "recordedSaveEvidence: "+(race.saveEvidence?JSON.stringify(race.saveEvidence):"未取得"),
     "recordedNumericComparison: "+(comparison?JSON.stringify(comparison):"未取得"),
-    "recordedNumericSourceStatus: "+(comparison?.status==="AVAILABLE"?comparison.sourceStatus:"未取得／対象外"),
+    "recordedNumericSourceStatus: "+(numeric?.status==="AVAILABLE" && typeof numeric.sourceStatus==="string"?numeric.sourceStatus:"未取得／対象外"),
     "■Web保存証拠終了"];
 }
 
@@ -2335,7 +2337,7 @@ export function buildResultCopy(
       : resolvedMetrics.classification.purchaseDecision === "hold" ? "予想保留・通常精算対象外"
       : resolvedMetrics.classification.warnings.includes("manual-investment-skip-conflict") ? "購入記録と予想が不一致・精算保留"
       : hitStatus === "purchase-hit"
-        ? "実購入的中"
+        ? "買い目的中（記録ベース・実投票未確認）"
         : hitStatus === "shadow-hit"
           ? "影目のみHIT"
                           : resolvedMetrics.classification.explicitSkip
@@ -2397,6 +2399,9 @@ export function buildResultCopy(
       lines.push(`返還後の正味収支: ${refund.status === "confirmed" ? "0円（購入・全額返還確認済み）" : "精算保留"}`);
     }
     lines.push(`購入/影目分類source: ${resolvedMetrics.classification.source}`);
+    lines.push("投資・払戻・収支の記載は記録ベースであり実投票の証拠ではない。影目・数値比較は加算しない。");
+    lines.push("数値比較結果（Web参考）: "+(race.numericPerformance?.status??"not-recorded"));
+    if(race.numericPerformance?.status==="hit") lines.push("数値比較の一致順位（Web参考）: "+(race.numericPerformance.rank??"未取得"));
     if (resolvedMetrics.shadowOnlyHit) {
       lines.push(`影目参考払戻（実収支対象外）: ${formatYen(resolvedMetrics.shadowReferencePayout)}`);
     }
