@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Index08ResearchPanel from "./Index08ResearchPanel";
+import {evaluateNumericReview, aggregateNumericReview, type NumericReview} from "../lib/numericReviewMetrics";
 import { buildReviewOfficialResultsFeed } from "../lib/reviewOfficialResults";
 import { resolvePhysicalBank } from "../lib/physicalBankMaster";
 import { attachOfficialConflictHolds, isOfficialResultOnHold, withOfficialResultHold, conflictSummary, OFFICIAL_CONFLICT_HOLD_LABEL } from "../lib/officialResultConflict.mjs";
@@ -341,6 +342,7 @@ type VenueReviewRace = {
   feedRace?: PredictionRaceItem;
   resultRecord?: PredictionResultRecord;
   performance: ReviewRacePerformanceView;
+  numericPerformance?: NumericReview;
 };
 
 type VenueReviewGroup = {
@@ -2172,6 +2174,14 @@ function buildVenueGroups(
       feedRace,
       resultRecord,
       performance: resolveReviewRacePerformance(slot, resultRecord, feedRace),
+      numericPerformance: evaluateNumericReview({
+        comparison:slot?.predictionJson?.numericComparison, predictionText:slot?.predictionText, validated:slot?.saveState==="validated",
+        blocked:isOfficialResultOnHold(feedRace)||hasUnverifiedReviewRefund(feedRace),
+        cancelled:isReviewAllRefundRace(feedRace)||feedRace?.raceOperationStatus==="cancelled",
+        official:(feedRace?.result?.officialResultSource??feedRace?.officialResultSource)==="KEIRIN.JP"&&String(feedRace?.result?.sourceType??feedRace?.sourceType??"").toUpperCase()==="OFFICIAL",
+        confirmed:feedRace?.result?.status==="confirmed", settlementEligible:feedRace?.result?.reviewSettlementEligible===true,
+        finish:feedRace?.result?.finishOrder, resultCombination:feedRace?.result?.payout3tan?.combination,
+      }),
     });
     groups.set(source.venueKey, current);
   }
@@ -3052,7 +3062,8 @@ export default function ReviewPage() {
     const groups = venueGroups;
     const performance = aggregateReviewPerformance(groups.flatMap((group) => group.races));
     const refundCount = groups.flatMap(group => group.races).filter(race => race.hasPrediction && isReviewAllRefundRace(race.feedRace)).length;
-    return { venueCount: groups.length, raceCount: groups.reduce((sum, group) => sum + group.races.length, 0), refundCount, ...performance };
+    const numeric = aggregateNumericReview(groups.flatMap(group=>group.races));
+    return { venueCount: groups.length, raceCount: groups.reduce((sum, group) => sum + group.races.length, 0), refundCount, ...performance, numeric };
   }, [venueGroups]);
 
   const reviewFileSummary = useMemo(() => {
@@ -3320,7 +3331,7 @@ export default function ReviewPage() {
         </div>
 
         {isLocalReviewSelected ? (
-          <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 360px), 1fr))", gap: "18px", marginBottom: "24px" }}>
+          <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: "14px", marginBottom: "24px", alignItems:"stretch" }}>
             <article style={{ borderRadius: "30px", border: "1px solid rgba(211,228,220,0.95)", background: "linear-gradient(145deg, rgba(250,255,252,0.98), rgba(246,250,255,0.98))", padding: "22px", boxShadow: "0 18px 38px rgba(20,45,38,0.05)" }}>
               <div style={{ marginBottom: "16px" }}>
                 <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.18em", color: "#27815f", marginBottom: "6px" }}>PERFORMANCE</div>
@@ -3351,6 +3362,20 @@ export default function ReviewPage() {
                 <ReviewVenueMetric label="影目込み捕捉率" value={formatRate(todaySummary.shadowCoverageRate)} sub="分類済確定R母数" />
                 <ReviewVenueMetric label="分類不明" value={`${todaySummary.unknownCount}R`} sub="収支集計対象外" />
               </div>
+            </article>
+            <article aria-label="数値予想成績" style={{minWidth:0,borderRadius:"30px",border:"1px solid #bfd8fa",background:"linear-gradient(145deg,#f5faff,#f4f7ff)",padding:"22px",boxShadow:"0 18px 38px rgba(35,75,131,0.05)"}}>
+              <div style={{marginBottom:"16px"}}>
+                <div style={{fontSize:"10px",fontWeight:900,letterSpacing:"0.18em",color:"#3464a5",marginBottom:"6px"}}>NUMERIC COMPARISON</div>
+                <div style={{fontSize:"24px",fontWeight:900,color:"#234b83"}}>数値予想成績</div>
+                <div style={{marginTop:"6px",fontSize:"11px",lineHeight:1.6,color:"#526a88"}}>PL_SCORE・非購入。保存済み上位10組と公式3連単を独立照合。未記録・保留は的中率の分母に含めません。</div>
+              </div>
+              <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:"10px"}}>
+                <ReviewVenueMetric label="数値一致" value={`${todaySummary.numeric.hit}/${todaySummary.numeric.evaluated}R`} sub="評価可能な確定R" />
+                <ReviewVenueMetric label="数値一致率" value={formatRate(todaySummary.numeric.hitRate)} sub="上位10組の一致率" />
+                <ReviewVenueMetric label="不一致" value={`${todaySummary.numeric.miss}R`} sub="評価済みのみ" />
+                <ReviewVenueMetric label="結果確認待ち" value={`${todaySummary.numeric.pending}R`} sub="公式結果・照合待ち" />
+              </div>
+              <div style={{marginTop:"10px",fontSize:"11px",color:"#526a88",lineHeight:1.6,overflowWrap:"anywhere"}}>未記録 {todaySummary.numeric["not-recorded"]}R ／ 素材未取得・不整合 {todaySummary.numeric.unavailable}R ／ 評価対象外 {todaySummary.numeric.excluded}R。実購入・影目とは母数が異なる場合があります。</div>
             </article>
           </section>
         ) : null}
