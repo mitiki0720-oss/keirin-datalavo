@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import {chromium} from "playwright";
+import {build} from "esbuild";
+import {mkdir} from "node:fs/promises";
+const base=process.env.WEB_TEST_ROOT??"http://127.0.0.1:4173/keirin-datalavo/";
+const origin=new URL(base).origin;
+const browser=await chromium.launch({headless:true});
+const bundle=await build({stdin:{contents:'export * from "./src/lib/numericPrediction";',resolveDir:process.cwd(),loader:"ts"},bundle:true,platform:"node",format:"esm",write:false});
+const api=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
+const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+const raceId="99"+date.replaceAll("-","")+"010001";
+const riders=Array.from({length:7},(_,i)=>({carNo:String(i+1),registrationNo:String(i+1).padStart(6,"0"),score:String(80+i),supplementarySource:{name:"kdreams:racedetail",fetchedAt:date+"T00:00:00+09:00",url:"https://keirin.kdreams.jp/test/racedetail/"+raceId+"/"}}));
+const comparison=api.numericFromMaterial({date,start:"23:59",raceId,riders});
+assert.equal(comparison.status,"AVAILABLE");
+const combo=comparison.top[0].combination;
+const raw=[\`【\${date} TEST_ONLY 1R】\`,\`date: \${date}\`,"venue: TEST_ONLY","race: 1R","raceSelectGrade: A","purchaseDecision: BUY","purchasePoints: 1","investmentYen: 100","【出走表】","TEST_ONLY","【並び】","TEST_ONLY","【展開】","TEST_ONLY","【買い目】",\`01 | 3連単 | \${combo} | TEST_ONLY\`,"【影目】","02 | 3連単 | 1-2-3 | TEST_ONLY","【設計メモ】","projectRuleVersion: v1.2","analysisStatus: COMPLETE","analysisTimeClass: PRE_START","evaluationEligibility: PRE_ELIGIBLE","analysisGrade: A","DB_ACCESS: DB_READ_OK","oddsQuality: UNAVAILABLE","weatherApplicability: UNKNOWN","predictionStatus: READY","candidateCount: 2","reasonCodes: TEST_ONLY",...api.numericMemoLines(comparison)].join("\n");
+const finish=[...combo.split("-"),...riders.map(r=>r.carNo).filter(c=>!combo.split("-").includes(c))].map((c,i)=>({rank:String(i+1),carNo:c,name:"TEST_ONLY",registrationNo:riders.find(r=>r.carNo===c).registrationNo,status:""}));
+let passed=0;
+const shot=async(page,name)=>{if(process.env.WEB_TEST_SHOTS){await mkdir(process.env.WEB_TEST_SHOTS,{recursive:true});await page.screenshot({path:process.env.WEB_TEST_SHOTS+"/"+name+".png",fullPage:false});}};
+try{
+ for(const width of [1440,1024]){
+  const ctx=await browser.newContext({viewport:{width,height:900},permissions:["clipboard-read","clipboard-write"]});
+  const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+  await page.goto(base+"#prediction-page");
+  const prompt=page.locator("textarea[readonly]").filter({visible:true}).first();
+  // The visible copy control is the authoritative output (the old detailed textarea can be hidden).
+  const single=page.getByRole("button",{name:/^\d+Rの素材をコピー$/}).first();
+  await single.waitFor({timeout:60000});await single.click({timeout:60000});
+  await page.waitForFunction(async()=> (await navigator.clipboard.readText()).includes("予想実行依頼｜WEB改善 STEP1"),{},{timeout:20000});
+  const copied=await page.evaluate(()=>navigator.clipboard.readText());
+  assert.match(copied,/締切・発走・結果確定を理由に対象Rを省略したり、分析を中止したりしない/);
+  assert.match(copied,/第3方式：数値比較/);
+  const batch=page.getByRole("button",{name:/^\d+R〜\d+Rをコピー$/}).first();
+  await batch.click({timeout:30000});
+  await page.waitForFunction(async()=> (await navigator.clipboard.readText()).includes("予想実行依頼｜WEB改善 STEP1")&& (await navigator.clipboard.readText()).includes("[N. 数値比較素材]"),{},{timeout:20000});
+  const draft=page.getByPlaceholder(/ここにGPTの予想文を貼り付け/);
+  await draft.fill(raw);
+  const preview=page.locator('[aria-label="3方式の予想プレビュー"]');
+  await preview.waitFor();assert.match(await preview.innerText(),/買い目/);assert.match(await preview.innerText(),/影目/);assert.match(await preview.innerText(),/数値比較/);
+  assert.match(await preview.innerText(),/10組/);
+  assert(await preview.evaluate(el=>el.getBoundingClientRect().right<=innerWidth+1));
+  await draft.fill(""); // no save, no actual predictions
+  await page.goto(base+"#review-page");
+  await page.getByLabel("数値予想成績",{exact:true}).waitFor({timeout:30000});
+  assert.equal(await page.getByText("KURARI INDEX08 独立研究",{exact:true}).count(),0);
+  assert.equal(await page.getByText("会場別・R別 研究評価",{exact:true}).count(),0);
+  assert.equal(await page.getByText("実購入成績",{exact:true}).count(),1);
+  assert.equal(await page.getByText("影目の効果",{exact:true}).count(),1);
+  await page.locator('[aria-label="会場別実収支"]').first().waitFor({timeout:60000});
+  assert(await page.locator('[aria-label="会場別3方式成績"]').count()>0);
+  await shot(page,"review-pc-"+width);assert.deepEqual(errors,[]);
+  await ctx.close();passed++;console.log("PASS desktop",width,"single/batch copy, draft preview, review, venue cards, research hidden");
+ }
+ // Synthetic high-money fixture: browser-only routing and storage, no production writes.
+ const ctx=await browser.newContext({viewport:{width:1024,height:900},locale:"ja-JP"});
+ const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+ const key="prediction-slot:"+date+":TEST_ONLY:1";
+ const record={raceKey:key,raceId,venue:"TEST_ONLY",date,raceNumber:1,savedAt:new Date().toISOString(),saveState:"validated",predictionText:raw,predictionJson:{tickets:[{index:"01",betType:"3連単",combination:combo},{index:"02",betType:"3連単",combination:"1-2-3"}],betPlan:{status:"structured",purchaseTicketIndices:["01"],shadowTicketIndices:["02"],purchaseDecision:"BUY",declaredPurchasePoints:1,declaredInvestmentYen:100,unitStakeYen:100},numericComparison:{...comparison,sourceStatus:"MATERIAL_MATCHED"}}};
+ const result={status:"confirmed",reviewSettlementEligible:true,finishOrder:finish,payout3tan:{betType:"3連単",combination:combo,payout:"1234567"},officialResultSource:"KEIRIN.JP",sourceType:"OFFICIAL"};
+ await page.route("**/data/races/today.generated.json*",r=>r.fulfill({json:{date,venues:[{venue:"TEST_ONLY",venueCode:"99",races:[{raceNo:1,time:"23:59",raceOperationStatus:"finished",resultStatus:"confirmed",result,officialResultSource:"KEIRIN.JP",sourceType:"OFFICIAL"}]}]}}));
+ await page.route("**/data/races/keirin-jp-results.generated.json*",r=>r.fulfill({json:{date,source:{provider:"KEIRIN.JP"},venues:[]}}));
+ await page.route("**/data/predictions/saved-predictions.generated.json*",r=>r.fulfill({json:{records:{[key]:record}}}));
+ await page.route("**/data/reviews/index.json*",r=>r.fulfill({json:{dates:[]}}));
+ await page.goto(base+"#review-page");
+ const money=page.locator('[aria-label="会場別実収支"]').filter({has:page.locator('[data-review-metric-value="実収入（払戻）"]',{hasText:"1,234,567円"})}).first();
+ await money.waitFor({timeout:30000});
+ assert.equal(await money.locator('[data-review-metric-value="実収入（払戻）"]').innerText(),"1,234,567円");
+ const card=money.locator("..");
+ assert.match(await card.locator('[aria-label="会場別3方式成績"]').innerText(),/1\/1R/);
+ for(const w of [1024,800]){
+  await page.setViewportSize({width:w,height:900});
+  for(const el of await money.locator("[data-review-metric-value]").all()){
+   assert(await el.evaluate(e=>e.scrollWidth<=e.clientWidth+1&&getComputedStyle(e).textOverflow!=="ellipsis"));
+  }
+ }
+ await money.scrollIntoViewIfNeeded();await shot(page,"synthetic-large-money");assert.deepEqual(errors,[]);
+ await ctx.close();passed++;console.log("PASS synthetic large-money and numeric result (browser fixture only)");
+ for(const width of [390,430]){
+  const ctx=await browser.newContext({viewport:{width,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
+  const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+  await page.goto(base+"#mobile-dashboard");
+  const nav=page.getByRole("navigation",{name:"Mobile page navigation"});await nav.waitFor({timeout:60000});
+  for(const name of ["Calendar","Summary","Hit","Venues"]){await nav.getByRole("button",{name:new RegExp(name)}).click();}
+  assert(await nav.evaluate(e=>e.getBoundingClientRect().left>=-1&&e.getBoundingClientRect().right<=innerWidth+1));
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+  await shot(page,"mobile-"+width);assert.deepEqual(errors,[]);
+  await ctx.close();passed++;console.log("PASS mobile dashboard",width,"navigation and viewport");
+ }
+}finally{await browser.close();}
+console.log("WEB_STEP5_BROWSER_CASES_PASS="+passed);
