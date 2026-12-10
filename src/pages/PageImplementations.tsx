@@ -4458,7 +4458,7 @@ export const PAST_ANALYSIS_REFERENCE_TEXT = [
   "projectRuleVersion: v1.3",
   "DB_ID: 1n4iw7orNxBa9kZd-O4NzCw8U4tPkzjFj4HJNhT3hQis",
   "第17章・P23～P26: N素材の予約キーだけを設計メモに原文転記し、再計算・確率丸め・購入判断への混入は禁止。MATERIAL_MATCHED、validated、保存時刻・独立封印をGPTが宣言しない。原文とWeb保存証拠は別管理。分析v1.4／DB121～124は参考比較・原文保管のための区画で、SOURCE_ONLYや未採用情報を本番根拠にしない。",
-  "WEB改善 STEP1の参考はanalysisTimeClass: PRE_START（締切後未発走と確認済み）/ POST_START_REFERENCE / RESULT_KNOWN / TIME_UNKNOWNの該当値、evaluationEligibility: REFERENCE_ONLY、predictionStatus: HOLD、purchaseFinalizedAt: null、candidateCount: 0、購入・影欄なし。元の事前原本を上書きせず別TXTとして保存する。",
+  "WEB改善 STEP1の参考はanalysisTimeClass: PRE_START（締切後未発走と確認済み）/ POST_START_REFERENCE / RESULT_KNOWN / TIME_UNKNOWNの該当値、evaluationEligibility: REFERENCE_ONLY、predictionStatus: HOLD、purchaseFinalizedAt: null、candidateCount: 0、購入・影欄なし。元の事前原本を上書きせず、必要な場合のみ専用ボタンから別TXTに保管する。",
   "保存互換追加QA：weatherApplicability、oddsQuality、DB_ACCESS、analysisStatus、analysisTimeClass、evaluationEligibility、analysisGrade、predictionStatus、candidateCount、reasonCodesは設計メモに各1回。展開では日本語で説明し固定キーを再掲しない。出走表は車番 | 選手名 | 登録番号から始まる必須30列のヘッダーと全車の行を1表にまとめ、年間・同走路・当所等の補足は必ず別の■小見出し以下に分離する。",
   "PRE_ELIGIBLEは独立封印済みという意味ではなく、既存品質・発走前条件を満たす予定原本の申告。独立封印・実投票の未確認だけを理由にUNVERIFIEDへ変更しない。ただし実際に適格性が確認できない場合はUNVERIFIED等を正直に記録し、正式HOLDはC/SKIP・0点・両券面なし。未確認のままPRE_ELIGIBLEへ昇格させない。",
   "INDEX: RESEARCH_ONLY_NOT_USED",
@@ -11277,8 +11277,8 @@ selectedWeatherFallbackText
           setPredictionSlotStatus("事前予定原本を保存しました（紙上評価用・実投票／独立封印ではありません）");
         } else setPredictionSlotStatus("正式保存未完了："+outcome.result.status+"。貼付原文は保持しています");
       } else if (outcome.action === "archive") {
-        downloadPredictionArchive(raw,target,outcome.kind);
-        setPredictionSlotStatus("別TXTのダウンロードを開始しました（"+outcome.kind+" / "+outcome.reasons.join(" / ")+"）。保存先を確認してください。正式原本・成績は変更していません");
+        // The primary save button must never initiate a file download. Keep the draft and explicit manual export separate.
+        setPredictionSlotStatus("正式保存していません："+outcome.reasons.join(" / ")+"。貼付原文は保持しています。必要な場合のみ「貼付原文TXT（未検証）」で出力してください");
       } else if (outcome.action === "unchanged") {
         setPredictionSlotStatus("同一原本を保持しています。変更していません");
       } else {
@@ -11286,7 +11286,7 @@ selectedWeatherFallbackText
       }
     } catch (error) {
       console.error("[PredictionPage] guarded save failed", error);
-      setPredictionSlotStatus("判定・書き出しに失敗しました。貼付原文を保持しています");
+      setPredictionSlotStatus("判定・保存に失敗しました。貼付原文を保持しています");
     }
   };
 
@@ -11811,7 +11811,7 @@ selectedWeatherFallbackText
                   <div>
                     <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.18em", color: "#8c63c7", marginBottom: "10px" }}>GPT PREDICTION</div>
                     <div style={{ fontSize: "28px", fontWeight: 900, color: "#081224", marginBottom: "8px", lineHeight: 1.15 }}>GPT予想貼り付け欄</div>
-                    <div style={{ fontSize: "13px", color: "#526072", lineHeight: 1.9 }}>GPTの単R原文を貼り付けます。正式保存の適格性を検証し、参考・時点確認待ち・旧形式は別TXTへ書き出します。未保存原文は正式券面・集計に使用しません。</div>
+                    <div style={{ fontSize: "13px", color: "#526072", lineHeight: 1.9 }}>GPTの単R原文を貼り付けます。正式保存の適格性を検証し、保存できない場合は理由を表示して原文を保持します。TXT出力は専用ボタンを押した場合のみ。未保存原文は正式券面・集計に使用しません。</div>
                   </div>
                   {predictionSlotStatus || selectedPredictionSaveBlocked ? <span role="status" style={{ minWidth: 0, overflowWrap: "anywhere", padding: "6px 10px", fontSize: "12px", fontWeight: 900, color: "#7a67b8" }}>{selectedPredictionSaveBlocked ? "保存不整合：このRは集計・出力から除外しています" : predictionSlotStatus}</span> : null}
                 </div>
@@ -11909,7 +11909,7 @@ selectedWeatherFallbackText
                         boxShadow: "0 12px 24px rgba(103, 96, 184, 0.18)",
                       }}
                     >
-                      判定・保存／別TXT
+                      判定・保存
                     </button>
                     <button type="button" onClick={handlePredictionRawArchive} style={{ borderRadius: "9999px", padding: "12px 16px", border: "1px solid #e0d6f4", background: "#fff", cursor: "pointer" }}>貼付原文TXT（未検証）</button>
 

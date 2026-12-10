@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {build} from "esbuild";
+import {readFile} from "node:fs/promises";
 
 globalThis.__TEST_ONLY_GLOB__=()=>({});
 const bundle=await build({stdin:{contents:'export {buildPredictionExportText,buildPredictionBatchExportText,buildPredictionOddsExport,MISSING_PREDICTION_VENUE_SUMMARY} from "./src/pages/PageImplementations"; export {validateKeirinPredictionSave} from "./src/lib/keirinPredictionCanonicalFormat"; export {classifyPredictionSaveRoute} from "./src/lib/predictionSaveRouting"; export {planPredictionWrite} from "./src/lib/predictionArchiveRouting";',resolveDir:process.cwd(),loader:"ts"},bundle:true,platform:"node",format:"esm",write:false,define:{"import.meta.env.BASE_URL":'"/"',"import.meta.env.DEV":"false","import.meta.glob":"__TEST_ONLY_GLOB__"}});
@@ -47,4 +48,17 @@ test("published cutoff strictly gates odds, no inferred time",()=>{
  assert.match(get("2099-01-01T02:56:59Z",schedule),/oddsQuality: PARTIAL_PRE/);
  for(const time of ["2099-01-01T02:57:00Z","2099-01-01T02:59:59Z","2099-01-01T03:00:00Z"]){const out=get(time,schedule);assert.match(out,/ASOF_UNVERIFIED/);assert.match(out,/AT_OR_AFTER_PUBLISHED_DEADLINE/);assert.doesNotMatch(out,/1-2-3=12.5/);}
  assert.match(get("2099-01-01T02:56:59Z",undefined),/PUBLISHED_DEADLINE_UNVERIFIED/);
+});
+
+test("primary save never starts automatic TXT download; manual raw export stays separate",async()=>{
+ const source=await readFile("src/pages/PageImplementations.tsx","utf8");
+ const save=source.slice(source.indexOf("const handlePredictionSlotSave ="),source.indexOf("const handlePredictionSlotClear ="));
+ const manual=source.slice(source.indexOf("const handlePredictionRawArchive ="),source.indexOf("const handlePredictionSlotSave ="));
+ assert.match(save,/commitOfficialPaperPlan/);
+ assert.match(save,/saveValidatedPredictionSlot/);
+ assert.match(save,/outcome.action === "archive"/);
+ assert.match(save,/正式保存していません/);
+ assert.doesNotMatch(save,/downloadPredictionArchive\(|downloadTextFile\(|\.click\(/);
+ assert.match(manual,/downloadPredictionArchive\(/);
+ assert.doesNotMatch(source,/判定・保存／別TXT/);
 });
