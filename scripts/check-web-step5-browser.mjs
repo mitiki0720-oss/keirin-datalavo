@@ -13,7 +13,7 @@ const riders=Array.from({length:7},(_,i)=>({carNo:String(i+1),registrationNo:Str
 const comparison=api.numericFromMaterial({date,start:"23:59",raceId,riders});
 assert.equal(comparison.status,"AVAILABLE");
 const combo=comparison.top[0].combination;
-const raw=[\`【\${date} TEST_ONLY 1R】\`,\`date: \${date}\`,"venue: TEST_ONLY","race: 1R","raceSelectGrade: A","purchaseDecision: BUY","purchasePoints: 1","investmentYen: 100","【出走表】","TEST_ONLY","【並び】","TEST_ONLY","【展開】","TEST_ONLY","【買い目】",\`01 | 3連単 | \${combo} | TEST_ONLY\`,"【影目】","02 | 3連単 | 1-2-3 | TEST_ONLY","【設計メモ】","projectRuleVersion: v1.2","analysisStatus: COMPLETE","analysisTimeClass: PRE_START","evaluationEligibility: PRE_ELIGIBLE","analysisGrade: A","DB_ACCESS: DB_READ_OK","oddsQuality: UNAVAILABLE","weatherApplicability: UNKNOWN","predictionStatus: READY","candidateCount: 2","reasonCodes: TEST_ONLY",...api.numericMemoLines(comparison)].join("\n");
+const raw=[`【${date} TEST_ONLY 1R】`,`date: ${date}`,"venue: TEST_ONLY","race: 1R","raceSelectGrade: A","purchaseDecision: BUY","purchasePoints: 1","investmentYen: 100","【出走表】","TEST_ONLY","【並び】","TEST_ONLY","【展開】","TEST_ONLY","【買い目】",`01 | 3連単 | ${combo} | TEST_ONLY`,"【影目】","02 | 3連単 | 1-2-3 | TEST_ONLY","【設計メモ】","projectRuleVersion: v1.2","analysisStatus: COMPLETE","analysisTimeClass: PRE_START","evaluationEligibility: PRE_ELIGIBLE","analysisGrade: A","DB_ACCESS: DB_READ_OK","oddsQuality: UNAVAILABLE","weatherApplicability: UNKNOWN","predictionStatus: READY","candidateCount: 2","reasonCodes: TEST_ONLY",...api.numericMemoLines(comparison)].join("\n");
 const finish=[...combo.split("-"),...riders.map(r=>r.carNo).filter(c=>!combo.split("-").includes(c))].map((c,i)=>({rank:String(i+1),carNo:c,name:"TEST_ONLY",registrationNo:riders.find(r=>r.carNo===c).registrationNo,status:""}));
 let passed=0;
 const shot=async(page,name)=>{if(process.env.WEB_TEST_SHOTS){await mkdir(process.env.WEB_TEST_SHOTS,{recursive:true});await page.screenshot({path:process.env.WEB_TEST_SHOTS+"/"+name+".png",fullPage:false});}};
@@ -22,7 +22,6 @@ try{
   const ctx=await browser.newContext({viewport:{width,height:900},permissions:["clipboard-read","clipboard-write"]});
   const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
   await page.goto(base+"#prediction-page");
-  const prompt=page.locator("textarea[readonly]").filter({visible:true}).first();
   // The visible copy control is the authoritative output (the old detailed textarea can be hidden).
   const single=page.getByRole("button",{name:/^\d+Rの素材をコピー$/}).first();
   await single.waitFor({timeout:60000});await single.click({timeout:60000});
