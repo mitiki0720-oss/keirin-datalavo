@@ -20,9 +20,9 @@ function verifyPrompt(text){
  assert.match(text,/INDEX: RESEARCH_ONLY_NOT_USED/);
  assert.match(text,/適格な事前資料/);
  assert.match(text,/結果既知では新規参考組番も生成しない/);
- assert.match(text,/projectRuleVersion: v1\\.3/);
+ assert.match(text,/projectRuleVersion: v1\.3/);
  assert.match(text,/P01～P26/);
- assert.doesNotMatch(text,/projectRuleVersion: v1\\.2|\\{会場名\\}/);
+ assert.doesNotMatch(text,/projectRuleVersion: v1\.2|\{会場名\}/);
 }
 test("single-race prompt has direct action and reference policy",()=>{const s=api.buildPredictionExportText({date,feed,venue,race,gradeLabel:"F2",...opts});verifyPrompt(s);assert.match(s,/必須対象R: 1R/);assert.match(s,/TEST_ONLY_1/);});
 test("batch prompt same policy; target set preserved",()=>{const s=api.buildPredictionBatchExportText({predictionFeed:feed,selectedPredictionMaterialVenue:venue,selectedPredictionMaterialRace:race,predictionBatchRange:"all",selectedVenueSummary:opts.venueSummary,selectedVenueGradeLabel:"F2",selectedWeather:null,selectedWeatherFallbackText:"未取得",weatherByRace:{},weatherStatusByRace:{},predictionRegistrationIdentityCandidates:[]});verifyPrompt(s.text);assert.equal(s.raceCount,2);assert.match(s.text,/必須対象R: 1R, 2R/);});
