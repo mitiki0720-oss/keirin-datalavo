@@ -2471,35 +2471,37 @@ function SummaryChip({ label, value }: { label: string; value: string }) {
   );
 }
 
-function ReviewVenueMetric({ label, value, sub }: { label: string; value: string; sub?: string }) {
+function ReviewVenueMetric({ label, value, sub, tone, compact = false }: { label: string; value: string; sub?: string; tone?: "purchase" | "shadow" | "numeric"; compact?: boolean }) {
   const valueFontSize = getReviewMetricValueFontSize(value);
+  const palette = tone === "purchase" ? {border:"#bbdfcc",background:"#f0faf4",text:"#166534"} : tone === "shadow" ? {border:"#e1d2f5",background:"#faf5ff",text:"#6d28d9"} : tone === "numeric" ? {border:"#bfd8fa",background:"#f3f8ff",text:"#234b83"} : undefined;
   return (
     <div
       style={{
         borderRadius: "18px",
-        border: "1px solid rgba(225, 214, 242, 0.96)",
-        background: "linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(247,242,252,0.94) 100%)",
-        boxShadow: "0 10px 24px rgba(27, 33, 52, 0.04)",
-        padding: "12px 8px 11px",
-        minHeight: "88px",
+        border: "1px solid " + (palette?.border ?? "rgba(225, 214, 242, 0.96)"),
+        background: palette?.background ?? "linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(247,242,252,0.94) 100%)",
+        boxShadow: compact ? "none" : "0 10px 24px rgba(27, 33, 52, 0.04)",
+        padding: compact ? "8px 9px" : "12px 8px 11px",
+        minHeight: compact ? "0" : "88px",
         minWidth: 0,
         maxWidth: "100%",
-        overflow: "hidden",
+        boxSizing: "border-box",
+        overflowWrap: "anywhere",
       }}
     >
-      <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.16em", color: "#9a7ad9", marginBottom: "7px" }}>{label}</div>
+      <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.04em", color: palette?.text ?? "#7962a6", marginBottom: compact ? "4px" : "7px" }}>{label}</div>
       <div
+        data-review-metric-value={label}
         style={{
           minWidth: 0,
           maxWidth: "100%",
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
+          overflowWrap: "anywhere",
+          whiteSpace: "normal",
           fontSize: valueFontSize,
           fontWeight: 900,
           fontVariantNumeric: "tabular-nums",
           color: "#111827",
-          lineHeight: 1.05,
+          lineHeight: 1.3,
           letterSpacing: 0,
         }}
       >
@@ -3337,7 +3339,7 @@ export default function ReviewPage() {
                 <div style={{ fontSize: "24px", fontWeight: 900, color: "#12261f" }}>実購入成績</div>
                 <div style={{ marginTop: "6px", fontSize: "11px", lineHeight: 1.6, color: "#65766f" }}>購入分類が確認できた結果確定Rのみ収支集計。結果待ちの予定購入額は含みません。</div>
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "10px" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 116px), 1fr))", gap: "8px" }}>
                 <ReviewVenueMetric label="予想R" value={`${todaySummary.predictionRaceCount}R`} sub="保存予想" />
                 <ReviewVenueMetric label="結果確定R" value={`${todaySummary.settledRaceCount}R`} sub={todaySummary.refundCount ? `${todaySummary.pendingCount - todaySummary.refundCount}R 結果待ち / ${todaySummary.refundCount}R 中止・全返還（通常集計対象外）` : `${todaySummary.pendingCount}R 結果待ち`} />
                 <ReviewVenueMetric label="実購入的中" value={`${todaySummary.purchaseHitCount}/${todaySummary.purchasedSettledRaceCount}R`} sub="SKIP除外" />
@@ -3424,7 +3426,7 @@ export default function ReviewPage() {
             </div>
             <div style={{ fontSize: "12px", color: "#6d7687", lineHeight: 1.7, textAlign: "right" }}>
               <div>会場を押すと、左のコピー素材と</div>
-              <div>{isLocalReviewSelected ? "実購入成績と影目の効果を分けて確認できます。" : "保存ファイル情報が切り替わります。"}</div>
+              <div>{isLocalReviewSelected ? "実購入・影目・数値予想を分けて確認できます。" : "保存ファイル情報が切り替わります。"}</div>
             </div>
           </div>
 
@@ -3477,6 +3479,7 @@ export default function ReviewPage() {
           const resultReady =
             resultReadyCount > 0 || Boolean(fileGroup?.resultText.trim());
           const performance = group.performance;
+          const numeric = aggregateNumericReview(group.races);
           const stageLabel = getPredictionVenueStageLabel(group, group.date);
 
           return (
@@ -3558,11 +3561,19 @@ export default function ReviewPage() {
                 </div>
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "10px" }}>
-                <ReviewVenueMetric label="実購入的中" value={`${performance.purchaseHitCount}/${performance.purchasedSettledRaceCount}R`} sub="SKIP除外" />
-                <ReviewVenueMetric label="実収支" value={performance.purchasedSettledRaceCount > 0 ? formatProfit(performance.actualProfit) : "--"} sub="影目・SKIPを除外" />
-                <ReviewVenueMetric label="実回収率" value={formatRate(performance.actualRoi)} sub="購入分のみ" />
-                <ReviewVenueMetric label="影目HIT" value={`${performance.shadowHitCount}R`} sub="実収支対象外" />
+              <div aria-label="会場別3方式成績" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 92px),1fr))",gap:"6px",minWidth:0}}>
+                <ReviewVenueMetric compact tone="purchase" label="買い目" value={performance.purchasedSettledRaceCount ? `${performance.purchaseHitCount}/${performance.purchasedSettledRaceCount}R` : "--"} sub={`実的中率 ${formatRate(performance.actualHitRate)}`} />
+                <ReviewVenueMetric compact tone="shadow" label="影目" value={performance.classifiedSettledRaceCount ? `${performance.shadowHitCount}R` : "--"} sub="影目のみHIT" />
+                <ReviewVenueMetric compact tone="numeric" label="数値予想" value={numeric.evaluated ? `${numeric.hit}/${numeric.evaluated}R` : "--"} sub={numeric.evaluated ? `一致率 ${formatRate(numeric.hitRate)}` : numeric.recorded ? "評価待ち・対象外" : "未記録"} />
+              </div>
+              <div style={{fontSize:"10px",lineHeight:1.5,color:"#64748b",marginTop:"6px",overflowWrap:"anywhere"}}>
+                数値：結果待ち {numeric.pending}R ／ 未取得・対象外 {numeric.unavailable+numeric.excluded}R ／ 未記録 {numeric["not-recorded"]}R
+              </div>
+              <div aria-label="会場別実収支" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 125px),1fr))",gap:"6px",marginTop:"10px",minWidth:0}}>
+                <ReviewVenueMetric compact label="実投資" value={performance.purchasedSettledRaceCount > 0 ? formatYen(performance.actualInvestment) : "--"} />
+                <ReviewVenueMetric compact label="実収入（払戻）" value={performance.purchasedSettledRaceCount > 0 ? formatYen(performance.actualPayout) : "--"} />
+                <ReviewVenueMetric compact label="実収支" value={performance.purchasedSettledRaceCount > 0 ? formatProfit(performance.actualProfit) : "--"} />
+                <ReviewVenueMetric compact label="実回収率" value={formatRate(performance.actualRoi)} />
               </div>
             </button>
           );
