@@ -1,7 +1,7 @@
 name: WEB Steps 1-5 prediction and review QA
 on:
   push:
-    branches: [ "web/prediction-material-time-20261210", "web/review-export-navigation-20261210" ]
+    branches: [ "web/prediction-material-time-20261210", "web/review-export-navigation-20261210", "fix/slack-node-import-20261210" ]
 permissions:
   contents: read
 jobs:
@@ -17,6 +17,10 @@ jobs:
       - run: npm ci
       - name: Focused prompt and save route checks
         run: node --test scripts/check-web-step1-prediction-time.mjs scripts/check-web-step2-numeric.mjs scripts/check-web-step3-numeric-review.mjs scripts/check-web-step4-venue-review.mjs scripts/check-prediction-save-routing.mjs scripts/check-prediction-archive-routing.mjs scripts/check-official-prediction-save-timing.mjs
+      - name: Slack notification native Node smoke test (no delivery)
+        run: |
+          node scripts/notify-slack-hits.mjs --self-test-payout-parser
+          node scripts/notify-slack-hits.mjs --dry-run
       - run: npm run build:github
       - name: Browser tooling
         run: |

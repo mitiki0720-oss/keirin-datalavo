@@ -1,4 +1,4 @@
-import { parseNumericComparison, NUMERIC_PROMPT } from "./numericPrediction";
+import { parseNumericComparison, NUMERIC_PROMPT } from "./numericPrediction.ts";
 
 export type KeirinPredictionGrade = "A" | "B" | "C";
 export type KeirinPurchaseDecision = "BUY" | "VALUE_BUY" | "SKIP" | "HOLD" | "HOLD_DB_ACCESS";
