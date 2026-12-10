@@ -1,0 +1,38 @@
+name: EX41D-2 supplementary evidence audit
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    if: github.event.pull_request.head.ref == 'audit/ex41d-missing-id-20261202' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ex41d-refined-missing-id-audit
+          run-id: 46804178181
+          github-token: ${{ github.token }}
+          path: .tmp/ex41d-refined
+      - uses: actions/download-artifact@v4
+        with:
+          name: ex41d2-residual-audit
+          run-id: 46805480880
+          github-token: ${{ github.token }}
+          path: .tmp/ex41d2-prior
+      - run: python scripts/kurari-ex/ex41d2-supplementary-audit.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ex41d2-supplementary-evidence
+          path: .tmp/ex41d2-supplement
+          retention-days: 1
