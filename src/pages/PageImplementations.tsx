@@ -11792,17 +11792,7 @@ selectedWeatherFallbackText
                     </div>
                   </div>
                   <div style={{ fontSize: "11px", color: "#7b8a9d", lineHeight: 1.8 }}>最終保存: {formatPredictionSlotSavedAt(selectedSavedPredictionSlot?.savedAt)}</div>
-                  {(() => {
-                    const draft = parseNumericComparison(predictionSlotDraft);
-                    const saved = selectedSavedPredictionSlot?.predictionJson?.numericComparison;
-                    const value = draft.comparison ?? saved;
-                    return <div style={{minWidth:0,borderRadius:"18px",border:"1px solid #bfd8fa",background:"#f3f8ff",padding:"12px",color:"#234b83",overflowWrap:"anywhere"}}>
-                      <div style={{fontWeight:900,fontSize:"14px"}}>数値比較（PL_SCORE・非購入）</div>
-                      <div style={{fontSize:"11px",margin:"5px 0"}}>DB固定係数による得点のみの独立比較。買い目・影目・実投資とは別枠。</div>
-                      {draft.errors.length ? <div>数値形式エラー：{draft.errors.join(" / ")}</div> : value?.status==="AVAILABLE" ? <><div style={{fontSize:"11px"}}>{saved?.status==="AVAILABLE"&&saved.sourceStatus==="MATERIAL_MATCHED"&&predictionSlotDraft===selectedSavedPredictionSlot?.predictionText?"保存済み・素材照合済み":"参考プレビュー（正式集計未確定）"}</div><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(100px,1fr))",gap:"6px",marginTop:"8px"}}>{value.top.map((row,i)=><div key={row.combination} style={{borderRadius:"10px",background:"#fff",padding:"6px",fontSize:"12px"}}>{i+1}. {row.combination}<br/>{(row.probability*100).toFixed(3)}%</div>)}</div></> : <div style={{fontSize:"12px"}}>{value?.status==="UNAVAILABLE"?"数値比較未取得："+value.reason:"未入力（従来予想も保存可能）"}</div>}
-                      {saved?.status==="UNAVAILABLE"&&draft.comparison?.status==="AVAILABLE"?<div style={{fontSize:"11px",marginTop:"6px"}}>保存判定：数値比較対象外（{saved.reason}）</div>:null}
-                    </div>;
-                  })()}
+
                   <div style={{ borderRadius: "24px", border: "1px solid #e7def3", background: "linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(249,246,253,0.96) 100%)", padding: "13px" }}>
                     <textarea
                       value={predictionSlotDraft}
@@ -11817,6 +11807,29 @@ selectedWeatherFallbackText
                       style={{ width: "100%", minHeight: "360px", maxHeight: "560px", borderRadius: "20px", border: "1px solid #e7def3", background: "rgba(255,255,255,0.97)", padding: "17px 18px", resize: "vertical", overflow: "auto", fontSize: "13px", lineHeight: 1.92, color: "#334155", outline: "none" }}
                     />
                   </div>
+                  {(() => {
+                    const saved = selectedSavedPredictionSlot;
+                    const text = predictionSlotDraft.trim() ? predictionSlotDraft : saved?.predictionText ?? "";
+                    const isSaved = Boolean(saved && text === saved.predictionText && !selectedPredictionSaveBlocked);
+                    const parsed = parseKeirinCanonicalPredictionBlock(text);
+                    const numeric = parseNumericComparison(text);
+                    const value = isSaved ? saved?.predictionJson?.numericComparison : numeric.comparison;
+                    const groups = [
+                      {label:"買い目",color:"#166534",bg:"#f0fdf4",border:"#bbf7d0",rows:parsed.isValid?parsed.purchaseTickets.map(t=>({combination:t.combination,detail:t.betType==="2車単"?"2車単":""})):[],empty:parsed.isValid?"なし":"未入力・形式未確認"},
+                      {label:"影目",color:"#6d28d9",bg:"#faf5ff",border:"#e9d5ff",rows:parsed.isValid?parsed.shadowTickets.map(t=>({combination:t.combination,detail:t.betType==="2車単"?"2車単":""})):[],empty:parsed.isValid?"なし":"未入力・形式未確認"},
+                      {label:"数値比較",color:"#234b83",bg:"#f3f8ff",border:"#bfd8fa",rows:value?.status==="AVAILABLE"&&!numeric.errors.length?value.top.map(t=>({combination:t.combination,detail:(t.probability*100).toFixed(3)+"%"})):[],empty:numeric.errors.length?"形式エラー":value?.status==="UNAVAILABLE"?"未取得・対象外":"未入力"},
+                    ];
+                    return <div aria-label="3方式の予想プレビュー" style={{minWidth:0,display:"grid",gap:"6px"}}>
+                      <div style={{fontSize:"11px",color:"#64748b"}}>{isSaved?"保存済み原文":"プレビュー・未保存"} ／ 影目・数値比較は非購入。参考TXTは正式集計外。</div>
+                      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 180px),1fr))",gap:"8px",minWidth:0}}>
+                        {groups.map(group=><div key={group.label} style={{minWidth:0,borderRadius:"14px",border:"1px solid "+group.border,background:group.bg,color:group.color,padding:"9px 10px"}}>
+                          <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:"4px",fontSize:"12px",fontWeight:800}}><span>{group.label}</span><span>{group.rows.length}組</span></div>
+                          {group.label==="数値比較"?<div style={{fontSize:"10px",marginTop:"2px"}}>PL_SCORE・非購入</div>:null}
+                          {group.rows.length?<div style={{display:"flex",flexWrap:"wrap",gap:"4px",marginTop:"6px"}}>{group.rows.map((row,i)=><span key={i} style={{background:"#fff",borderRadius:"6px",padding:"3px 5px",fontSize:"11px",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{row.combination}{row.detail?<small style={{fontSize:"9px",marginLeft:"3px"}}>{row.detail}</small>:null}</span>)}</div>:<div style={{fontSize:"11px",marginTop:"6px",overflowWrap:"anywhere"}}>{group.empty}</div>}
+                        </div>)}
+                      </div>
+                    </div>;
+                  })()}
                   <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
                     <button
                       type="button"
