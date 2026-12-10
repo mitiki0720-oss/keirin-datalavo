@@ -1,0 +1,41 @@
+name: STEP3-15 timestamp retry
+on:
+  push:
+    branches: [ "step3/index08-timestamp-acceptance-20261210" ]
+    paths: [ ".github/workflows/step3-15-timestamp-retry.yml" ]
+permissions:
+  contents: read
+jobs:
+  timestamp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        run: |
+          set -eu
+          mkdir proof
+          cd proof
+          printf 'INDEX08 STEP3-15 TEST_ONLY non-race SHA512 probe\n' > payload.txt
+          openssl rand -hex 32 >> payload.txt
+          date -u +%FT%TZ > started.txt
+          openssl ts -query -data payload.txt -sha512 -cert -out request.tsq
+          curl -fsS --max-time 15 https://freetsa.org/files/cacert.pem -o cacert.pem
+          curl -fsS --max-time 15 https://freetsa.org/files/tsa.crt -o tsa.crt
+          printf '%s\n' '2151b61137ffa86bf664691ba67e7da0b19f98c758e3d228d5d8ebf27e044438  cacert.pem' '8bfb0305bb64e2571ca507552ef3245cb1c2fee8728e0ff8689225081ea13467  tsa.crt' | sha256sum -c -
+          curl -sS --max-time 20 -H 'Content-Type: application/timestamp-query' --data-binary @request.tsq https://freetsa.org/tsr -o response.tsr -w '%{http_code}' > http-status.txt
+          cat http-status.txt
+          test "$(cat http-status.txt)" = 200
+          openssl ts -reply -in response.tsr -text > response.txt
+          openssl ts -verify -queryfile request.tsq -in response.tsr -CAfile cacert.pem -untrusted tsa.crt > verify.txt 2>&1
+          openssl ts -verify -data payload.txt -in response.tsr -CAfile cacert.pem -untrusted tsa.crt >> verify.txt 2>&1
+          printf 'modified\n' > altered.txt
+          if openssl ts -verify -data altered.txt -in response.tsr -CAfile cacert.pem -untrusted tsa.crt > tamper.txt 2>&1; then exit 1; fi
+          date -u +%FT%TZ > completed.txt
+          cat verify.txt response.txt completed.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: index08-step315-timestamp-retry-test-only
+          path: proof/
+          retention-days: 7
+          if-no-files-found: error
