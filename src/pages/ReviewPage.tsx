@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import Index08ResearchPanel from "./Index08ResearchPanel";
 import {evaluateNumericReview, aggregateNumericReview, type NumericReview} from "../lib/numericReviewMetrics";
 import { buildReviewOfficialResultsFeed } from "../lib/reviewOfficialResults";
 import { resolvePhysicalBank } from "../lib/physicalBankMaster";
@@ -3379,8 +3378,6 @@ export default function ReviewPage() {
             </article>
           </section>
         ) : null}
-
-        <Index08ResearchPanel />
 
         <section
           style={{
