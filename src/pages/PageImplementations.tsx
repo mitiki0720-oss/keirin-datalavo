@@ -11197,7 +11197,14 @@ selectedWeatherFallbackText
         const oddsQuality=oddsText.match(/^- oddsQuality: (\S+)/m)?.[1]??"UNAVAILABLE";
         const oddsMatched=verifyLocalPlanOdds(raw,target,{quality:oddsQuality,observedAt:(oddsSnapshot?.oddsObservation??currentRace?.oddsObservation)?.fetchedAt,cutoffJst:timing.evidence?.deadlineJst,checkedAt:timing.evidence?.checkedAt,combinations:(oddsSnapshot?.oddsTrifecta??currentRace?.oddsTrifecta??[]).map(o=>o.combination)});
         const expectedNumeric = numericFromMaterial({date:target.date,start:currentRace?.time,raceId:currentRaceId,riders:currentRiders,cancelled});
-        const matchedNumeric=matchNumericComparison(raw,expectedNumeric,timing.evidence?.deadlineJst);
+        const freshNumeric=matchNumericComparison(raw,expectedNumeric,timing.evidence?.deadlineJst);
+        const selectedNumeric=numericFromMaterial({date:target.date,start:selectedPredictionMaterialRace?.time,raceId:getPredictionRaceIdForVenue(selectedPredictionMaterialVenue,selectedPredictionMaterialRace),riders:selectedPredictionMaterialRiders,cancelled});
+        const selectedMatch=matchNumericComparison(raw,selectedNumeric,timing.evidence?.deadlineJst);
+        // A refresh can change source timestamps without changing any score or rider.
+        // Preserve a matching displayed snapshot only if the fresh scores/roster agree.
+        const numericFacts=(value:NumericComparison)=>value.status==="AVAILABLE"?JSON.stringify(value.input.map(r=>[r.carNo,r.registrationNo,r.score])):"";
+        const matchedNumeric=freshNumeric?.status==="AVAILABLE"?freshNumeric:
+          selectedMatch?.status==="AVAILABLE"&&expectedNumeric.status==="AVAILABLE"&&numericFacts(selectedMatch)===numericFacts(expectedNumeric)?selectedMatch:freshNumeric;
         return commitOfficialPaperPlan({raw,target,timing,guard:{storageReadable,existingOriginal,exactOriginal},rosterMatched,metadataMatched,oddsMatched,
           getWriteClock:()=>({savedAt:new Date().toISOString(),operationalDate:getJstOperationalDate()}),
           write:(savedAt,saveEvidence)=>saveValidatedPredictionSlot(window.localStorage,{...target,raceKey,raceId:currentRaceId,predictionText:raw,savedAt,saveEvidence},matchedNumeric)});
