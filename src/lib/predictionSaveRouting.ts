@@ -42,8 +42,8 @@ export function classifyPredictionSaveRoute(raw: string, target: PredictionSaveT
   const newFields = ["analysisStatus","analysisTimeClass","evaluationEligibility","analysisGrade"];
   const hasNew = newFields.some(key=>get(key).all.length>0);
   if (!hasNew && (version.all.length===0 || (version.all.length===1 && ["v1.0","v1.1","v1.1.1"].includes(version.all[0])))) return {route:"LEGACY_UNCHANGED",reasons:["LEGACY_CONTRACT_NOT_MIGRATED"]};
-  if (version.all.length!==1 || version.memo.length!==1 || version.memo[0]!=="v1.2") return invalid(["VERSION_OR_NEW_METADATA_CONFLICT"]);
-  const metadata:Record<string,string>={projectRuleVersion:"v1.2"};
+  if (version.all.length!==1 || version.memo.length!==1 || !["v1.2","v1.3"].includes(version.memo[0])) return invalid(["VERSION_OR_NEW_METADATA_CONFLICT"]);
+  const metadata:Record<string,string>={projectRuleVersion:version.memo[0]};
   const errors:string[]=[];
   for (const [key,allowed] of Object.entries(fields)) {
     const v=get(key);

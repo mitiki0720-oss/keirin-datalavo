@@ -3,7 +3,7 @@ import {test} from "node:test";
 import {build} from "esbuild";
 
 globalThis.__TEST_ONLY_GLOB__=()=>({});
-const bundle=await build({stdin:{contents:'export {buildPredictionExportText,buildPredictionBatchExportText,MISSING_PREDICTION_VENUE_SUMMARY} from "./src/pages/PageImplementations"; export {validateKeirinPredictionSave} from "./src/lib/keirinPredictionCanonicalFormat"; export {classifyPredictionSaveRoute} from "./src/lib/predictionSaveRouting"; export {planPredictionWrite} from "./src/lib/predictionArchiveRouting";',resolveDir:process.cwd(),loader:"ts"},bundle:true,platform:"node",format:"esm",write:false,define:{"import.meta.env.BASE_URL":'"/"',"import.meta.env.DEV":"false","import.meta.glob":"__TEST_ONLY_GLOB__"}});
+const bundle=await build({stdin:{contents:'export {buildPredictionExportText,buildPredictionBatchExportText,buildPredictionOddsExport,MISSING_PREDICTION_VENUE_SUMMARY} from "./src/pages/PageImplementations"; export {validateKeirinPredictionSave} from "./src/lib/keirinPredictionCanonicalFormat"; export {classifyPredictionSaveRoute} from "./src/lib/predictionSaveRouting"; export {planPredictionWrite} from "./src/lib/predictionArchiveRouting";',resolveDir:process.cwd(),loader:"ts"},bundle:true,platform:"node",format:"esm",write:false,define:{"import.meta.env.BASE_URL":'"/"',"import.meta.env.DEV":"false","import.meta.glob":"__TEST_ONLY_GLOB__"}});
 const api=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
 const date="2099-01-01",venueName="TEST_ONLY";
 const riders=Array.from({length:7},(_,i)=>({carNo:String(i+1),name:"TEST_ONLY_"+(i+1),registrationNo:String(i+1).padStart(6,"0"),score:"90"}));
@@ -19,7 +19,10 @@ function verifyPrompt(text){
  assert.match(text,/purchaseFinalizedAt: null/);
  assert.match(text,/INDEX: RESEARCH_ONLY_NOT_USED/);
  assert.match(text,/適格な事前資料/);
- assert.doesNotMatch(text,/結果既知なら新規候補を作らず|結果既知・適格な事前資料なし|結果既知・適格資料なし/);
+ assert.match(text,/結果既知では新規参考組番も生成しない/);
+ assert.match(text,/projectRuleVersion: v1\.3/);
+ assert.match(text,/P01～P26/);
+ assert.doesNotMatch(text,/projectRuleVersion: v1\.2|\{会場名\}/);
 }
 test("single-race prompt has direct action and reference policy",()=>{const s=api.buildPredictionExportText({date,feed,venue,race,gradeLabel:"F2",...opts});verifyPrompt(s);assert.match(s,/必須対象R: 1R/);assert.match(s,/TEST_ONLY_1/);});
 test("batch prompt same policy; target set preserved",()=>{const s=api.buildPredictionBatchExportText({predictionFeed:feed,selectedPredictionMaterialVenue:venue,selectedPredictionMaterialRace:race,predictionBatchRange:"all",selectedVenueSummary:opts.venueSummary,selectedVenueGradeLabel:"F2",selectedWeather:null,selectedWeatherFallbackText:"未取得",weatherByRace:{},weatherStatusByRace:{},predictionRegistrationIdentityCandidates:[]});verifyPrompt(s.text);assert.equal(s.raceCount,2);assert.match(s.text,/必須対象R: 1R, 2R/);});
@@ -33,3 +36,15 @@ for(const [name,phase,context] of [["cutoff","POST_START_REFERENCE",{timing:"AT_
 }
 test("contaminated formal shadow row remains rejected",()=>{assert.equal(api.classifyPredictionSaveRoute(raw("RESULT_KNOWN",{shadow:true}),target,{timing:"AT_OR_AFTER_CUTOFF",resultKnown:true,cancelled:false}).route,"INVALID");});
 test("cancelled remains excluded",()=>{assert.equal(api.classifyPredictionSaveRoute(raw("RESULT_KNOWN",{cancel:true}),target,{timing:"AT_OR_AFTER_CUTOFF",resultKnown:true,cancelled:true}).route,"EXCLUDED_ARCHIVE");});
+
+test("v1.3 current route and v1.2 compatibility",()=>{const txt=raw("PRE_START").replace("evaluationEligibility: REFERENCE_ONLY","evaluationEligibility: PRE_ELIGIBLE").replace("predictionStatus: HOLD","predictionStatus: READY");const ctx={timing:"BEFORE_CUTOFF",resultKnown:false,cancelled:false};for(const version of ["v1.2","v1.3"]){const s=txt.replace("projectRuleVersion: v1.2","projectRuleVersion: "+version);assert.equal(api.classifyPredictionSaveRoute(s,target,ctx).route,"FORMAL_SLOT");assert.equal(api.classifyPredictionSaveRoute(s.replace("【設計メモ】","【設計メモ】\n【追加見出し】"),target,ctx).route,"INVALID");}assert.equal(api.classifyPredictionSaveRoute(txt.replace("projectRuleVersion: v1.2","projectRuleVersion: v1.4"),target,ctx).route,"INVALID");});
+
+test("published cutoff strictly gates odds, no inferred time",()=>{
+ const url="https://keirin.kdreams.jp/test/racedetail/9920990101010001/?pageType=odds&kakeshikiType=3rentan";
+ const schedule={source:"KEIRIN.JP:JSJ001/JSJ006",sourceUrl:"https://keirin.jp/pc/json?type=JSJ048",sourceFetchedAt:"2099-01-01T01:00:00Z",scheduledStartJst:date+"T12:00:00+09:00",deadlineJst:date+"T11:57:00+09:00"};
+ const make=(fetchedAt,sched)=>{const obs={date,venueCode:"99",raceNo:1,provider:"kdreams",fetchedAt,sourceUrl:url};return {...race,officialSchedule:sched,oddsObservation:obs,oddsAcquisition:{...obs,status:"odds-verified",httpAttempted:true,requestedAt:"2099-01-01T02:50:00Z"},oddsTrifecta:[{combination:"1-2-3",odds:12.5,source:"kdreams"}]};};
+ const get=(time,sched)=>api.buildPredictionOddsExport(make(time,sched),date,"99");
+ assert.match(get("2099-01-01T02:56:59Z",schedule),/oddsQuality: PARTIAL_PRE/);
+ for(const time of ["2099-01-01T02:57:00Z","2099-01-01T02:59:59Z","2099-01-01T03:00:00Z"]){const out=get(time,schedule);assert.match(out,/ASOF_UNVERIFIED/);assert.match(out,/AT_OR_AFTER_PUBLISHED_DEADLINE/);assert.doesNotMatch(out,/1-2-3=12.5/);}
+ assert.match(get("2099-01-01T02:56:59Z",undefined),/PUBLISHED_DEADLINE_UNVERIFIED/);
+});

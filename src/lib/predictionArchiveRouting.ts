@@ -49,7 +49,7 @@ export function planPredictionWrite(raw:string,target:PredictionSaveTarget,conte
 // for ordinary export/preview solely because it contains ticket-like text.
 export function isNonformalV12Text(raw:string) {
   const lines=raw.normalize("NFKC").replace(/\r\n?/g,"\n").split("\n").map(x=>x.trim());
-  const hasNew=lines.some(x=>/^(?:projectRuleVersion\s*:\s*v1\.2\b|analysisStatus\s*:|analysisTimeClass\s*:|evaluationEligibility\s*:|analysisGrade\s*:)/i.test(x));
+  const hasNew=lines.some(x=>/^(?:projectRuleVersion\s*:\s*v1\.[23]\b|analysisStatus\s*:|analysisTimeClass\s*:|evaluationEligibility\s*:|analysisGrade\s*:)/i.test(x));
   if(!hasNew) return false;
   const parsed=parseKeirinCanonicalPredictionBlock(raw);
   if(!parsed.date||!parsed.venue||!parsed.metadataRaceNumber) return true;
