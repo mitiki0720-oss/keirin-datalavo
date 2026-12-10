@@ -1,0 +1,30 @@
+name: STEP3-08 public read-only acceptance
+on:
+  push:
+    branches: [ "step3/index08-public-acceptance-20261210" ]
+    paths: [ ".github/workflows/step3-08-public-acceptance.yml" ]
+permissions:
+  contents: read
+jobs:
+  public-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify actual public baseline bytes
+        run: |
+          curl --fail --silent --show-error --retry 3 -H 'Cache-Control: no-cache' "https://mitiki0720-oss.github.io/keirin-datalavo/data/index08-research/review-baseline.json?qa=${GITHUB_RUN_ID}" -o /tmp/index08-live.json
+          cmp public/data/index08-research/review-baseline.json /tmp/index08-live.json
+          sha256sum /tmp/index08-live.json
+          echo "PUBLIC_BASELINE_BYTES_MATCH"
+      - name: Install isolated browser test tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/index08-browser" --no-save --package-lock=false playwright@1.56.1
+          "$RUNNER_TEMP/index08-browser/node_modules/.bin/playwright" install --with-deps chromium
+          mkdir -p node_modules
+          ln -s "$RUNNER_TEMP/index08-browser/node_modules/playwright" node_modules/playwright
+      - name: Verify public website in Chromium (read-only)
+        run: node scripts/check-index08-public-browser.mjs
