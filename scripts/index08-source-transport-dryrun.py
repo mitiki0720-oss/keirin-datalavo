@@ -38,6 +38,31 @@ def parse_clock(raw,identity):
  if not ok:return {"identity_label_match":False,"scheduled":None,"deadline":None,"status":"HOLD_IDENTITY"}
  if not start or not deadline or deadline>=start:return {"identity_label_match":True,"scheduled":start,"deadline":deadline,"status":"HOLD_CLOCK"}
  return {"identity_label_match":True,"scheduled":start,"deadline":deadline,"status":"DISPLAY_LABELS_ONLY"}
+
+class ClockStructure(HTMLParser):
+ def __init__(self):
+  super().__init__(convert_charrefs=True);self.stack=[];self.rows=[];self.skip=0
+ def handle_starttag(self,tag,attrs):
+  if tag in ("script","style"): self.skip+=1
+  if tag not in ("area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"):
+   a=dict(attrs);cls=".".join(re.findall(r"[A-Za-z0-9_-]+",a.get("class",""))[:4]);ident=re.sub(r"[^A-Za-z0-9_-]","",a.get("id",""))[:50];self.stack.append((tag,tag+("."+cls if cls else "")+("#"+ident if ident else "")))
+ def handle_endtag(self,tag):
+  if tag in ("script","style"): self.skip=max(0,self.skip-1)
+  for i in range(len(self.stack)-1,-1,-1):
+   if self.stack[i][0]==tag:self.stack=self.stack[:i];break
+ def handle_data(self,s):
+  if not self.skip and s.strip():self.rows.append((s.strip(),"/".join(x[1] for x in self.stack[-8:])))
+def clock_structure(html):
+ p=ClockStructure();p.feed(html)
+ results=[]
+ for i,(s,path) in enumerate(p.rows):
+  if not re.search("発走予定|投票締切",s):continue
+  if len(results)>=24:break
+  nxt=p.rows[i:i+5]
+  labels=re.findall(r"発走予定(?:時刻|時間)?|投票締切(?:時刻|時間)?|[0-2]?\d:[0-5]\d"," ".join(x[0] for x in nxt))
+  results.append({"path":path,"tokens":labels,"following_paths":[x[1] for x in nxt[1:3]]})
+ return results
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,*args,**kw): return None
 def probe(name,url,identity,entries):
@@ -55,7 +80,7 @@ def probe(name,url,identity,entries):
     enc=res.headers.get_content_charset() or "utf-8"
     try: html=b.decode(enc)
     except (UnicodeError,LookupError): html=b.decode("cp932")
-    rec.update(parse_clock(html,identity))
+    rec.update(parse_clock(html,identity)); rec['clock_structure']=clock_structure(html)
     if entries.get("date")=="2026-12-10":
      match=[r for v in entries.get("venues",[]) if str(v.get("venueCode"))==identity[2] for r in v.get("races",[]) if str(r.get("raceNumber"))==identity[1]]
      if len(match)==1:
