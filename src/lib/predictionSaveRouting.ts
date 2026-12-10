@@ -3,7 +3,7 @@ import { validateKeirinPredictionSave } from "./keirinPredictionCanonicalFormat"
 // STEP2-05 design contract. No storage I/O; caller must implement STEP2-06 routing.
 // PRE_ELIGIBLE is a declared quality/time classification, NOT independent proof.
 export type PredictionSaveTarget = { date: string; venue: string; raceNumber: number };
-export type PredictionSaveRoute = "LEGACY_UNCHANGED" | "FORMAL_SLOT" | "REFERENCE_ARCHIVE" | "EXCLUDED_ARCHIVE" | "LATE_IMPORT_REVIEW" | "INVALID";
+export type PredictionSaveRoute = "LEGACY_UNCHANGED" | "FORMAL_SLOT" | "REFERENCE_ARCHIVE" | "EXCLUDED_ARCHIVE" | "LATE_IMPORT_REVIEW" | "UNVERIFIED_ORIGINAL_REVIEW" | "INVALID";
 export type PredictionSaveContext = {
   // Independently resolved by the caller from current race and clock, not GPT text.
   timing: "BEFORE_CUTOFF" | "AT_OR_AFTER_CUTOFF" | "UNKNOWN";
@@ -47,7 +47,9 @@ export function classifyPredictionSaveRoute(raw: string, target: PredictionSaveT
   const errors:string[]=[];
   for (const [key,allowed] of Object.entries(fields)) {
     const v=get(key);
-    if(v.all.length!==1 || v.memo.length!==1 || !(allowed as readonly string[]).includes(v.memo[0])) errors.push("INVALID_FIELD:"+key);
+    // v1.3 materials also show the weather key in the development section. A single identical echo is harmless; conflicting values and duplicate memo fields still fail.
+    const weatherEcho=key==="weatherApplicability" && version.memo[0]==="v1.3" && v.all.length===2 && v.memo.length===1 && v.all.every(value=>value===v.memo[0]) && lines.slice(lines.indexOf("【展開】")+1,lines.indexOf("【買い目】")).filter(l=>/^weatherApplicability[ \t]*:/iu.test(l)).length===1;
+    if((v.all.length!==1 && !weatherEcho) || v.memo.length!==1 || !(allowed as readonly string[]).includes(v.memo[0])) errors.push("INVALID_FIELD:"+key);
     else metadata[key]=v.memo[0];
   }
   for(const key of ["predictionStatus","candidateCount","reasonCodes"]) {
@@ -71,11 +73,14 @@ export function classifyPredictionSaveRoute(raw: string, target: PredictionSaveT
   if (s.evaluationEligibility==="PRE_ELIGIBLE" && (held || hardHold || excluded)) errors.push("INELIGIBLE_MARKED_PRE_ELIGIBLE");
   if (s.analysisStatus==="CANCELLED" && s.evaluationEligibility!=="EXCLUDED") errors.push("CANCELLED_NOT_EXCLUDED");
   if (s.analysisStatus==="CANCELLED" && !context.cancelled) errors.push("CANCELLATION_NOT_INDEPENDENTLY_CONFIRMED");
-  if (reference && !zero) errors.push("NONFORMAL_TICKET_CONTAMINATION");
+  const unverifiedOriginal=version.memo[0]==="v1.3" && s.evaluationEligibility==="UNVERIFIED" && !held && !hardHold && !excluded && actualCount>0;
+  if (reference && !zero && !unverifiedOriginal) errors.push("NONFORMAL_TICKET_CONTAMINATION");
+  if (unverifiedOriginal && parsed.purchasePoints!>0 && (s.analysisGrade!==parsed.raceSelectGrade || ["UNAVAILABLE","ASOF_UNVERIFIED"].includes(s.oddsQuality))) errors.push("UNVERIFIED_ORIGINAL_METADATA_CONFLICT");
   if (!reference && parsed.purchasePoints!>0 && s.analysisGrade!==parsed.raceSelectGrade) errors.push("FORMAL_GRADE_MISMATCH");
   if (!reference && parsed.purchasePoints!>0 && ["UNAVAILABLE","ASOF_UNVERIFIED"].includes(s.oddsQuality)) errors.push("PURCHASE_WITHOUT_VERIFIED_ODDS");
   if(errors.length) return invalid(errors);
   if(excluded) return {route:"EXCLUDED_ARCHIVE",reasons:[s.analysisStatus==="CANCELLED"?"CANCELLED_EXCLUDED":"DECLARED_EXCLUDED"],metadata};
+  if(unverifiedOriginal) return {route:"UNVERIFIED_ORIGINAL_REVIEW",reasons:["DECLARED_UNVERIFIED_NOT_FORMAL"],metadata};
   if(reference) return {route:"REFERENCE_ARCHIVE",reasons:["NOT_FORMAL_STATISTICS",...(held?["FORMAL_HOLD_COMPAT"]:[])],metadata};
   // A late import is retained as the unmodified claimed original, never backdated
   // or silently converted into a fresh reference prediction. Manual evidence review required.

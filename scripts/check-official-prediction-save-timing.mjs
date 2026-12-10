@@ -91,3 +91,18 @@ test("actual final-gate callback executes only eligible local paper save",()=>{
    assert.equal(writes.length,1);
  }
 });
+
+test("v1.3 primary roster table excludes annual tables but rejects malformed or duplicate primary identity",()=>{
+ const original=raw().replace("projectRuleVersion: v1.2","projectRuleVersion: v1.3");
+ const header=["車番","選手名","登録番号",...Array(27).fill("TEST_ONLY")].join(" | ");
+ const sample=original.replace("【出走表】","【出走表】\n"+header).replace("【並び】","■年間・333m年間・当所5年\n車番｜年間｜333m年間｜当所5年\n1｜94,3,8,15,68｜25,1,2,5,17｜9,0,2,1,6\n2｜97,14,12,20,51｜26,4,2,4,16｜8,0,1,2,5\n【並び】");
+ const r=check();assert(api.verifyPredictionRoster(sample,target,r.roster));
+ const row=sample.split("\n").find(l=>l.startsWith("1 | "));
+ for(const bad of [sample.replace("000001","999999"),sample.replace(row,row+"\n"+row),sample.replace(row,row.split("|").slice(0,29).join("|")),sample.replace(row+"\n",""),sample.replace("■年間","■年間\n"+row+"\n")])assert.equal(api.verifyPredictionRoster(bad,target,r.roster),false);
+});
+test("unverified v1.3 original is exported only, even with verified source and roster",()=>{
+ const rawText=raw("A").replace("projectRuleVersion: v1.2","projectRuleVersion: v1.3").replace("evaluationEligibility: PRE_ELIGIBLE","evaluationEligibility: UNVERIFIED");
+ const timing=check(),guard={storageReadable:true,existingOriginal:false,exactOriginal:false};
+ const res=api.commitOfficialPaperPlan({raw:rawText,target,timing,guard,rosterMatched:true,metadataMatched:true,oddsMatched:true,getWriteClock:()=>{throw Error("must not write");},write:()=>{throw Error("must not write");}});
+ assert.equal(res.action,"archive");assert.equal(res.kind,"original-review");
+});

@@ -35,6 +35,7 @@ export function planPredictionWrite(raw:string,target:PredictionSaveTarget,conte
   if(decision.route==="REFERENCE_ARCHIVE") return {action:"archive" as const,kind:"reference" as const,reasons:decision.reasons};
   if(decision.route==="EXCLUDED_ARCHIVE") return {action:"archive" as const,kind:"excluded" as const,reasons:decision.reasons};
   if(decision.route==="LEGACY_UNCHANGED") return {action:"archive" as const,kind:"legacy-review" as const,reasons:["NEW_LEGACY_IMPORT_NOT_AUTHORIZED"]};
+  if(decision.route==="UNVERIFIED_ORIGINAL_REVIEW") return {action:"archive" as const,kind:"original-review" as const,reasons:decision.reasons};
   if(decision.route==="LATE_IMPORT_REVIEW") return {action:"archive" as const,kind:"late-review" as const,reasons:decision.reasons};
   if(!guard.storageReadable) return {action:"archive" as const,kind:"original-review" as const,reasons:["EXISTING_STORAGE_UNVERIFIED"]};
   if(guard.existingOriginal) {

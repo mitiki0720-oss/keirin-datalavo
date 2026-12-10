@@ -4459,6 +4459,8 @@ export const PAST_ANALYSIS_REFERENCE_TEXT = [
   "DB_ID: 1n4iw7orNxBa9kZd-O4NzCw8U4tPkzjFj4HJNhT3hQis",
   "第17章・P23～P26: N素材の予約キーだけを設計メモに原文転記し、再計算・確率丸め・購入判断への混入は禁止。MATERIAL_MATCHED、validated、保存時刻・独立封印をGPTが宣言しない。原文とWeb保存証拠は別管理。分析v1.4／DB121～124は参考比較・原文保管のための区画で、SOURCE_ONLYや未採用情報を本番根拠にしない。",
   "WEB改善 STEP1の参考はanalysisTimeClass: PRE_START（締切後未発走と確認済み）/ POST_START_REFERENCE / RESULT_KNOWN / TIME_UNKNOWNの該当値、evaluationEligibility: REFERENCE_ONLY、predictionStatus: HOLD、purchaseFinalizedAt: null、candidateCount: 0、購入・影欄なし。元の事前原本を上書きせず別TXTとして保存する。",
+  "保存互換追加QA：weatherApplicability、oddsQuality、DB_ACCESS、analysisStatus、analysisTimeClass、evaluationEligibility、analysisGrade、predictionStatus、candidateCount、reasonCodesは設計メモに各1回。展開では日本語で説明し固定キーを再掲しない。出走表は車番 | 選手名 | 登録番号から始まる必須30列のヘッダーと全車の行を1表にまとめ、年間・同走路・当所等の補足は必ず別の■小見出し以下に分離する。",
+  "PRE_ELIGIBLEは独立封印済みという意味ではなく、既存品質・発走前条件を満たす予定原本の申告。独立封印・実投票の未確認だけを理由にUNVERIFIEDへ変更しない。ただし実際に適格性が確認できない場合はUNVERIFIED等を正直に記録し、正式HOLDはC/SKIP・0点・両券面なし。未確認のままPRE_ELIGIBLEへ昇格させない。",
   "INDEX: RESEARCH_ONLY_NOT_USED",
   "",
   "■ 5. 最終品質監査【必須】",
