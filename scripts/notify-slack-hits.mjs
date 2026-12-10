@@ -3,6 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { isOfficialResultOnHold } from "../src/lib/officialResultConflict.mjs";
 import { classifyReviewTickets } from "../src/lib/reviewPerformanceMetrics.ts";
+import { evaluateNumericReview } from "../src/lib/numericReviewMetrics.ts";
 import { parseKeirinCanonicalPredictionBlock } from "../src/lib/keirinPredictionCanonicalFormat.ts";
 import { loadLedger, reserveNotifications, eligibleReservations, completeReservations, notificationAliases } from "./lib/slack-notification-ledger.mjs";
 
@@ -435,9 +436,32 @@ function summarizeTickets(tickets) {
   ].filter(Boolean).join(" / ") || `${tickets.length}点`;
 }
 
+function evaluateSlackNumeric(slot, race) {
+  const refund = collectRacePayoutItems(race).some(item =>
+    /返還/.test(String(item?.payout ?? "")) || /返還/.test(String(item?.combination ?? "")));
+  return evaluateNumericReview({
+    comparison: slot?.predictionJson?.numericComparison, predictionText: slot?.predictionText,
+    validated: slot?.saveState === "validated",
+    blocked: isOfficialResultOnHold(race) || refund || Boolean(race?.reviewRefundEvidence),
+    cancelled: race?.raceOperationStatus === "cancelled",
+    official: (race?.result?.officialResultSource ?? race?.officialResultSource) === "KEIRIN.JP"
+      && String(race?.result?.sourceType ?? race?.sourceType ?? "").toUpperCase() === "OFFICIAL",
+    confirmed: race?.result?.status === "confirmed",
+    settlementEligible: race?.result?.reviewSettlementEligible === true,
+    finish: race?.result?.finishOrder, resultCombination: race?.result?.payout3tan?.combination,
+  });
+}
+
 function resolveSettledResult(slot, raceInfo) {
   const tickets = resolveTickets(slot);
-  if (!Array.isArray(tickets) || tickets.length === 0) return null;
+  const classification = classifyReviewTickets(slot?.predictionJson, slot?.predictionText);
+  const canonical = parseKeirinCanonicalPredictionBlock(slot?.predictionText);
+  // An empty valid SKIP is different from an unknown or conflicting ticket set.
+  const emptySkip = classification.status === "classified" && classification.explicitSkip
+    && classification.warnings.length === 0 && classification.purchaseTickets.length === 0
+    && classification.shadowTickets.length === 0 && canonical.isValid
+    && canonical.purchaseTickets.length === 0 && canonical.shadowTickets.length === 0;
+  if (!Array.isArray(tickets) || (tickets.length === 0 && !emptySkip)) return null;
 
   const resultOrder = getResultOrder(raceInfo.race);
   if (!resultOrder || !isRaceResultConfirmed(raceInfo.race)
@@ -446,6 +470,12 @@ function resolveSettledResult(slot, raceInfo) {
   const resultParts = normalizeText(resultOrder).split("-").filter(Boolean);
   const resultTop3 = resultParts.slice(0, 3).join("-");
   const resultTop2 = resultParts.slice(0, 2).join("-");
+  let numeric = evaluateSlackNumeric(slot, raceInfo.race);
+  if (numeric.status === "hit" && raceInfo.race.result?.payout3tan?.combination !== resultTop3)
+    numeric = {status:"excluded",reason:"RESULT_COMBINATION_CONFLICT"};
+  const numericHit = numeric.status === "hit";
+  const numericRank = numericHit ? slot.predictionJson.numericComparison.top.findIndex(t => t.combination === resultTop3) + 1 : undefined;
+  if (tickets.length === 0 && !numericHit) return null;
 
   const matchesResult = (ticket) => {
     const ticketCombination = normalizePredictionCombination(ticket.combination);
@@ -491,20 +521,24 @@ function resolveSettledResult(slot, raceInfo) {
       : undefined;
 
   return {
-    status: hitTicket ? "hit" : "miss",
+    status: hitTicket || numericHit ? "hit" : "miss",
+    purchaseMatch: purchaseTickets.length ? (matchedPurchaseTickets.length ? "hit" : "miss") : "none",
+    shadowMatch: shadowTickets.length ? (matchedShadowTickets.length ? "hit" : "miss") : "none",
+    numericStatus: numeric.status,
+    numericRank,
     venue: raceInfo.venueName,
     venueCode: raceInfo.venueCode,
     raceNo: raceInfo.raceNo,
     date: raceInfo.date,
     raceId: raceInfo.raceId,
     resultOrder: resultTop3,
-    betType: hitTicket ? hitBetType : "",
-    combination: hitTicket?.combination ?? "",
+    betType: hitTicket ? hitBetType : numericHit ? "3連単" : "",
+    combination: hitTicket?.combination ?? (numericHit ? resultTop3 : ""),
     ticketSummary: summarizeTickets(tickets),
     ticketCount: tickets.length,
     purchaseCount: purchaseTickets.length,
     shadowCount: shadowTickets.length,
-    hitSection: hitTicket?.section,
+    hitSection: hitTicket?.section ?? (numericHit ? "numeric" : undefined),
     hitRoles: [...new Set((matchedPurchaseTickets.length ? matchedPurchaseTickets : matchedShadowTickets).map((ticket) => ticket.role))],
     matchedTickets: [...matchedPurchaseTickets, ...matchedShadowTickets].map((ticket) => ({
       betType: ticket.betType, combination: ticket.combination, role: ticket.role, section: ticket.section,
@@ -810,15 +844,30 @@ function buildSlackPlainTextPayload(hitResults, meta) {
 
 function buildSlackHitMessage(result) {
   const escape = (value) => String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/[*_~`]/g, "");
-  const title = result.hitSection === "shadow" ? "影目的中"
+  const labels = [
+    result.purchaseMatch === "hit" ? "買い目的中" : "",
+    result.shadowMatch === "hit" ? "影目一致" : "",
+    result.numericStatus === "hit" ? "数値予想一致" : "",
+  ].filter(Boolean);
+  const title = labels.length ? labels.join("＋") + (result.purchaseMatch !== "hit" ? "（非購入の参考）" : "")
+    : result.hitSection === "shadow" ? "影目的中"
     : result.hitRoles?.length ? result.hitRoles.map((role) => `${escape(role)}的中`).join("・") : "HIT";
+  const ticketLabel = (status, purchase = false) => status === "hit" ? (purchase ? "◎ 的中（予想組）" : "◎ 一致") : status === "miss" ? "× 不一致" : "対象なし";
+  const numericLabel = {hit:"◎ 一致",miss:"× 不一致",pending:"判定待ち",excluded:"評価対象外",unavailable:"素材不足・未検証","not-recorded":"未記録"};
+  const threeWay = result.numericStatus !== undefined ? [
+    `買い目: ${ticketLabel(result.purchaseMatch, true)}`,
+    `影目: ${ticketLabel(result.shadowMatch)}`,
+    `数値予想: ${numericLabel[result.numericStatus] ?? "未確認"}${result.numericStatus === "hit" ? "／数値順位 " + result.numericRank + "位（上位10組中）" : ""}（非購入）`,
+  ] : [];
   return [
     `*HIT / ${title}* ${escape(result.venue)} ${result.raceNo}R`,
     ...(result.hitSection ? [`買い目（${result.purchaseCount}点） / 影目（${result.shadowCount}点）${result.purchaseCount === 0 ? "・購入なし" : ""}`] : []),
     `result: ${result.resultOrder}`,
+    ...threeWay,
     ...(result.matchedTickets?.length ? result.matchedTickets.map((ticket) =>
       `ticket: ${ticket.betType} ${ticket.combination} [${ticket.section === "shadow" ? "影目・参考" : "買い目"} / ${escape(ticket.role)}] 払戻100円あたり ${formatPlainYen(ticket.payoutPer100)}`)
-      : [`ticket: ${result.betType} ${result.combination}`]),
+      : result.hitSection === "numeric" ? [] : [`ticket: ${result.betType} ${result.combination}`]),
+    ...(result.numericStatus !== undefined ? ["以下は買い目の記録ベース（実投票証明ではありません）。影目・数値予想は加算しません。"] : []),
     `payout: ${formatPlainYen(result.payout)}`,
     `investment: ${formatPlainYen(result.investment)}`,
     `profit: ${formatYen(result.profitLoss)}`,
@@ -1163,7 +1212,7 @@ async function main() {
     const tickets = resolveTickets(slot);
     if (tickets.length === 0) {
       stats.noTicketPredictions += 1;
-      continue;
+      if (slot?.predictionJson?.numericComparison?.status !== "AVAILABLE") continue;
     }
 
     const raceInfo = makeSlotLookupKeys(slot).map((key) => raceIndex.get(key)).find(Boolean);
