@@ -1,0 +1,42 @@
+name: STEP3-15 external timestamp QA
+on:
+  push:
+    branches: [ "step3/index08-timestamp-acceptance-20261210" ]
+    paths: [ ".github/workflows/step3-15-timestamp-acceptance.yml" ]
+permissions:
+  contents: read
+jobs:
+  timestamp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: One-off timestamp, public artificial payload only
+        shell: bash
+        run: |
+          set -eu
+          mkdir proof
+          cd proof
+          printf 'INDEX08 STEP3-15 TEST_ONLY non-race RFC3161 interoperability\n' > payload.txt
+          openssl rand -hex 32 >> payload.txt
+          date -u +%FT%TZ > started.txt
+          openssl ts -query -data payload.txt -sha256 -cert -out request.tsq
+          curl -fsS --max-time 15 https://freetsa.org/files/cacert.pem -o cacert.pem
+          curl -fsS --max-time 15 https://freetsa.org/files/tsa.crt -o tsa.crt
+          curl -fsS --max-time 20 -H 'Content-Type: application/timestamp-query' --data-binary @request.tsq https://freetsa.org/tsr -o response.tsr
+          openssl ts -reply -in response.tsr -text > response.txt
+          openssl ts -verify -queryfile request.tsq -in response.tsr -CAfile cacert.pem -untrusted tsa.crt > verify.txt 2>&1
+          openssl ts -verify -data payload.txt -in response.tsr -CAfile cacert.pem -untrusted tsa.crt >> verify.txt 2>&1
+          printf 'modified\n' > altered.txt
+          if openssl ts -verify -data altered.txt -in response.tsr -CAfile cacert.pem -untrusted tsa.crt > tamper.txt 2>&1; then exit 1; fi
+          openssl x509 -in cacert.pem -noout -fingerprint -sha256 -dates > ca-info.txt
+          openssl x509 -in tsa.crt -noout -fingerprint -sha256 -dates > tsa-info.txt
+          date -u +%FT%TZ > completed.txt
+          sha256sum payload.txt request.tsq response.tsr cacert.pem tsa.crt > SHA256SUMS
+          cat verify.txt response.txt ca-info.txt tsa-info.txt completed.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: index08-step315-timestamp-test-only
+          path: proof/
+          retention-days: 7
+          if-no-files-found: error
