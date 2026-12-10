@@ -65,7 +65,20 @@ export function verifyPredictionRoster(raw:string,target:PredictionSaveTarget,ro
   const lines=raw.normalize("NFKC").replace(/\r\n?/g,"\n").split("\n").map(x=>x.trim());
   const start=lines.indexOf("【出走表】"),end=lines.indexOf("【並び】");
   if(start<0||end<=start)return false;
-  const rows=lines.slice(start+1,end).flatMap(line=>{
+  const section=lines.slice(start+1,end);
+  const isHeader=(line:string)=>{const cells=line.split("|").map(x=>x.trim());return cells[0]==="車番" && cells[1]==="選手名" && cells[2]==="登録番号";};
+  const headers=section.flatMap((line,i)=>isHeader(line)?[i]:[]);
+  if(headers.length>1)return false;
+  const tableStart=headers.length===1?headers[0]+1:0;
+  // Current v1.3 uses an explicit 30-column table, followed by separate ■ subsections.
+  // Legacy headerless tables remain supported. Never count supplemental annual/venue tables as roster rows.
+  const remainder=section.slice(tableStart);
+  const boundary=remainder.findIndex(line=>/^■/u.test(line));
+  const primary=boundary<0?remainder:remainder.slice(0,boundary);
+  if(headers.length===1 && section[headers[0]].split("|").length!==30)return false;
+  if(section.slice(0,tableStart).some(line=>/^[1-9]\s*\|/u.test(line)))return false;
+  if(boundary>=0 && remainder.slice(boundary).some(line=>/^[1-9]\s*\|/u.test(line)&&line.split("|").length===30))return false;
+  const rows=primary.flatMap(line=>{
     const cells=line.split("|").map(x=>x.trim());
     if(!/^[1-9]$/.test(cells[0]??""))return [];
     return [{car:cells[0],name:name(cells[1]),id:cells[2]??"",state:cells[9]??"",columns:cells.length}];

@@ -92,3 +92,15 @@ test("fenced CRLF accepted and original untouched",()=>{
    const raw=fixture({legacy:true}).replace("date: 2026-12-09\nvenue: TEST_ONLY","venue: TEST_ONLY\ndate: 2026-12-09")+"\nraceSelectGrade: C\n【追加見出し】";
    assert.equal(classify(raw).route,"LEGACY_UNCHANGED");
  });
+
+test("v1.3 identical weather echo in development is accepted; conflicting or repeated memo remains invalid",()=>{
+ const base=fixture({meta:{projectRuleVersion:"v1.3"}});
+ assert.equal(classify(base.replace("【展開】","【展開】\nweatherApplicability: OUTDOOR")).route,"FORMAL_SLOT");
+ for(const bad of [base.replace("【展開】","【展開】\nweatherApplicability: UNKNOWN"),base+"\nweatherApplicability: OUTDOOR",base.replace("【出走表】","【出走表】\nweatherApplicability: OUTDOOR"),base.replace("【展開】","【展開】\nweatherApplicability: OUTDOOR\nweatherApplicability: OUTDOOR")])assert.equal(classify(bad).route,"INVALID");
+});
+test("v1.3 unverified candidate original never enters formal slot",()=>{
+ const raw=fixture({grade:"B",decision:"VALUE_BUY",purchase:10,shadow:8,meta:{projectRuleVersion:"v1.3",analysisGrade:"B",evaluationEligibility:"UNVERIFIED",analysisStatus:"PARTIAL",DB_ACCESS:"DB_PARTIAL",oddsQuality:"PARTIAL_PRE"}});
+ const result=classify(raw);assert.equal(result.route,"UNVERIFIED_ORIGINAL_REVIEW");assert(result.reasons.includes("DECLARED_UNVERIFIED_NOT_FORMAL"));
+ assert.equal(classify(raw,after).route,"UNVERIFIED_ORIGINAL_REVIEW");
+ assert.equal(classify(raw.replace("UNVERIFIED","REFERENCE_ONLY")).route,"INVALID");
+});
