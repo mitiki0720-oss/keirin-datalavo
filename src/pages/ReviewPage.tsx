@@ -2529,6 +2529,18 @@ export default function ReviewPage() {
   const [playerQuery, setPlayerQuery] = useState("");
   const [keywordQuery, setKeywordQuery] = useState("");
   const [selectedVenueName, setSelectedVenueName] = useState("");
+  const venueCardsRef = useRef<HTMLElement>(null);
+  const exportMaterialRef = useRef<HTMLElement>(null);
+  const scrollToReviewSection = (section: HTMLElement | null) => {
+    if (!section) return;
+    section.focus({ preventScroll: true });
+    section.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  };
+  const openVenueExport = (venue: string) => {
+    setSelectedVenueName(venue);
+    setCopyStatus("");
+    requestAnimationFrame(() => scrollToReviewSection(exportMaterialRef.current));
+  };
   const [copyStatus, setCopyStatus] = useState("");
   const [selectedDate, setSelectedDate] = useState(operationalToday);
   const operationalDayRef = useRef(operationalToday);
@@ -3418,15 +3430,15 @@ export default function ReviewPage() {
           </div>
         </section>
 
-        <section style={{ marginBottom: "24px" }}>
+        <section ref={venueCardsRef} id="review-venue-cards" tabIndex={-1} aria-label="会場カード一覧" style={{ marginBottom: "24px", scrollMarginTop: "100px", outline: "none" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "20px", marginBottom: "16px" }}>
             <div>
               <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.18em", color: "#9a7ad9", marginBottom: "8px" }}>VENUE REVIEW CARDS</div>
               <h2 style={{ margin: 0, fontSize: "30px", fontWeight: 900, color: "#101828" }}>{isTodaySelected ? "今日予想した会場を、見やすいカードで振り返る" : isYesterdaySelected ? "昨日予想した会場を、朝に振り返る" : "保存ファイルがある会場を、見やすいカードで振り返る"}</h2>
             </div>
             <div style={{ fontSize: "12px", color: "#6d7687", lineHeight: 1.7, textAlign: "right" }}>
-              <div>会場を押すと、左のコピー素材と</div>
-              <div>{isLocalReviewSelected ? "実購入・影目・数値予想を分けて確認できます。" : "保存ファイル情報が切り替わります。"}</div>
+              <div>会場カードを押すと、その会場のエクスポート素材へ移動します。</div>
+              <div>コピー・TXT保存後は、最下部からカード一覧に戻れます。</div>
             </div>
           </div>
 
@@ -3485,7 +3497,7 @@ export default function ReviewPage() {
           return (
             <button
               key={`${group.date}:${group.venue}`}
-              onClick={() => setSelectedVenueName(group.venue)}
+              onClick={() => openVenueExport(group.venue)}
               style={{
                 textAlign: "left",
                 width: "100%",
@@ -3586,7 +3598,7 @@ export default function ReviewPage() {
           return (
             <button
               key={`${group.date}:${group.venue}`}
-              onClick={() => setSelectedVenueName(group.venue)}
+              onClick={() => openVenueExport(group.venue)}
               style={{
                 textAlign: "left",
                 width: "100%",
@@ -3668,7 +3680,7 @@ export default function ReviewPage() {
 
         </section>
 
-        <section style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "22px", alignItems: "start", marginBottom: "24px" }}>
+        <section ref={exportMaterialRef} id="review-export-material" tabIndex={-1} aria-label="会場エクスポート素材" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "22px", alignItems: "start", marginBottom: "24px", scrollMarginTop: "100px", outline: "none" }}>
           <article style={{ borderRadius: "32px", border: `1px solid ${heroTone.border}`, background: "linear-gradient(180deg, rgba(255,255,255,0.98) 0%, rgba(248,245,252,0.98) 100%)", boxShadow: "0 20px 40px rgba(17,24,39,0.05)", padding: "26px" }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", marginBottom: "18px" }}>
               <div>
@@ -3941,6 +3953,9 @@ export default function ReviewPage() {
             )}
 
             {copyStatus ? <div style={{ marginTop: "12px", fontSize: "13px", fontWeight: 800, color: heroTone.text }}>{copyStatus}</div> : null}
+            <div style={{display:"flex",justifyContent:"center",marginTop:"22px"}}>
+              <button type="button" onClick={() => scrollToReviewSection(venueCardsRef.current)} style={{border:"1px solid #d8c9f5",background:"#f7f3ff",color:"#6542be",borderRadius:"999px",padding:"12px 24px",fontSize:"13px",fontWeight:900,cursor:"pointer"}}>↑ 会場カード一覧に戻る</button>
+            </div>
           </article>
 
         </section>
