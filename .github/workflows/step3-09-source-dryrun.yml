@@ -1,0 +1,21 @@
+name: STEP3-09 source transport dry run
+on:
+  push:
+    branches: [ "step3/index08-source-dryrun-20261210" ]
+    paths: [ ".github/workflows/step3-09-source-dryrun.yml" ]
+permissions:
+  contents: read
+jobs:
+  source-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Public read-only transport and digest
+        run: python3 scripts/index08-source-transport-dryrun.py
+      - name: Retain minimal receipt only (no raw third-party HTML)
+        uses: actions/upload-artifact@v4
+        with:
+          name: index08-source-transport-receipt
+          path: source-transport-receipt.json
+          retention-days: 7
