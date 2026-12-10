@@ -50,6 +50,16 @@ def venue_task(v,cal_links):
  matched=[(x,pattern.fullmatch(x)) for x in sorted(cal_links) if pattern.fullmatch(x)]
  roots={(m.group(1),m.group(3)[:14]) for x,m in matched}
  out["calendar_roots"]=sorted(roots)
+ # A meeting's date code is opening date + (meeting day-1); verify actual R page identity independently.
+ from datetime import datetime,timedelta
+ def matches_day(root):
+  try:
+   prefix=root[1]
+   n=int(prefix[10:12])
+   return 1<=n<=7 and (datetime.strptime(prefix[2:10],"%Y%m%d")+timedelta(days=n-1)).strftime("%Y%m%d")==DAY
+  except (ValueError,IndexError):return False
+ roots={r for r in roots if matches_day(r)}
+ out["date_filtered_roots"]=sorted(roots)
  # name from pinned feed, not inferred from code if absent
  vn=FEED_NAMES.get(code,"").replace("競輪場","")
  out["name"]=vn or name
@@ -71,7 +81,7 @@ def venue_task(v,cal_links):
      s=float(clean(x.get("heikinTokuten")))
      if math.isfinite(s) and 40<=s<=130:scores.append(s)
     except (ValueError,TypeError):pass
-   row.update(identity_match=identity,roster_count=len(ep) if ep else None,roster_match=bool(ep and dp and ep==dp),valid_score_count=len(scores),official_start=clean(dt.get("aftStartTime") or r.get("hassouYotei") or r.get("stTime")),official_deadline=clean(dt.get("aftBetTime") or r.get("dentoShimekiri") or r.get("denTime")))
+   row.update(entry_row_count=len((e or {}).get("sensyuTypeInfo",[])),detail_row_count=len(dt.get("C0201sensyu",[])),identity_match=identity,roster_count=len(ep) if ep else None,roster_match=bool(ep and dp and ep==dp),valid_score_count=len(scores),official_start=clean(dt.get("aftStartTime") or r.get("hassouYotei") or r.get("stTime")),official_deadline=clean(dt.get("aftBetTime") or r.get("dentoShimekiri") or r.get("denTime")))
    if identity and ep and ep==dp and len(scores)==len(ep):row["official_status"]="STRUCTURAL_MATCH_ONLY"
   except Exception as ex:row["official_error"]=type(ex).__name__
   if len(roots)==1 and vn:
