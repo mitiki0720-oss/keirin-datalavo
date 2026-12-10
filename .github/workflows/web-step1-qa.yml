@@ -1,4 +1,4 @@
-name: WEB Steps 1-4 prediction and review QA
+name: WEB Steps 1-5 prediction and review QA
 on:
   push:
     branches: [ "web/prediction-material-time-20261210" ]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,3 +18,20 @@ jobs:
       - name: Focused prompt and save route checks
         run: node --test scripts/check-web-step1-prediction-time.mjs scripts/check-web-step2-numeric.mjs scripts/check-web-step3-numeric-review.mjs scripts/check-web-step4-venue-review.mjs scripts/check-prediction-save-routing.mjs scripts/check-prediction-archive-routing.mjs scripts/check-official-prediction-save-timing.mjs
       - run: npm run build:github
+      - name: Browser tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/web-browser" --no-save --package-lock=false playwright@1.56.1
+          "$RUNNER_TEMP/web-browser/node_modules/.bin/playwright" install --with-deps chromium
+          ln -s "$RUNNER_TEMP/web-browser/node_modules/playwright" node_modules/playwright
+      - name: PC and mobile dashboard browser checks
+        run: |
+          npm run preview -- --mode github --host 127.0.0.1 --port 4173 --strictPort > /tmp/web-vite.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:4173/keirin-datalavo/ >/dev/null && break; sleep 1; done
+          WEB_TEST_SHOTS=web-test-shots node scripts/check-web-step5-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-step5-screens
+          path: web-test-shots/
+          retention-days: 7
+          if-no-files-found: ignore
