@@ -7,6 +7,7 @@ export type ReviewTicketLike = {
 };
 
 export type ReviewPredictionJsonLike = {
+  numericComparison?: unknown; // Independent, validated by numericReviewMetrics; never a purchase ticket.
   tickets?: ReviewTicketLike[];
   betPlan?: Record<string, unknown>;
   preRaceSnapshot?: {
