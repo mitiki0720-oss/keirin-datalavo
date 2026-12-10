@@ -2401,7 +2401,12 @@ export function buildResultCopy(
     lines.push(`購入/影目分類source: ${resolvedMetrics.classification.source}`);
     lines.push("投資・払戻・収支の記載は記録ベースであり実投票の証拠ではない。影目・数値比較は加算しない。");
     lines.push("数値比較結果（Web参考）: "+(race.numericPerformance?.status??"not-recorded"));
-    if(race.numericPerformance?.status==="hit") lines.push("数値比較の一致順位（Web参考）: "+(race.numericPerformance.rank??"未取得"));
+    if(race.numericPerformance?.status==="hit") {
+      const top=reviewRefundObject(race.predictionJson?.numericComparison)?.top;
+      const actual=race.feedRace?.result?.payout3tan?.combination;
+      const index=Array.isArray(top)&&actual?top.findIndex(row=>reviewRefundObject(row)?.combination===actual):-1;
+      lines.push("数値比較の一致順位（Web参考）: "+(index>=0?String(index+1):"未取得"));
+    }
     if (resolvedMetrics.shadowOnlyHit) {
       lines.push(`影目参考払戻（実収支対象外）: ${formatYen(resolvedMetrics.shadowReferencePayout)}`);
     }
