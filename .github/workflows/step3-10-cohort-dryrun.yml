@@ -1,0 +1,20 @@
+name: STEP3-10 whole-day source structural dry run
+on:
+  push:
+    branches: [ "step3/index08-cohort-dryrun-20261210" ]
+    paths: [ ".github/workflows/step3-10-cohort-dryrun.yml" ]
+permissions:
+  contents: read
+jobs:
+  cohort-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/index08-cohort-dryrun.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: index08-step310-cohort-receipt
+          path: step310-receipt.json
+          retention-days: 7
+          if-no-files-found: error
