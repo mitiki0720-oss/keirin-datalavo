@@ -1,5 +1,6 @@
 ﻿import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { raceScheduleData } from "../data/raceScheduleData";
+import { numericFromMaterial, numericMemoLines, parseNumericComparison, matchNumericComparison, type NumericComparison } from "../lib/numericPrediction";
 import { buildLocalPaperPlanSidecar, downloadLocalPaperPlanSidecar } from "../lib/localPaperPlanSidecar";
 import { buildPhysicalBankLines, resolvePhysicalBank, type BankWeatherApplicability } from "../lib/physicalBankMaster";
 import { makePredictionArchive, isNonformalV12Text, type PredictionArchiveKind } from "../lib/predictionArchiveRouting";
@@ -790,6 +791,7 @@ export type StructuredPrediction = {
     memo?: string;
   };
   tickets: StructuredPredictionTicket[];
+  numericComparison?: NumericComparison;
   betPlan?: StructuredPredictionBetPlan;
   raceMetadata?: {
     date: string;
@@ -2187,6 +2189,7 @@ export const parsePredictionTextToStructuredPrediction = (
     generatedAt: new Date().toISOString(),
     summary: extractStructuredPredictionSummary(text),
     tickets,
+    ...(canonical.isValid && parseNumericComparison(text).comparison ? {numericComparison:parseNumericComparison(text).comparison} : {}),
     ...(betPlan ? { betPlan } : {}),
     ...(canonical.isValid ? {
       raceMetadata: {
@@ -2272,10 +2275,15 @@ function hasProtectedPredictionResult(result: PredictionResultRecord) {
 export function saveValidatedPredictionSlot(
   storage: Storage,
   input: Omit<PredictionSlotRecord, "predictionJson" | "saveState">,
+  matchedNumeric?: NumericComparison,
 ) {
   const parsed = validateKeirinPredictionSave(input.predictionText, input);
   if (!parsed.isValid) return { status: "invalid" as const, errors: parsed.errors };
-  const slot = { ...input, predictionJson: parsePredictionTextToStructuredPrediction(input.predictionText, parsed) };
+  const predictionJson = parsePredictionTextToStructuredPrediction(input.predictionText, parsed);
+  if (predictionJson.numericComparison?.status === "AVAILABLE") {
+    predictionJson.numericComparison = matchedNumeric ?? {version:1,method:predictionJson.numericComparison.method,status:"UNAVAILABLE",reason:"MATERIAL_NOT_MATCHED"};
+  }
+  const slot = { ...input, predictionJson };
   const status = writePredictionSlotAndResult<PredictionSlotRecord, PredictionResultRecord>(
     storage, slot.raceKey, slot, (previous) => {
       const investment = parsed.investmentYen!;
@@ -4534,6 +4542,8 @@ export const buildPredictionExportText = ({
       "",
       "[NOTICE]",
       "このレースは中止です。予想対象から除外してください。",
+    "[N. 数値比較素材]",
+    ...numericMemoLines(numericFromMaterial({date, riders:[], cancelled:true})),
     ].join("\n");
   }
   const exportContexts = buildPredictionExportContextsFromRiders(exportRiders);
@@ -4614,6 +4624,10 @@ export const buildPredictionExportText = ({
     "",
     "[M. 補足ソース]",
     buildPredictionMemoExport(exportRace, memo),
+    "",
+    "[N. 数値比較素材]",
+    "第3方式・非購入。以下の行を設計メモに転記（確率・順位はWeb計算済み）。",
+    ...numericMemoLines(numericFromMaterial({date,start:exportRace.time,raceId:getPredictionRaceIdForVenue(venue,exportRace),riders:exportRiders})),
   ].join("\n");
 };
 
@@ -11182,9 +11196,11 @@ selectedWeatherFallbackText
         const oddsText=currentRace?buildPredictionOddsExport(currentRace,target.date,selectedVenue.venueCode):"";
         const oddsQuality=oddsText.match(/^- oddsQuality: (\S+)/m)?.[1]??"UNAVAILABLE";
         const oddsMatched=verifyLocalPlanOdds(raw,target,{quality:oddsQuality,observedAt:(oddsSnapshot?.oddsObservation??currentRace?.oddsObservation)?.fetchedAt,cutoffJst:timing.evidence?.deadlineJst,checkedAt:timing.evidence?.checkedAt,combinations:(oddsSnapshot?.oddsTrifecta??currentRace?.oddsTrifecta??[]).map(o=>o.combination)});
+        const expectedNumeric = numericFromMaterial({date:target.date,start:currentRace?.time,raceId:currentRaceId,riders:currentRiders,cancelled});
+        const matchedNumeric=matchNumericComparison(raw,expectedNumeric,timing.evidence?.deadlineJst);
         return commitOfficialPaperPlan({raw,target,timing,guard:{storageReadable,existingOriginal,exactOriginal},rosterMatched,metadataMatched,oddsMatched,
           getWriteClock:()=>({savedAt:new Date().toISOString(),operationalDate:getJstOperationalDate()}),
-          write:(savedAt,saveEvidence)=>saveValidatedPredictionSlot(window.localStorage,{...target,raceKey,raceId:currentRaceId,predictionText:raw,savedAt,saveEvidence})});
+          write:(savedAt,saveEvidence)=>saveValidatedPredictionSlot(window.localStorage,{...target,raceKey,raceId:currentRaceId,predictionText:raw,savedAt,saveEvidence},matchedNumeric)});
       });
       if (outcome.action === "write-result") {
         setSavedPredictionSlots(loadStoredPredictionSlots());
@@ -11769,6 +11785,17 @@ selectedWeatherFallbackText
                     </div>
                   </div>
                   <div style={{ fontSize: "11px", color: "#7b8a9d", lineHeight: 1.8 }}>最終保存: {formatPredictionSlotSavedAt(selectedSavedPredictionSlot?.savedAt)}</div>
+                  {(() => {
+                    const draft = parseNumericComparison(predictionSlotDraft);
+                    const saved = selectedSavedPredictionSlot?.predictionJson?.numericComparison;
+                    const value = draft.comparison ?? saved;
+                    return <div style={{minWidth:0,borderRadius:"18px",border:"1px solid #bfd8fa",background:"#f3f8ff",padding:"12px",color:"#234b83",overflowWrap:"anywhere"}}>
+                      <div style={{fontWeight:900,fontSize:"14px"}}>数値比較（PL_SCORE・非購入）</div>
+                      <div style={{fontSize:"11px",margin:"5px 0"}}>DB固定係数による得点のみの独立比較。買い目・影目・実投資とは別枠。</div>
+                      {draft.errors.length ? <div>数値形式エラー：{draft.errors.join(" / ")}</div> : value?.status==="AVAILABLE" ? <><div style={{fontSize:"11px"}}>{saved?.status==="AVAILABLE"&&saved.sourceStatus==="MATERIAL_MATCHED"&&predictionSlotDraft===selectedSavedPredictionSlot?.predictionText?"保存済み・素材照合済み":"参考プレビュー（正式集計未確定）"}</div><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(100px,1fr))",gap:"6px",marginTop:"8px"}}>{value.top.map((row,i)=><div key={row.combination} style={{borderRadius:"10px",background:"#fff",padding:"6px",fontSize:"12px"}}>{i+1}. {row.combination}<br/>{(row.probability*100).toFixed(3)}%</div>)}</div></> : <div style={{fontSize:"12px"}}>{value?.status==="UNAVAILABLE"?"数値比較未取得："+value.reason:"未入力（従来予想も保存可能）"}</div>}
+                      {saved?.status==="UNAVAILABLE"&&draft.comparison?.status==="AVAILABLE"?<div style={{fontSize:"11px",marginTop:"6px"}}>保存判定：数値比較対象外（{saved.reason}）</div>:null}
+                    </div>;
+                  })()}
                   <div style={{ borderRadius: "24px", border: "1px solid #e7def3", background: "linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(249,246,253,0.96) 100%)", padding: "13px" }}>
                     <textarea
                       value={predictionSlotDraft}
