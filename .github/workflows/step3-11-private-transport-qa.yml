@@ -1,0 +1,20 @@
+name: STEP3-11 limited official encrypted source witness
+on:
+  push:
+    branches: [ "step3/index08-private-transport-20261210" ]
+    paths: [ ".github/workflows/step3-11-private-transport-qa.yml" ]
+permissions:
+  contents: read
+jobs:
+  transport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/index08-private-transport-qa.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: index08-step311-encrypted-official-sample
+          path: transport-out/
+          retention-days: 1
+          if-no-files-found: error
