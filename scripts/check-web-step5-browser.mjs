@@ -47,6 +47,23 @@ try{
   assert.equal(await page.getByText("影目の効果",{exact:true}).count(),1);
   await page.locator('[aria-label="会場別実収支"]').first().waitFor({timeout:60000});
   assert(await page.locator('[aria-label="会場別3方式成績"]').count()>0);
+  const cards=page.locator("#review-venue-cards"), exportArea=page.locator("#review-export-material");
+  const first=cards.getByRole("button").first();
+  await first.click();
+  await page.waitForFunction(()=>document.activeElement?.id==="review-export-material");
+  await page.waitForFunction(()=>{const r=document.querySelector("#review-export-material").getBoundingClientRect();return r.top>=-1&&r.top<innerHeight/2;});
+  assert.match(await exportArea.innerText(),/対象会場/);
+  const selected=await exportArea.innerText();
+  await exportArea.getByRole("button",{name:"↑ 会場カード一覧に戻る",exact:true}).click();
+  await page.waitForFunction(()=>document.activeElement?.id==="review-venue-cards");
+  await page.waitForFunction(()=>{const r=document.querySelector("#review-venue-cards").getBoundingClientRect();return r.top>=-1&&r.top<innerHeight/2;});
+  assert.equal(await exportArea.innerText(),selected);
+  if(await cards.getByRole("button").count()>1){
+    await cards.getByRole("button").nth(1).click();
+    await page.waitForFunction(()=>document.activeElement?.id==="review-export-material");
+    assert.notEqual(await exportArea.innerText(),selected);
+  }
+  console.log("PASS review export navigation",width);
   await shot(page,"review-pc-"+width);assert.deepEqual(errors,[]);
   await ctx.close();passed++;console.log("PASS desktop",width,"single/batch copy, draft preview, review, venue cards, research hidden");
  }
