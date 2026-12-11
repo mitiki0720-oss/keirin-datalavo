@@ -38,19 +38,28 @@ try{
   await preview.waitFor();assert.match(await preview.innerText(),/買い目/);assert.match(await preview.innerText(),/影目/);assert.match(await preview.innerText(),/数値比較/);
   assert.match(await preview.innerText(),/10組/);
   assert(await preview.evaluate(el=>el.getBoundingClientRect().right<=innerWidth+1));
-  // The HOLD/reference path must retain pasted text without automatically downloading or writing a formal slot.
+  // The HOLD/reference path must persist exact text separately without downloading or writing a formal slot.
   const targetText=await page.getByText("対象レース",{exact:true}).last().locator("..").innerText();
   const match=targetText.match(/([^\n]+) (\d+)R/);
   assert(match,"selected race label unavailable: "+targetText);
   const data=JSON.parse(await readFile("public/data/races/today.generated.json","utf8"));
   const selectedDate=data.date;
-  const reference=[`【${selectedDate} ${match[1]} ${match[2]}R】`,`date: ${selectedDate}`,`venue: ${match[1]}`,`race: ${match[2]}R`,"raceSelectGrade: C","purchaseDecision: SKIP","purchasePoints: 0","investmentYen: 0","【出走表】","TEST_ONLY","【並び】","TEST_ONLY","【展開】","TEST_ONLY","【買い目】","なし","【影目】","なし","【設計メモ】","projectRuleVersion: v1.3","analysisStatus: PARTIAL","analysisTimeClass: TIME_UNKNOWN","evaluationEligibility: REFERENCE_ONLY","analysisGrade: C","DB_ACCESS: DB_PARTIAL","oddsQuality: ASOF_UNVERIFIED","weatherApplicability: UNKNOWN","predictionStatus: HOLD","candidateCount: 0","reasonCodes: TEST_ONLY","purchaseFinalizedAt: null"].join("\n");
+  const reference=[`【${selectedDate} ${match[1]} ${match[2]}R】`,`date: ${selectedDate}`,`venue: ${match[1]}`,`race: ${match[2]}R`,"raceSelectGrade: C","purchaseDecision: SKIP","purchasePoints: 0","investmentYen: 0","【出走表】","TEST_ONLY","【並び】","TEST_ONLY","【展開】","■参考分析（購入・正式成績対象外）","参考本線候補: 1-2-3","参考別展開候補: 3-2-1","TEST_ONLY","【買い目】","なし","【影目】","なし","【設計メモ】","projectRuleVersion: v1.3","analysisStatus: PARTIAL","analysisTimeClass: POST_START_REFERENCE","evaluationEligibility: REFERENCE_ONLY","analysisGrade: C","DB_ACCESS: DB_PARTIAL","oddsQuality: ASOF_UNVERIFIED","weatherApplicability: UNKNOWN","predictionStatus: HOLD","candidateCount: 0","reasonCodes: TEST_ONLY","purchaseFinalizedAt: null"].join("\n");
   await draft.fill(reference);
+  assert.match(await preview.innerText(),/参考本線（非購入）/);
+  assert.match(await preview.innerText(),/参考別展開（非購入）/);
+  assert.match(await preview.innerText(),/1-2-3/);
+  assert.match(await preview.innerText(),/3-2-1/);
+  const formalBefore=await page.evaluate(()=>localStorage.getItem("kurari-data-labo-prediction-slots"));
   let autoDownloads=0; const onDownload=()=>{autoDownloads++;};page.on("download",onDownload);
   await page.getByRole("button",{name:"判定・保存",exact:true}).click();
   await page.getByRole("status").filter({hasText:"NOT_FORMAL_STATISTICS"}).waitFor({timeout:30000});
   assert.equal(await draft.inputValue(),reference);
   assert.equal(autoDownloads,0);
+  assert.match(await page.getByRole("status").filter({hasText:"NOT_FORMAL_STATISTICS"}).innerText(),/Web内に保存しました/);
+  const archive=await page.evaluate(()=>JSON.parse(localStorage.getItem("kurari:prediction-reference-archive:v1")||"[]"));
+  assert.equal(archive.length,1);assert.equal(archive[0].raw,reference);assert.equal(archive[0].kind,"reference");
+  assert.equal(await page.evaluate(()=>localStorage.getItem("kurari-data-labo-prediction-slots")),formalBefore);
   page.off("download",onDownload);
   const manualDownload=page.waitForEvent("download",{timeout:10000});
   await page.getByRole("button",{name:"貼付原文TXT（未検証）",exact:true}).click();
@@ -58,9 +67,14 @@ try{
   assert.equal(await readFile(await manualFile.path(),"utf8"),reference);
   assert.match(manualFile.suggestedFilename(),/raw-draft/);
   assert.equal(await draft.inputValue(),reference);
-  console.log("PASS primary no TXT; explicit raw TXT only",width);
-  await draft.fill(""); // no formal save, no actual predictions
+  console.log("PASS reference archive saved, formal slots unchanged, explicit raw TXT only",width);
+  await page.reload();
+  await page.getByLabel("参考保存原本",{exact:true}).waitFor({timeout:60000});
+  assert.match(await page.getByLabel("参考保存原本",{exact:true}).innerText(),/1件/);
+  assert.match(await preview.innerText(),/参考保存済み・正式成績外/);
   await page.goto(base+"#review-page");
+  await page.getByLabel("参考保存原本（正式成績外）",{exact:true}).waitFor({timeout:30000});
+  assert.match(await page.getByLabel("参考保存原本（正式成績外）",{exact:true}).innerText(),/1件/);
   await page.getByLabel("数値予想成績",{exact:true}).waitFor({timeout:30000});
   assert.equal(await page.getByText("KURARI INDEX08 独立研究",{exact:true}).count(),0);
   assert.equal(await page.getByText("会場別・R別 研究評価",{exact:true}).count(),0);
