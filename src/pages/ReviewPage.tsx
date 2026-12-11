@@ -2045,6 +2045,7 @@ function getReferenceCardCounts(group:VenueReviewGroup, records:readonly Predict
   }
   const counts={main:{hit:0,total:0},alternate:{hit:0,total:0},numeric:{hit:0,total:0}};
   const zeroSkip=new Set<number>();
+  const raceComparisons=new Map<number,{main:boolean|null;alternate:boolean|null;numeric:boolean|null}>();
   for(const [n,r] of latest){
     if(normalRaceNumbers.includes(n))continue;
     const header=r.raw.normalize("NFKC").replace(/\r\n?/g,"\n").split("【出走表】")[0];
@@ -2058,11 +2059,13 @@ function getReferenceCardCounts(group:VenueReviewGroup, records:readonly Predict
     const candidates=parsePredictionReferenceCandidates(r.raw);
     const numeric=parseNumericComparison(r.raw);
     const lists={main:candidates.main,alternate:candidates.alternate,numeric:!numeric.errors.length&&numeric.comparison?.status==="AVAILABLE"?numeric.comparison.top.map(t=>t.combination):[]};
+    const matches={main:null,alternate:null,numeric:null} as {main:boolean|null;alternate:boolean|null;numeric:boolean|null};
     for(const key of ["main","alternate","numeric"] as const){
-      if(lists[key].length){counts[key].total++;if(lists[key].includes(combo))counts[key].hit++;}
+      if(lists[key].length){matches[key]=lists[key].includes(combo);counts[key].total++;if(matches[key])counts[key].hit++;}
     }
+    raceComparisons.set(n,matches);
   }
-  return {counts,zeroSkip};
+  return {counts,zeroSkip,raceComparisons};
 }
 
 function getReviewPredictionExportText(race: Pick<VenueReviewRace, "predictionText" | "predictionJson">) {
@@ -3177,6 +3180,46 @@ export default function ReviewPage() {
     selectedReferenceRecords,
   ]);
 
+  // Use the same venue/date/R union and original priority as the unified export.
+  // These are display-only labels; reference matches never enter formal metrics.
+  const selectedRaceStatusChips=useMemo(()=>{
+    const group=isLocalReviewSelected?selectedVenueGroup:selectedFileFallbackVenueGroup;
+    const coverage=selectedReviewReadiness.savedCoverage;
+    const comparisons=group?getReferenceCardCounts(group,selectedReferenceRecords,coverage.normalRaceNumbers).raceComparisons:new Map<number,{main:boolean|null;alternate:boolean|null;numeric:boolean|null}>();
+    return coverage.targetRaceNumbers.map(n=>{
+      const race=group?.races.find(r=>r.raceNumber===n);
+      const ref=coverage.referenceOnlyRaceNumbers.includes(n);
+      const saved=coverage.savedRaceNumbers.includes(n);
+      const resultReady=selectedReviewReadiness.resultRaceNumbers.includes(n);
+      const m=comparisons.get(n);
+      const neutral=(label:string)=>({label,color:"#687080",background:"rgba(119,128,145,0.07)",border:"rgba(119,128,145,0.2)"});
+      const purple=(label:string)=>({label,color:"#6b4bb7",background:"rgba(123,91,227,0.11)",border:"rgba(123,91,227,0.28)"});
+      const green=(label:string)=>({label,color:"#166b4f",background:"rgba(38,153,106,0.11)",border:"rgba(38,153,106,0.3)"});
+      const red=(label:string)=>({label,color:"#a24646",background:"rgba(194,82,82,0.09)",border:"rgba(194,82,82,0.24)"});
+      const presentation=isOfficialResultOnHold(race?.feedRace)?neutral(OFFICIAL_CONFLICT_HOLD_LABEL)
+        : isReviewAllRefundRace(race?.feedRace)&&race?neutral(getReviewRefundLabel(race.performance))
+        : hasUnverifiedReviewRefund(race?.feedRace)?neutral("返還情報未照合・精算保留")
+        : !saved?neutral("予想未保存")
+        : ref
+          ? !resultReady?neutral("参考予想・結果待ち")
+            : !m?neutral("参考予想・照合保留")
+            : m.main===true?green("参考本線HIT")
+            : m.alternate===true?purple("参考別展開HIT")
+            : m.main===null||m.alternate===null?neutral("参考候補・照合保留")
+            : red("参考候補不一致")
+        : !race?.hasPrediction?neutral("予想保存済み・照合保留")
+        : race.performance.classification.purchaseDecision==="hold"?neutral("予想保留")
+        : race.performance.classification.warnings.includes("manual-investment-skip-conflict")?neutral("購入記録不一致・精算保留")
+        : race.performance.status==="purchase-hit"?green("買い目HIT")
+        : race.performance.status==="shadow-hit"?purple("影目のみHIT")
+        : race.performance.classification.explicitSkip?purple("SKIP / 購入なし")
+        : race.performance.status==="miss"?red("不的中")
+        : race.performance.status==="unknown"?neutral("分類不明")
+        : neutral("結果待ち");
+      return {raceNumber:n,presentation,warning:race?.performance.classification.warnings.join(", ")??""};
+    });
+  },[isLocalReviewSelected,selectedVenueGroup,selectedFileFallbackVenueGroup,selectedReviewReadiness,selectedReferenceRecords]);
+
   const todaySummary = useMemo(() => {
     const groups = venueGroups;
     const performance = aggregateReviewPerformance(groups.flatMap((group) => group.races));
@@ -3838,34 +3881,13 @@ export default function ReviewPage() {
                   </div>
                 ) : null}
 
-                {isLocalReviewSelected && selectedVenueGroup ? (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "16px" }}>
-                    {selectedVenueGroup.races.filter((race) => race.hasPrediction || isReviewAllRefundRace(race.feedRace)).map((race) => {
-                      const presentation = isReviewAllRefundRace(race.feedRace)
-                        ? { label: getReviewRefundLabel(race.performance), color: "#687080", background: "rgba(119,128,145,0.07)", border: "rgba(119,128,145,0.2)" }
-                        : hasUnverifiedReviewRefund(race.feedRace)
-                          ? { label: "返還情報未照合・精算保留", color: "#687080", background: "rgba(119,128,145,0.07)", border: "rgba(119,128,145,0.2)" }
-                        : race.performance.classification.purchaseDecision === "hold"
-                          ? { label: "予想保留", color: "#687080", background: "rgba(119,128,145,0.07)", border: "rgba(119,128,145,0.2)" }
-                        : race.performance.classification.warnings.includes("manual-investment-skip-conflict")
-                          ? { label: "購入記録不一致・精算保留", color: "#687080", background: "rgba(119,128,145,0.07)", border: "rgba(119,128,145,0.2)" }
-                        : race.performance.status === "purchase-hit"
-                        ? { label: "実購入的中", color: "#166b4f", background: "rgba(38,153,106,0.11)", border: "rgba(38,153,106,0.3)" }
-                        : race.performance.status === "shadow-hit"
-                          ? { label: "影目のみHIT", color: "#6b4bb7", background: "rgba(123,91,227,0.11)", border: "rgba(123,91,227,0.28)" }
-                          : race.performance.classification.explicitSkip
-                            ? { label: "SKIP / 購入なし", color: "#685582", background: "rgba(128,101,164,0.09)", border: "rgba(128,101,164,0.24)" }
-                          : race.performance.status === "miss"
-                            ? { label: "不的中", color: "#a24646", background: "rgba(194,82,82,0.09)", border: "rgba(194,82,82,0.24)" }
-                            : race.performance.status === "unknown"
-                              ? { label: "分類不明", color: "#687080", background: "rgba(119,128,145,0.09)", border: "rgba(119,128,145,0.24)" }
-                              : { label: "結果待ち", color: "#687080", background: "rgba(119,128,145,0.07)", border: "rgba(119,128,145,0.2)" };
-                      return (
-                        <span key={race.raceKey} title={race.performance.classification.warnings.join(", ")} style={{ borderRadius: "999px", border: `1px solid ${presentation.border}`, background: presentation.background, color: presentation.color, padding: "7px 11px", fontSize: "11px", fontWeight: 900 }}>
-                          {race.raceNumber}R · {presentation.label}
-                        </span>
-                      );
-                    })}
+                {selectedRaceStatusChips.length > 0 ? (
+                  <div aria-label="会場別R判定一覧" style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "16px", minWidth:0 }}>
+                    {selectedRaceStatusChips.map(({raceNumber,presentation,warning})=>(
+                      <span key={raceNumber} data-review-race-status={raceNumber} title={warning} style={{ borderRadius: "999px", border: `1px solid ${presentation.border}`, background: presentation.background, color: presentation.color, padding: "7px 11px", fontSize: "11px", fontWeight: 900 }}>
+                        {raceNumber}R · {presentation.label}
+                      </span>
+                    ))}
                   </div>
                 ) : null}
 

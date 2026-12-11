@@ -150,9 +150,11 @@ try{
    return [k,{...record,raceKey:k,raceNumber:n,venue:mixedVenue,raceId:raceId.slice(0,-2)+String(n).padStart(2,"0"),predictionText:skipText,predictionJson:{...record.predictionJson,tickets:[{index:"02",betType:"3連単",combination:"1-2-3"}],betPlan:{status:"structured",purchaseTicketIndices:[],shadowTicketIndices:["02"],purchaseDecision:"SKIP",declaredPurchasePoints:0,declaredInvestmentYen:0,unitStakeYen:100}}}];
   }));
   const refRecords=[1,1,2,3,4].map((n,i)=>({date,venue:mixedVenue,raceNumber:n,raceKey:"ref:"+n,raw:[`【${date} ${mixedVenue} ${n}R】`,"date: "+date,"venue: "+mixedVenue,"race: "+n+"R","raceSelectGrade: C","purchaseDecision: SKIP","purchasePoints: 0","investmentYen: 0","【出走表】","TEST_REFERENCE_RAW_"+i,"【並び】","TEST_ONLY","【展開】","■参考分析（購入・正式成績対象外）","参考本線候補: "+combo,"参考別展開候補: 1-2-3","【買い目】","なし","【影目】","なし","【設計メモ】","projectRuleVersion: v1.3","analysisTimeClass: POST_START_REFERENCE","evaluationEligibility: REFERENCE_ONLY","analysisStatus: PARTIAL","predictionStatus: HOLD",...api.numericMemoLines(comparison)].join("\n"),kind:"reference",savedAt:date+"T00:1"+i+":00Z",reasons:["NOT_FORMAL_STATISTICS"]}));
-  const others=[{...refRecords[0],venue:"TEST_OTHER",raw:"OTHER_VENUE_RAW"},{...refRecords[0],date:"2099-01-02",raw:"OTHER_DATE_RAW"}];
+  const otherVenue="TEST_OTHER";
+  const otherRef=(n,raw)=>({...refRecords[0],venue:otherVenue,raceNumber:n,raceKey:"other:"+n,raw:raw.replaceAll(mixedVenue,otherVenue)});
+  const others=[otherRef(1,refRecords[0].raw.replace("TEST_REFERENCE_RAW_0","OTHER_VENUE_RAW").replace("参考本線候補: "+combo,"参考本線候補: 1-2-3").replace("参考別展開候補: 1-2-3","参考別展開候補: "+combo)),otherRef(2,refRecords[0].raw.replace("参考本線候補: "+combo,"参考本線候補: 2-1-3")),otherRef(3,refRecords[0].raw),otherRef(4,"OTHER_VENUE_RAW_NO_CANDIDATES"),{...refRecords[0],date:"2099-01-02",raw:"OTHER_DATE_RAW"}];
   await mixCtx.addInitScript(records=>localStorage.setItem("kurari:prediction-reference-archive:v1",JSON.stringify(records)),[...refRecords,...others]);
-  await mixPage.route("**/data/races/today.generated.json*",r=>r.fulfill({json:{date,venues:[{venue:mixedVenue,slug:"test-mixed",venueCode:"99",races:Array.from({length:7},(_,i)=>({raceNo:i+1,time:"23:59",raceOperationStatus:"finished",resultStatus:"confirmed",result,officialResultSource:"KEIRIN.JP",sourceType:"OFFICIAL"}))}]}}));
+  await mixPage.route("**/data/races/today.generated.json*",r=>r.fulfill({json:{date,venues:[{venue:mixedVenue,slug:"test-mixed",venueCode:"99",races:Array.from({length:7},(_,i)=>({raceNo:i+1,time:"23:59",raceOperationStatus:"finished",resultStatus:"confirmed",result,officialResultSource:"KEIRIN.JP",sourceType:"OFFICIAL"}))},{venue:otherVenue,slug:"test-other",venueCode:"98",races:Array.from({length:12},(_,i)=>({raceNo:i+1,time:"23:59",raceOperationStatus:i===2?"scheduled":"finished",resultStatus:i===2?"pending":"confirmed",result:i===2?{status:"pending"}:result,officialResultSource:"KEIRIN.JP",sourceType:"OFFICIAL"}))}]}}));
   await mixPage.route("**/data/races/keirin-jp-results.generated.json*",r=>r.fulfill({json:{date,source:{provider:"KEIRIN.JP"},venues:[]}}));
   await mixPage.route("**/data/predictions/saved-predictions.generated.json*",r=>r.fulfill({json:{records:normalRecords}}));
   await mixPage.route("**/data/reviews/index.json*",r=>r.fulfill({json:{dates:[]}}));
@@ -169,6 +171,10 @@ try{
   await mixCard.click();
   const mixArea=mixPage.locator("#review-export-material");
   assert.match(await mixArea.innerText(),/予想まとめをコピー（7\/7）/);
+  const chips=mixArea.getByLabel("会場別R判定一覧",{exact:true});
+  assert.deepEqual(await chips.locator("[data-review-race-status]").evaluateAll(es=>es.map(e=>Number(e.getAttribute("data-review-race-status")))),[1,2,3,4,5,6,7]);
+  for(let n=1;n<=4;n++)assert.equal(await chips.locator('[data-review-race-status="'+n+'"]').innerText(),n+"R · 参考本線HIT");
+  for(let n=5;n<=7;n++)assert.match(await chips.locator('[data-review-race-status="'+n+'"]').innerText(),/SKIP \/ 購入なし/);
   assert.doesNotMatch(await mixArea.innerText(),/通常予想コピー|参考原本まとめ（4\/7R|予想未保存:/);
   await mixArea.getByRole("button",{name:"コピー",exact:true}).first().click();
   await mixPage.waitForFunction(async()=> (await navigator.clipboard.readText()).includes("TEST_MIXED 7R"),{},{timeout:20000});
@@ -185,7 +191,19 @@ try{
   assert.match(file.suggestedFilename(),/test-mixed-predictions\.txt$/);
   assert.equal(await readFile(await file.path(),"utf8"),unifiedCopy);
   assert.deepEqual(await mixPage.evaluate(()=>JSON.parse(localStorage.getItem("kurari:prediction-reference-archive:v1"))),[...refRecords,...others]);
-  assert.deepEqual(mixErrors,[]);await shot(mixPage,"mixed-seven-races");await mixCtx.close();
+  await shot(mixPage,"mixed-seven-races");
+  await mixPage.locator("#review-venue-cards").getByRole("button").filter({hasText:otherVenue}).first().click();
+  await mixArea.getByText("予想まとめをコピー（4/12）",{exact:true}).waitFor();
+  assert.deepEqual(await chips.locator("[data-review-race-status]").evaluateAll(es=>es.map(e=>Number(e.getAttribute("data-review-race-status")))),Array.from({length:12},(_,i)=>i+1));
+  assert.equal(await chips.locator('[data-review-race-status="1"]').innerText(),"1R · 参考別展開HIT");
+  assert.equal(await chips.locator('[data-review-race-status="2"]').innerText(),"2R · 参考候補不一致");
+  assert.equal(await chips.locator('[data-review-race-status="3"]').innerText(),"3R · 参考予想・結果待ち");
+  assert.equal(await chips.locator('[data-review-race-status="4"]').innerText(),"4R · 参考候補・照合保留");
+  for(let n=5;n<=12;n++)assert.equal(await chips.locator('[data-review-race-status="'+n+'"]').innerText(),n+"R · 予想未保存");
+  await mixCard.click();
+  assert.equal(await chips.locator("[data-review-race-status]").count(),7);
+  assert.deepEqual(mixErrors,[]);await mixCtx.close();
+  console.log("PASS all 7/12 race status chips, venue switching, reference hit/miss/pending and unsaved");
   passed++;console.log("PASS mixed 7/7 unified prediction copy/TXT, exact raw, provenance, preserved history (browser fixture)");
  }
  // Real checked-in official source: read-only browser fixture, no generated-data writes.
