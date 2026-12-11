@@ -11894,7 +11894,7 @@ selectedWeatherFallbackText
                     const numeric = parseNumericComparison(text);
                     const value = isSaved ? saved?.predictionJson?.numericComparison : numeric.comparison;
                     const reference = parsed.isValid ? parsePredictionReferenceCandidates(text) : {main:[],alternate:[]};
-                    const isReference = !isSaved && isNonformalV12Text(text);
+                    const isReference = !isSaved && (currentReferenceSaved || /^evaluationEligibility:[ \t]*(?:REFERENCE_ONLY|EXCLUDED|UNVERIFIED)[ \t]*$/mu.test(text.normalize("NFKC").replace(/\r\n?/g,"\n")));
                     const groups = [
                       {label:isReference?"参考本線（非購入）":"買い目",color:"#166534",bg:"#f0fdf4",border:"#bbf7d0",rows:parsed.isValid?(isReference&&reference.main.length?reference.main.map(combination=>({combination,detail:"参考"})):parsed.purchaseTickets.map(t=>({combination:t.combination,detail:isReference?"原文・未検証":t.betType==="2車単"?"2車単":""}))):[],empty:parsed.isValid?(isReference?"参考組番未記載・判定不能":"なし"):"未入力・形式未確認"},
                       {label:isReference?"参考別展開（非購入）":"影目",color:"#6d28d9",bg:"#faf5ff",border:"#e9d5ff",rows:parsed.isValid?(isReference&&reference.alternate.length?reference.alternate.map(combination=>({combination,detail:"参考"})):parsed.shadowTickets.map(t=>({combination:t.combination,detail:isReference?"原文・未検証":t.betType==="2車単"?"2車単":""}))):[],empty:parsed.isValid?(isReference?"参考組番未記載・判定不能":"なし"):"未入力・形式未確認"},
