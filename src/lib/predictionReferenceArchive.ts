@@ -172,3 +172,30 @@ export function parsePredictionReferenceCandidates(raw:string) {
    const complete=(main!==null||empty("【買い目】"))&&(alternate!==null||empty("【影目】"))&&(!hasReferenceDeclaration||hasCandidates);
    return {main,alternate,complete,hasCandidates};
  }
+
+ // Display-only monetary comparison of ORIGINAL declared purchase rows. No stake
+ // is assigned to reference candidates, shadow rows or numeric top combinations.
+ // Returns undefined rather than manufacturing an amount from incomplete records.
+ export function readArchivedPaperPlan(raw:string) {
+   const parsed=parseKeirinCanonicalPredictionBlock(raw);
+   if(!parsed.isValid)return undefined;
+   if(parsed.purchaseDecision==="SKIP"&&parsed.purchasePoints===0&&parsed.investmentYen===0&&parsed.purchaseTickets.length===0)
+     return {investment:0,tickets:parsed.purchaseTickets,unitStake:0};
+   if(parsed.holdStatus||!["BUY","VALUE_BUY"].includes(parsed.purchaseDecision??"")||
+      !parsed.purchasePoints||!parsed.investmentYen||parsed.purchasePoints!==parsed.purchaseTickets.length||
+      parsed.investmentYen!==parsed.purchasePoints*100)return undefined;
+   return {investment:parsed.investmentYen,tickets:parsed.purchaseTickets,unitStake:100};
+ }
+ export function settleArchivedPaperPlan(plan:NonNullable<ReturnType<typeof readArchivedPaperPlan>>,combo:string,payouts:Partial<Record<"3連単"|"2車単",{combination:string;amount:number}>>) {
+   if(!/^[1-9]-[1-9]-[1-9]$/.test(combo)||new Set(combo.split("-")).size!==3)return undefined;
+   if(plan.investment===0)return {investment:0,payout:0,profit:0};
+   let payout=0;
+   for(const t of plan.tickets){
+     const expected=t.betType==="2車単"?combo.split("-").slice(0,2).join("-"):combo;
+     const official=payouts[t.betType];
+     // Verify each used bet type's official winning combination, even for misses.
+     if(!official||official.combination!==expected||!Number.isFinite(official.amount)||official.amount<=0)return undefined;
+     if(t.combination===expected)payout+=official.amount*plan.unitStake/100;
+   }
+   return {investment:plan.investment,payout,profit:payout-plan.investment};
+ }
