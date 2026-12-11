@@ -112,3 +112,17 @@ test("reference candidates remain separate; explicit empty list is not an unknow
  assert.equal(api.compareArchivedPredictionCandidates(raw.replace("参考別展開候補: 3-2-1","参考別展開候補: 判定不能"),"4-5-6").complete,false);
  assert.equal(api.compareArchivedPredictionCandidates(raw.replace("参考別展開候補: 3-2-1","参考別展開候補: 1-2-3"),"4-5-6").complete,false);
 });
+
+test("archived paper money is derived only from original explicit purchase plan",()=>{
+ const zero=api.readArchivedPaperPlan(raw);
+ assert.equal(zero.investment,0);assert.deepEqual(api.settleArchivedPaperPlan(zero,"1-2-3",{}),{investment:0,payout:0,profit:0});
+ const combos=["1-2-3","1-3-2","2-1-3","2-3-1","3-1-2","3-2-1","4-1-2","4-2-1"];
+ const buy=raw.replace("raceSelectGrade: C","raceSelectGrade: A").replace("purchaseDecision: SKIP","purchaseDecision: BUY").replace("purchasePoints: 0","purchasePoints: 8").replace("investmentYen: 0","investmentYen: 800").replace("predictionStatus: HOLD","predictionStatus: READY").replace("【買い目】\nなし","【買い目】\n"+combos.map((c,i)=>String(i+1).padStart(2,"0")+" | 3連単 | "+c+" | TEST").join("\n"));
+ const plan=api.readArchivedPaperPlan(buy);assert.equal(plan.investment,800);
+ assert.deepEqual(api.settleArchivedPaperPlan(plan,"1-2-3",{"3連単":{combination:"1-2-3",amount:1800}}),{investment:800,payout:1800,profit:1000});
+ assert.deepEqual(api.settleArchivedPaperPlan(plan,"5-6-7",{"3連単":{combination:"5-6-7",amount:1800}}),{investment:800,payout:0,profit:-800});
+ assert.equal(api.settleArchivedPaperPlan(plan,"1-2-3",{}),undefined);
+ assert.equal(api.settleArchivedPaperPlan(plan,"1-2-3",{"3連単":{combination:"1-3-2",amount:1800}}),undefined);
+ assert.equal(api.readArchivedPaperPlan(buy.replace("investmentYen: 800","investmentYen: 900")),undefined);
+ assert.equal(api.readArchivedPaperPlan("unknown"),undefined);
+});
