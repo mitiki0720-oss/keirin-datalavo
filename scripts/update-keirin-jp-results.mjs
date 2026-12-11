@@ -241,17 +241,25 @@ function validateCancelledRows(rows, entries) {
   }
 }
 
+function unrankedPayoutError(field, expected, actual) {
+  return Object.assign(new Error("OFFICIAL_UNRANKED_PAYOUT_FORMAT_INVALID"), {
+    payoutDiagnostic: { field, expected, actual },
+  });
+}
+
 function classifyUnrankedPublication(context) {
   const { data, raceNumber } = context;
   const header = validateUnrankedContext(context);
   const payouts = data.haraiGakuSubData;
-  if (!payouts || typeof payouts !== "object" || payouts.APartReturnDispFlg !== false
-    || PAYOUT_GROUPS.some(key => !Array.isArray(payouts[key]) || !payouts[key].length)
-    || Object.keys(payouts).some(key => key !== "APartReturnDispFlg" && !PAYOUT_GROUPS.includes(key))) throw new Error("OFFICIAL_UNRANKED_PAYOUT_FORMAT_INVALID");
+  if (!payouts || typeof payouts !== "object") throw unrankedPayoutError("haraiGakuSubData","object",typeof payouts);
+  if (payouts.APartReturnDispFlg !== false) throw unrankedPayoutError("APartReturnDispFlg",false,typeof payouts.APartReturnDispFlg==="boolean"?payouts.APartReturnDispFlg:typeof payouts.APartReturnDispFlg);
+  for (const key of PAYOUT_GROUPS) if (!Array.isArray(payouts[key]) || !payouts[key].length) throw unrankedPayoutError(key,"nonempty array",Array.isArray(payouts[key])?payouts[key].length:typeof payouts[key]);
+  if (Object.keys(payouts).some(key => key !== "APartReturnDispFlg" && !PAYOUT_GROUPS.includes(key))) throw unrankedPayoutError("haraiGakuSubData.keys","known payout groups only","unexpected key present");
   let refunded = 0, numeric = 0;
   for (const key of PAYOUT_GROUPS) {
-    for (const row of payouts[key]) {
-      if (!row || typeof row !== "object") throw new Error("OFFICIAL_UNRANKED_PAYOUT_FORMAT_INVALID");
+    for (const [index,row] of payouts[key].entries()) {
+      const field=key+"["+index+"]";
+      if (!row || typeof row !== "object") throw unrankedPayoutError(field,"object",typeof row);
       const display = clean(row.haraiGaku), combination = clean(row.kumiBan);
       if (["【全返還】", "【未発売】"].includes(display)) {
         if (payouts[key].length !== 1 || combination || row.kumiDispFlg !== false || row.ninkiDispFlg !== false) throw new Error("OFFICIAL_REFUND_PAYOUT_CONTRADICTION");
@@ -260,9 +268,10 @@ function classifyUnrankedPublication(context) {
         const separator = ["WT2HaraiGakuDispItemSubData", "ST2HaraiGakuDispItemSubData", "RT3HaraiGakuDispItemSubData"].includes(key) ? "-" : "=";
         const count = ["RH3HaraiGakuDispItemSubData", "RT3HaraiGakuDispItemSubData"].includes(key) ? 3 : 2;
         const cars = combination.split(separator);
-        if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/u.test(display) || numberValue(display) <= 0
-          || cars.length !== count || cars.some(car => !/^[1-9]$/u.test(car)) || new Set(cars).size !== cars.length
-          || row.kumiDispFlg !== true || typeof row.ninkiDispFlg !== "boolean") throw new Error("OFFICIAL_UNRANKED_PAYOUT_FORMAT_INVALID");
+        if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/u.test(display) || numberValue(display) <= 0) throw unrankedPayoutError(field+".haraiGaku","positive numeric payout","nonpositive or invalid display");
+        if (cars.length !== count || cars.some(car => !/^[1-9]$/u.test(car)) || new Set(cars).size !== cars.length) throw unrankedPayoutError(field+".kumiBan","valid distinct components",{componentCount:cars.length,expectedCount:count,digitOnly:cars.every(car=>/^[1-9]$/u.test(car)),distinct:new Set(cars).size===cars.length});
+        if (row.kumiDispFlg !== true) throw unrankedPayoutError(field+".kumiDispFlg",true,typeof row.kumiDispFlg==="boolean"?row.kumiDispFlg:typeof row.kumiDispFlg);
+        if (typeof row.ninkiDispFlg !== "boolean") throw unrankedPayoutError(field+".ninkiDispFlg","boolean",typeof row.ninkiDispFlg);
         numeric += 1;
       }
     }
@@ -486,7 +495,7 @@ function reportRaceError(raceId, apiType, error, values = []) {
     return record ? [{ type: record.type, status: record.status, fetchedAt: record.fetchedAt, sha256: record.sha256 }] : [];
   });
   console.error(JSON.stringify({ event: "official-result-error", raceId, apiType, category, reason,
-    ...(error?.mismatches ? { mismatches: error.mismatches } : {}), ...(sources.length ? { sources } : {}) }));
+    ...(error?.mismatches ? { mismatches: error.mismatches } : {}), ...(error?.payoutDiagnostic ? { payoutDiagnostic: error.payoutDiagnostic } : {}), ...(sources.length ? { sources } : {}) }));
 }
 
 export function raceResultSignature(race) {
@@ -679,19 +688,31 @@ export async function fetchVenue(venue, { targetDate = expectedDate || jstDate()
 
     let apiType = "JSJ012", resultData, entries, detail;
     try {
-      resultData = await fetchImpl(
-        buildJsonUrl(raceParameter, "JSJ012"),
-      );
-
-      if ((Array.isArray(resultData.tyakujyunItemSubData) && resultData.tyakujyunItemSubData.length)
-        || resultData.haraiGakuDispFlg === true) {
-        apiType = "JSJ006";
-        entries = await fetchImpl(buildJsonUrl(raceParameter, "JSJ006"));
-        apiType = "JSJ001";
-        detail = await fetchImpl(buildJsonUrl(raceParameter, "JSJ001"));
+      let publicationState;
+      let retriedUnrankedPayout=false;
+      for (let attempt=0; ; attempt++) {
+        apiType="JSJ012"; resultData=undefined; entries=undefined; detail=undefined;
+        resultData=await fetchImpl(buildJsonUrl(raceParameter,"JSJ012"));
+        if ((Array.isArray(resultData.tyakujyunItemSubData) && resultData.tyakujyunItemSubData.length) || resultData.haraiGakuDispFlg===true) {
+          apiType="JSJ006"; entries=await fetchImpl(buildJsonUrl(raceParameter,"JSJ006"));
+          apiType="JSJ001"; detail=await fetchImpl(buildJsonUrl(raceParameter,"JSJ001"));
+        }
+        apiType="JSJ012/JSJ006/JSJ001";
+        try {
+          publicationState=validateOfficialResultIdentity({raceNumber,date:targetDate,venueCode:clean(venue.naibuKeirinCd),data:resultData,entries,detail});
+          // A blank response cannot erase evidence of a prior published payout.
+          if(retriedUnrankedPayout && !publicationState && !resultData.tyakujyunDispFlg) throw new Error("OFFICIAL_PUBLICATION_RETRY_REGRESSION");
+          if(retriedUnrankedPayout) console.log(JSON.stringify({event:"official-publication-retry-recovered",raceId:targetDate+":"+clean(venue.naibuKeirinCd)+":"+raceNumber,attempt:attempt+1}));
+          break;
+        } catch(error) {
+          // Only retry the specific unranked payout-shape failure. Every fresh response must
+          // independently pass the original identity, publication and payout validations.
+          if(error?.message!=="OFFICIAL_UNRANKED_PAYOUT_FORMAT_INVALID" || resultData.tyakujyunDispFlg!==false || resultData.haraiGakuDispFlg!==true || attempt>=2) throw error;
+          retriedUnrankedPayout=true;
+          console.warn(JSON.stringify({event:"official-publication-retry",raceId:targetDate+":"+clean(venue.naibuKeirinCd)+":"+raceNumber,attempt:attempt+1,reason:error.message,payoutDiagnostic:error.payoutDiagnostic}));
+          await sleepImpl(1500*(attempt+1));
+        }
       }
-      apiType = "JSJ012/JSJ006/JSJ001";
-      const publicationState = validateOfficialResultIdentity({ raceNumber, date: targetDate, venueCode: clean(venue.naibuKeirinCd), data: resultData, entries, detail });
 
       const normalized = createRaceResult(
           raceNumber,
