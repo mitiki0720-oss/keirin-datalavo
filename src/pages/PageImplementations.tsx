@@ -11870,7 +11870,7 @@ selectedWeatherFallbackText
                       <div style={{ fontSize: "13px", fontWeight: 800, color: "#081224", lineHeight: 1.8 }}>{predictionSlotSaveStateLabel}</div>
                     </div>
                   </div>
-                  <div style={{ fontSize: "11px", color: "#7b8a9d", lineHeight: 1.8 }}>最終保存: {formatPredictionSlotSavedAt(selectedSavedPredictionSlot?.savedAt)}</div>
+                  <div style={{ fontSize: "11px", color: "#7b8a9d", lineHeight: 1.8 }}>正式保存: {formatPredictionSlotSavedAt(selectedSavedPredictionSlot?.savedAt)} ／ 参考保存: {formatPredictionSlotSavedAt(referenceArchive.records[referenceArchive.records.length-1]?.savedAt)}</div>
 
                   <div style={{ borderRadius: "24px", border: "1px solid #e7def3", background: "linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(249,246,253,0.96) 100%)", padding: "13px" }}>
                     <textarea
@@ -11888,20 +11888,21 @@ selectedWeatherFallbackText
                   </div>
                   {(() => {
                     const saved = selectedSavedPredictionSlot;
-                    const text = predictionSlotDraft.trim() ? predictionSlotDraft : saved?.predictionText ?? "";
+                    const text = predictionSlotDraft.trim() ? predictionSlotDraft : (saved?.predictionText || referenceArchive.records[referenceArchive.records.length-1]?.raw || "");
+                    const previewReferenceSaved = referenceArchive.records.some(r=>r.raw===text);
                     const isSaved = Boolean(saved && text === saved.predictionText && !selectedPredictionSaveBlocked);
                     const parsed = parseKeirinCanonicalPredictionBlock(text);
                     const numeric = parseNumericComparison(text);
                     const value = isSaved ? saved?.predictionJson?.numericComparison : numeric.comparison;
                     const reference = parsed.isValid ? parsePredictionReferenceCandidates(text) : {main:[],alternate:[]};
-                    const isReference = !isSaved && (currentReferenceSaved || /^evaluationEligibility:[ \t]*(?:REFERENCE_ONLY|EXCLUDED|UNVERIFIED)[ \t]*$/mu.test(text.normalize("NFKC").replace(/\r\n?/g,"\n")));
+                    const isReference = !isSaved && (previewReferenceSaved || /^evaluationEligibility:[ \t]*(?:REFERENCE_ONLY|EXCLUDED|UNVERIFIED)[ \t]*$/mu.test(text.normalize("NFKC").replace(/\r\n?/g,"\n")));
                     const groups = [
                       {label:isReference?"参考本線（非購入）":"買い目",color:"#166534",bg:"#f0fdf4",border:"#bbf7d0",rows:parsed.isValid?(isReference&&reference.main.length?reference.main.map(combination=>({combination,detail:"参考"})):parsed.purchaseTickets.map(t=>({combination:t.combination,detail:isReference?"原文・未検証":t.betType==="2車単"?"2車単":""}))):[],empty:parsed.isValid?(isReference?"参考組番未記載・判定不能":"なし"):"未入力・形式未確認"},
                       {label:isReference?"参考別展開（非購入）":"影目",color:"#6d28d9",bg:"#faf5ff",border:"#e9d5ff",rows:parsed.isValid?(isReference&&reference.alternate.length?reference.alternate.map(combination=>({combination,detail:"参考"})):parsed.shadowTickets.map(t=>({combination:t.combination,detail:isReference?"原文・未検証":t.betType==="2車単"?"2車単":""}))):[],empty:parsed.isValid?(isReference?"参考組番未記載・判定不能":"なし"):"未入力・形式未確認"},
                       {label:"数値比較",color:"#234b83",bg:"#f3f8ff",border:"#bfd8fa",rows:value?.status==="AVAILABLE"&&!numeric.errors.length?value.top.map(t=>({combination:t.combination,detail:(t.probability*100).toFixed(3)+"%"})):[],empty:numeric.errors.length?"形式エラー":value?.status==="UNAVAILABLE"?"未取得・対象外":"未入力"},
                     ];
                     return <div aria-label="3方式の予想プレビュー" style={{minWidth:0,display:"grid",gap:"6px"}}>
-                      <div style={{fontSize:"11px",color:"#64748b"}}>{isSaved?"保存済み原文":currentReferenceSaved?"参考保存済み・正式成績外":"プレビュー・未保存"} ／ 影目・数値比較・参考候補は非購入。参考原本は正式集計外。</div>
+                      <div style={{fontSize:"11px",color:"#64748b"}}>{isSaved?"保存済み原文":previewReferenceSaved?"参考保存済み・正式成績外":"プレビュー・未保存"} ／ 影目・数値比較・参考候補は非購入。参考原本は正式集計外。</div>
                       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 180px),1fr))",gap:"8px",minWidth:0}}>
                         {groups.map(group=><div key={group.label} style={{minWidth:0,borderRadius:"14px",border:"1px solid "+group.border,background:group.bg,color:group.color,padding:"9px 10px"}}>
                           <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:"4px",fontSize:"12px",fontWeight:800}}><span>{group.label}</span><span>{group.rows.length}組</span></div>
