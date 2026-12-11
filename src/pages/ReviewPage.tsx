@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { readPredictionReferenceArchive, selectPredictionReferenceRecords, getPredictionSavedCoverage, mergePredictionAnalysisSections, buildPredictionReferenceArchiveText, type PredictionReferenceRecord } from "../lib/predictionReferenceArchive";
+import { readPredictionReferenceArchive, selectPredictionReferenceRecords, getPredictionSavedCoverage, mergePredictionAnalysisSections, buildPredictionReferenceArchiveText, parsePredictionReferenceCandidates, type PredictionReferenceRecord } from "../lib/predictionReferenceArchive";
 import {evaluateNumericReview, aggregateNumericReview, type NumericReview} from "../lib/numericReviewMetrics";
+import {parseNumericComparison} from "../lib/numericPrediction";
 import { buildReviewOfficialResultsFeed } from "../lib/reviewOfficialResults";
 import { attachOfficialReviewResults } from "../lib/officialResultPublication.mjs";
 import type { LocalPaperSaveEvidence } from "../lib/officialPredictionSaveTiming";
@@ -2035,6 +2036,35 @@ function hasReviewPrediction(record?: Pick<PredictionSlotRecord, "predictionText
   );
 }
 
+// Display-only reference comparisons: no change to formal performance, NC1 or stored originals.
+function getReferenceCardCounts(group:VenueReviewGroup, records:readonly PredictionReferenceRecord[], normalRaceNumbers:readonly number[]) {
+  const latest=new Map<number,PredictionReferenceRecord>();
+  for(const r of selectPredictionReferenceRecords(records,group.date,group.venue)){
+    const old=latest.get(r.raceNumber);
+    if(!old||Date.parse(r.savedAt)>=Date.parse(old.savedAt))latest.set(r.raceNumber,r);
+  }
+  const counts={main:{hit:0,total:0},alternate:{hit:0,total:0},numeric:{hit:0,total:0}};
+  const zeroSkip=new Set<number>();
+  for(const [n,r] of latest){
+    if(normalRaceNumbers.includes(n))continue;
+    const header=r.raw.normalize("NFKC").replace(/\r\n?/g,"\n").split("【出走表】")[0];
+    if(/^purchaseDecision:[ \t]*SKIP[ \t]*$/m.test(header)&&/^purchasePoints:[ \t]*0[ \t]*$/m.test(header)&&/^investmentYen:[ \t]*0[ \t]*$/m.test(header))zeroSkip.add(n);
+    const feedRace=group.races.find(race=>race.raceNumber===n)?.feedRace;
+    const result=feedRace?.result;
+    if(!result||result.status!=="confirmed"||result.reviewSettlementEligible!==true||isOfficialResultOnHold(feedRace)||hasUnverifiedReviewRefund(feedRace)||isReviewAllRefundRace(feedRace))continue;
+    if((result.officialResultSource??feedRace?.officialResultSource)!=="KEIRIN.JP"||String(result.sourceType??feedRace?.sourceType??"").toUpperCase()!=="OFFICIAL")continue;
+    const combo=result.payout3tan?.combination;
+    if(!combo||! /^[1-9]-[1-9]-[1-9]$/.test(combo)||new Set(combo.split("-")).size!==3||getResultOrder(undefined,feedRace)!==combo)continue;
+    const candidates=parsePredictionReferenceCandidates(r.raw);
+    const numeric=parseNumericComparison(r.raw);
+    const lists={main:candidates.main,alternate:candidates.alternate,numeric:!numeric.errors.length&&numeric.comparison?.status==="AVAILABLE"?numeric.comparison.top.map(t=>t.combination):[]};
+    for(const key of ["main","alternate","numeric"] as const){
+      if(lists[key].length){counts[key].total++;if(lists[key].includes(combo))counts[key].hit++;}
+    }
+  }
+  return {counts,zeroSkip};
+}
+
 function getReviewPredictionExportText(race: Pick<VenueReviewRace, "predictionText" | "predictionJson">) {
   if (race.predictionText.trim()) return race.predictionText;
   return race.predictionJson ? JSON.stringify(race.predictionJson, null, 2) : "";
@@ -3568,6 +3598,10 @@ export default function ReviewPage() {
             resultReadyCount > 0 || Boolean(fileGroup?.resultText.trim());
           const performance = group.performance;
           const numeric = aggregateNumericReview(group.races);
+          const reference=getReferenceCardCounts(group,referenceArchive.records,normalReadyRaces);
+          const allSkip=predictionReadyCount>0&&coverage.savedRaceNumbers.every(n=>normalReadyRaces.includes(n)?group.races.some(r=>r.raceNumber===n&&r.performance.classification.explicitSkip):reference.zeroSkip.has(n));
+          const showPaperMoney=performance.purchasedSettledRaceCount>0||allSkip;
+          const referenceLabel=(v:{hit:number;total:number})=>v.total?`参考 ${v.hit}/${v.total}R`:"";
           const stageLabel = getPredictionVenueStageLabel(group, group.date);
 
           return (
@@ -3650,19 +3684,20 @@ export default function ReviewPage() {
               </div>
 
               <div aria-label="会場別3方式成績" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 92px),1fr))",gap:"6px",minWidth:0}}>
-                <ReviewVenueMetric compact tone="purchase" label="買い目" value={performance.purchasedSettledRaceCount ? `${performance.purchaseHitCount}/${performance.purchasedSettledRaceCount}R` : "--"} sub={`実的中率 ${formatRate(performance.actualHitRate)}`} />
-                <ReviewVenueMetric compact tone="shadow" label="影目" value={performance.classifiedSettledRaceCount ? `${performance.shadowHitCount}R` : "--"} sub="影目のみHIT" />
-                <ReviewVenueMetric compact tone="numeric" label="数値予想" value={numeric.evaluated ? `${numeric.hit}/${numeric.evaluated}R` : "--"} sub={numeric.evaluated ? `一致率 ${formatRate(numeric.hitRate)}` : numeric.recorded ? "評価待ち・対象外" : "未記録"} />
+                <ReviewVenueMetric compact tone="purchase" label="買い目" value={performance.purchasedSettledRaceCount ? `${performance.purchaseHitCount}/${performance.purchasedSettledRaceCount}R` : allSkip ? "見送り" : "--"} sub={[performance.purchasedSettledRaceCount?`予想一致率 ${formatRate(performance.actualHitRate)}`:"",referenceLabel(reference.counts.main)].filter(Boolean).join(" / ")||"購入対象なし・未確定"} />
+                <ReviewVenueMetric compact tone="shadow" label="影目" value={performance.classifiedSettledRaceCount ? `${performance.shadowHitCount}R` : reference.counts.alternate.total ? "参考" : "--"} sub={["影目のみHIT",referenceLabel(reference.counts.alternate)].filter(Boolean).join(" / ")} />
+                <ReviewVenueMetric compact tone="numeric" label="数値予想" value={numeric.evaluated ? `${numeric.hit}/${numeric.evaluated}R` : "--"} sub={[numeric.evaluated ? `一致率 ${formatRate(numeric.hitRate)}` : numeric.recorded ? "評価待ち・対象外" : "正式未記録",referenceLabel(reference.counts.numeric)].filter(Boolean).join(" / ")} />
               </div>
               <div style={{fontSize:"10px",lineHeight:1.5,color:"#64748b",marginTop:"6px",overflowWrap:"anywhere"}}>
                 数値：結果待ち {numeric.pending}R ／ 未取得・対象外 {numeric.unavailable+numeric.excluded}R ／ 未記録 {numeric["not-recorded"]}R
               </div>
-              <div aria-label="会場別実収支" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 125px),1fr))",gap:"6px",marginTop:"10px",minWidth:0}}>
-                <ReviewVenueMetric compact label="実投資" value={performance.purchasedSettledRaceCount > 0 ? formatYen(performance.actualInvestment) : "--"} />
-                <ReviewVenueMetric compact label="実収入（払戻）" value={performance.purchasedSettledRaceCount > 0 ? formatYen(performance.actualPayout) : "--"} />
-                <ReviewVenueMetric compact label="実収支" value={performance.purchasedSettledRaceCount > 0 ? formatProfit(performance.actualProfit) : "--"} />
-                <ReviewVenueMetric compact label="実回収率" value={formatRate(performance.actualRoi)} />
+              <div aria-label="会場別予想収支" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 125px),1fr))",gap:"6px",marginTop:"10px",minWidth:0}}>
+                <ReviewVenueMetric compact label="予想投資" value={showPaperMoney ? formatYen(performance.actualInvestment) : "--"} />
+                <ReviewVenueMetric compact label="予想払戻" value={showPaperMoney ? formatYen(performance.actualPayout) : "--"} />
+                <ReviewVenueMetric compact label="予想収支" value={showPaperMoney ? formatProfit(performance.actualProfit) : "--"} />
+                <ReviewVenueMetric compact label="予想回収率" value={formatRate(performance.actualRoi)} />
               </div>
+              <div style={{fontSize:"10px",color:"#64748b",marginTop:"6px"}}>予想上の確定集計分（全見送りは0円）。実投票の証明ではありません。</div>
             </button>
           );
         })
