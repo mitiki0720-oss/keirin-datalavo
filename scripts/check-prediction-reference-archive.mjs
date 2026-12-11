@@ -65,3 +65,24 @@ test("finished feed without result-content exposure remains reference-only and d
  assert.equal(api.readPredictionReferenceArchive(storage)[0].raw,txt);
  assert.equal(storage.getItem(api.PREDICTION_SLOT_STORAGE_KEY),"formal-sentinel");assert.equal(storage.getItem(api.PREDICTION_RESULT_STORAGE_KEY),"result-sentinel");
 });
+
+test("review saved coverage deduplicates four reference races plus three ordinary races and keeps all raw versions",()=>{
+ const records=[1,1,2,3,4].map((raceNumber,i)=>({...record,date:target.date,raceNumber,raw:"TEST_REFERENCE_"+i,savedAt:"2099-01-01T03:1"+i+":00.000Z"}));
+ const others=[{...record,venue:"OTHER",raw:"OTHER_VENUE"},{...record,date:"2099-01-02",raw:"OTHER_DATE"}];
+ const selected=api.selectPredictionReferenceRecords([...records,...others],target.date,target.venue);
+ assert.equal(selected.length,5);
+ const coverage=api.getPredictionSavedCoverage([1,2,3,4,5,6,7],[5,6,7],selected);
+ assert.deepEqual(coverage.savedRaceNumbers,[1,2,3,4,5,6,7]);
+ assert.deepEqual(coverage.normalRaceNumbers,[5,6,7]);assert.deepEqual(coverage.referenceOnlyRaceNumbers,[1,2,3,4]);
+ assert.deepEqual(coverage.missingRaceNumbers,[]);
+ const overlap=api.getPredictionSavedCoverage([1,2,3,4,5,6,7],[4,5,6,7],selected);
+ assert.equal(overlap.savedRaceNumbers.length,7);assert.deepEqual(overlap.referenceOnlyRaceNumbers,[1,2,3]);
+ const txt=api.buildPredictionReferenceArchiveText([...records,...others],target.date,target.venue);
+ assert.match(txt,/^REFERENCE_ARCHIVE_ONLY/);assert.equal([...txt.matchAll(/^REFERENCE_RECORD_BEGIN /gm)].length,5);
+ for(const r of records)assert.ok(txt.includes(r.raw));
+ assert.doesNotMatch(txt,/OTHER_VENUE|OTHER_DATE/);
+});
+test("review reference archive missing, overlapping, reference-only targets are not counted as normal",()=>{
+ const coverage=api.getPredictionSavedCoverage([1,2,3,4],[1,1],[{...record,raceNumber:1},{...record,raceNumber:3},{...record,raceNumber:5}]);
+ assert.deepEqual(coverage.targetRaceNumbers,[1,2,3,4,5]);assert.deepEqual(coverage.savedRaceNumbers,[1,3,5]);assert.deepEqual(coverage.normalRaceNumbers,[1]);assert.deepEqual(coverage.referenceOnlyRaceNumbers,[3,5]);assert.deepEqual(coverage.missingRaceNumbers,[2,4]);
+});
