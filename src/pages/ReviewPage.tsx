@@ -3,7 +3,7 @@ import { readPredictionReferenceArchive, selectPredictionReferenceRecords, getPr
 import {evaluateNumericReview, aggregateNumericReview, type NumericReview} from "../lib/numericReviewMetrics";
 import {parseNumericComparison} from "../lib/numericPrediction";
 import { buildReviewOfficialResultsFeed } from "../lib/reviewOfficialResults";
-import { attachOfficialReviewResults } from "../lib/officialResultPublication.mjs";
+import { attachOfficialReviewResults, attachReviewConflictMaterial } from "../lib/officialResultPublication.mjs";
 import type { LocalPaperSaveEvidence } from "../lib/officialPredictionSaveTiming";
 import { resolvePhysicalBank } from "../lib/physicalBankMaster";
 import { attachOfficialConflictHolds, isOfficialResultOnHold, withOfficialResultHold, conflictSummary, OFFICIAL_CONFLICT_HOLD_LABEL } from "../lib/officialResultConflict.mjs";
@@ -216,7 +216,11 @@ type PredictionFinalTrifectaFavorite = {
   capturedAt?: string;
 };
 
+type ReviewConflictObservation = PredictionRaceItem & { officialUpdatedAt?: string; rawPayouts?: Record<string,Array<{combination?:string;payoutYen?:number|null;payoutDisplay?:string;popularity?:number|null}>> };
+type ReviewConflictMaterial = {conflictId:string;changedFields:string[];firstDetectedAt:string;lastObservedAt:string;evidenceSha256:string;previous:ReviewConflictObservation;candidate:ReviewConflictObservation};
+
 type PredictionRaceItem = {
+  reviewConflictMaterial?: ReviewConflictMaterial;
   officialResultConflict?: OfficialResultConflictSummary;
   raceNo: number;
   reviewRefundEvidence?: ReviewRefundEvidence;
@@ -400,7 +404,7 @@ async function fetchReviewTodayFeed(cacheMode: RequestCache = "no-cache") {
     const official = await fetch(`${REVIEW_CURRENT_OFFICIAL_RESULTS_URL}${suffix}`, { cache: cacheMode, signal: AbortSignal.timeout(8_000) });
     if (official.ok) {
       const snapshot = await official.json();
-      return attachOfficialConflictHolds(attachReviewOfficialRefundEvidence(attachOfficialReviewResults(feed, snapshot), snapshot), snapshot);
+      return attachReviewConflictMaterial(attachOfficialConflictHolds(attachReviewOfficialRefundEvidence(attachOfficialReviewResults(feed, snapshot), snapshot), snapshot), snapshot);
     }
   } catch { /* Unverified refund claims stay on hold; normal results remain available. */ }
   return feed;
@@ -415,7 +419,7 @@ async function fetchReviewOfficialResults(date: string): Promise<PredictionToday
   const feed = attachReviewOfficialRefundEvidence(buildReviewOfficialResultsFeed(payload, date), payload);
   try {
     const registryResponse = await fetch(REVIEW_CURRENT_OFFICIAL_RESULTS_URL, { cache: "no-store", signal: AbortSignal.timeout(8_000) });
-    if (registryResponse.ok) return attachOfficialConflictHolds(feed, await registryResponse.json());
+    if (registryResponse.ok) { const registry=await registryResponse.json(); return attachReviewConflictMaterial(attachOfficialConflictHolds(feed,registry),registry); }
   } catch { /* Existing cached holds remain fail-closed when registry retrieval is unavailable. */ }
   return feed;
 }
@@ -1798,6 +1802,15 @@ function isResultReviewReady(race?: VenueReviewRace, fallbackText = ""): boolean
   return isResultTextReady(fallbackText);
 }
 
+function getReviewConflictMaterial(race?:PredictionRaceItem) {
+  const material=race?.reviewConflictMaterial;
+  return isOfficialResultOnHold(race)&&material&&material.conflictId===race?.officialResultConflict?.conflictId?material:undefined;
+}
+
+export function isReviewResultMaterialReady(race?:VenueReviewRace,fallbackText="") {
+  return Boolean(getReviewConflictMaterial(race?.feedRace))||isResultReviewReady(race,fallbackText);
+}
+
 function getReviewResultStatusLabel(feedRace?: PredictionRaceItem) {
   if (isOfficialResultOnHold(feedRace)) return OFFICIAL_CONFLICT_HOLD_LABEL;
   if (isReviewAllRefundRace(feedRace)) return REVIEW_ALL_REFUND_STATUS_LABEL;
@@ -2338,7 +2351,7 @@ export function buildResultCopy(
     `対象日: ${group.date || "未取得"}`,
     `対象会場: ${group.venue || "未取得"}`,
     `対象R: ${targetRaceLabel}`,
-    `結果資料収録R: ${resultRaces.filter(race=>isResultReviewReady(race)).length}/${resultRaces.length}（精算適格とは別）`,
+    `結果資料収録R: ${resultRaces.filter(race=>isReviewResultMaterialReady(race)).length}/${resultRaces.length}（精算適格とは別）`,
     ...group.races.filter(race => isOfficialResultOnHold(race.feedRace))
       .map(race => `保留R: ${race.raceNumber}R ${OFFICIAL_CONFLICT_HOLD_LABEL}（精算・的中判定対象外）`),
     "用途: summary作成用",
@@ -2348,6 +2361,28 @@ export function buildResultCopy(
   ];
 
   resultRaces.forEach((race) => {
+    const conflict=getReviewConflictMaterial(race.feedRace);
+    if(conflict){
+      lines.push("====================",`【${race.raceNumber}R】`,"【結果判定】",`日付: ${race.date}`,`会場: ${race.venue}`,`R: ${race.raceNumber}R`,
+        "結果確定ステータス: 公式結果資料あり／公式差分・精算保留","最終判定: 精算・的中判定保留","3連単照合キー: 判定保留","投資・払戻・収支・回収率: 未判定",
+        "【公式結果の変更証拠】",`conflictId: ${conflict.conflictId}`,`変更項目: ${conflict.changedFields.join(", ")}`,`初回検知: ${conflict.firstDetectedAt}`,`最終観測: ${conflict.lastObservedAt}`,`evidenceSha256: ${conflict.evidenceSha256}`,
+        "下記は公式取得値の更新候補と旧版。正式採用未承認・精算対象外。");
+      const appendObservation=(label:string,observation:ReviewConflictObservation)=>{
+        lines.push(label,`公式更新時刻: ${observation.officialUpdatedAt||"未取得"}`,"【実際の結果】",
+          `決まり手: ${observation.result?.kimarite||"未取得"}`,`2着決まり手: ${observation.result?.secondKimarite||"未取得"}`,
+          `S/H/B: ${observation.result?.sLeaderCarNo||"未取得"}/${observation.result?.hLeaderCarNo||"未取得"}/${observation.result?.bLeaderCarNo||"未取得"}`,
+          "【全着順】",...buildReviewFullResultLines(observation),"【払戻】",...buildReviewPayoutLines(observation));
+        for(const [key,rows] of Object.entries(observation.rawPayouts??{})){
+          lines.push("公式払戻原文("+key+"): "+rows.map(row=>[row.combination||"組なし",row.payoutDisplay??row.payoutYen??"未取得",row.popularity==null?"人気未取得":row.popularity+"人気"].join(" / ")).join(" ; "));
+        }
+        lines.push("【天気・風 / WEATHER ACTUAL】",...buildReviewWeatherLines(observation,undefined,observation.result?.weatherActual),
+          "【source】","source名: KEIRIN.JP",`source取得日時: ${observation.result?.sourceFetchedAt||"未取得"}`,"source種別: official","精算適格: false");
+      };
+      appendObservation("■最新公式取得候補（採用保留）",conflict.candidate);
+      appendObservation("■以前の公式取得値（履歴）",conflict.previous);
+      lines.push("====================","");
+      return;
+    }
     if(!isResultReviewReady(race)) {
       lines.push("====================",`【${race.raceNumber}R】`,"【結果判定】",`日付: ${race.date}`,`会場: ${race.venue}`,`R: ${race.raceNumber}R`,
         "結果確定ステータス: "+getReviewResultStatusLabel(race.feedRace),"最終判定: 結果未取得／精算保留","3連単照合キー: 未取得","投資・払戻・収支・回収率: 未判定",
@@ -3154,7 +3189,7 @@ export default function ReviewPage() {
         predictionMissingRaceNumbers.push(raceNumber);
       }
 
-      if (isResultReviewReady(race, resultSectionMap.get(raceNumber))) {
+      if (isReviewResultMaterialReady(race, resultSectionMap.get(raceNumber))) {
         resultReadyCount += 1;
         resultRaceNumbers.push(raceNumber);
       } else {
@@ -3205,7 +3240,7 @@ export default function ReviewPage() {
       const purple=(label:string)=>({label,color:"#6b4bb7",background:"rgba(123,91,227,0.11)",border:"rgba(123,91,227,0.28)"});
       const green=(label:string)=>({label,color:"#166b4f",background:"rgba(38,153,106,0.11)",border:"rgba(38,153,106,0.3)"});
       const red=(label:string)=>({label,color:"#a24646",background:"rgba(194,82,82,0.09)",border:"rgba(194,82,82,0.24)"});
-      const presentation=isOfficialResultOnHold(race?.feedRace)?neutral(OFFICIAL_CONFLICT_HOLD_LABEL)
+      const presentation=isOfficialResultOnHold(race?.feedRace)?neutral(getReviewConflictMaterial(race?.feedRace)?"結果資料あり・精算保留":OFFICIAL_CONFLICT_HOLD_LABEL)
         : isReviewAllRefundRace(race?.feedRace)&&race?neutral(getReviewRefundLabel(race.performance))
         : hasUnverifiedReviewRefund(race?.feedRace)?neutral("返還情報未照合・精算保留")
         : !saved?neutral("予想未保存")
@@ -3264,7 +3299,7 @@ export default function ReviewPage() {
 
   const workbenchResultReadyCount = useMemo(
     () => venueGroups.reduce(
-      (total, group) => total + group.races.filter((race) => isResultReviewReady(race)).length,
+      (total, group) => total + group.races.filter((race) => isReviewResultMaterialReady(race)).length,
       0,
     ),
     [venueGroups],
@@ -3643,7 +3678,7 @@ export default function ReviewPage() {
           const coverage=getPredictionSavedCoverage(group.races.map(race=>race.raceNumber),normalReadyRaces,selectPredictionReferenceRecords(referenceArchive.records,group.date,group.venue));
           const predictionReadyCount=coverage.savedRaceNumbers.length;
           const resultReadyCount = group.races.filter((race) =>
-            isResultReviewReady(race, resultSectionMap.get(race.raceNumber)),
+            isReviewResultMaterialReady(race, resultSectionMap.get(race.raceNumber)),
           ).length;
           const predictionReady =
             predictionReadyCount > 0 || Boolean(fileGroup?.predictionText.trim());
