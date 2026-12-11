@@ -4,6 +4,7 @@ import { numericFromMaterial, numericMemoLines, parseNumericComparison, matchNum
 import { buildLocalPaperPlanSidecar, downloadLocalPaperPlanSidecar } from "../lib/localPaperPlanSidecar";
 import { buildPhysicalBankLines, resolvePhysicalBank, type BankWeatherApplicability } from "../lib/physicalBankMaster";
 import { makePredictionArchive, isNonformalV12Text, type PredictionArchiveKind } from "../lib/predictionArchiveRouting";
+import { appendPredictionReferenceArchive, readPredictionReferenceArchive, parsePredictionReferenceCandidates } from "../lib/predictionReferenceArchive";
 import { resolveOfficialSaveTiming, verifyPredictionRoster, verifyLocalPlanMetadata, verifyLocalPlanOdds, commitOfficialPaperPlan, type LocalPaperSaveEvidence, type OfficialTimingFeed } from "../lib/officialPredictionSaveTiming";
 import { isOfficialResultOnHold } from "../lib/officialResultConflict.mjs";
 import { useRef } from "react";
@@ -4450,7 +4451,7 @@ export const PAST_ANALYSIS_REFERENCE_TEXT = [
   "発走予定・締切は確認できるKドリームス掲載値を優先し、KEIRIN.JP掲載値は別記。取得不能なら未確認とし、推測や固定分数で補わない。実発走と現在JST（回答直前も確認）を別記。analysisTimeClass: PRE_START / POST_START_REFERENCE / RESULT_KNOWN / TIME_UNKNOWN。締切後（発走前を含む）・発走後・結果確定後・時点不明でも分析は継続するが、正式事前予想にしない。締切後未発走と確認できる場合はPRE_STARTのまま正式HOLD・REFERENCE_ONLY（時点を偽らない）。発走後はPOST_START_REFERENCE、結果確定後・既知はRESULT_KNOWN。事後は対象Rの締切前・発走前と確認可能な保存資料および対象日より前の適格DB観測だけを使用し、結果・払戻・確定オッズ・事後気象・更新個票を取得／参照しない。既に結果を知っている場合はその旨を明示し、独立した事前予想とは主張しない。取得時刻・実際の作成時刻・購入確定時刻・独立時点証拠は分離し、時刻を捏造しない。",
   "analysisStatus: COMPLETE / PARTIAL / INSUFFICIENT / CANCELLED、analysisGrade: A/B/C/未確定、evaluationEligibility: PRE_ELIGIBLE / REFERENCE_ONLY / EXCLUDED / UNVERIFIEDを分析時点・情報品質・購入予定と独立判定。互換ヘッダーのCと実質評価を区別。PRE_ELIGIBLEは既存品質・時点ゲートに適合する場合のみ。",
   "現行Web互換：A/BUYは3連単8〜10点、B/VALUE_BUYは10〜14点、C/SKIPは購入0点。購入予定と実投票を区別。investmentYen=purchasePoints×100、candidateCountは購入候補＋影候補の重複なし実数。18点固定購入・候補水増し・欠場車番・重複・無条件増点・原則2車単の新規購入は禁止。",
-  "Cでも本線・対抗・着順別評価を行い、根拠のある参考候補は第09章の「■参考分析（購入・正式成績対象外）」に文章で分離。参考候補は固定点数未決定、4列券面行にせずpurchasePoints・investmentYen・candidateCount・shadowPoints・正式成績に含めない。通常の事前C/SKIPのみ適格な影候補を保存可。オッズ不足で採算根拠が足りない場合はC/SKIP・0点、参考候補は本文のみ。DB取得失敗・発走後・時点不明・結果既知等の現行Web正式HOLDはC/SKIP・0点、両券面欄なし、candidateCount: 0、predictionStatus: HOLDとreasonCodesを保持。DB_ACCESS: HOLD_DB_ACCESSを隠さない。締切後・発走後で結果未参照かつ適格な事前資料が十分な場合のみ「■参考分析（購入・正式成績対象外）」に本線候補・別展開候補を文章で記載し、正式な買い目・影目の欄は「なし」とする。結果既知は新規参考組番も生成せず分析担当へ引き継ぐ。資料不足でも確認済みの展開・着順別分析を継続し、具体的候補を裏付けられない場合は未取得／判定不能と明記する。重大な出走者矛盾・中止では参考組番を生成しない。公式中止/不成立はCANCELLED・EXCLUDED、通常予想・着順・当否・損失対象外。参考分析で既存正式原本を上書きしない。同じRを上書きする場合は参考原文を別TXTに保管。",
+  "Cでも本線・対抗・着順別評価を行い、根拠のある参考候補は第09章の「■参考分析（購入・正式成績対象外）」に文章で分離。参考候補は固定点数未決定、4列券面行にせずpurchasePoints・investmentYen・candidateCount・shadowPoints・正式成績に含めない。通常の事前C/SKIPのみ適格な影候補を保存可。オッズ不足で採算根拠が足りない場合はC/SKIP・0点、参考候補は本文のみ。DB取得失敗・発走後・時点不明・結果既知等の現行Web正式HOLDはC/SKIP・0点、両券面欄なし、candidateCount: 0、predictionStatus: HOLDとreasonCodesを保持。DB_ACCESS: HOLD_DB_ACCESSを隠さない。締切後・発走後で結果未参照かつ適格な事前資料が十分な場合は「■参考分析（購入・正式成績対象外）」を【展開】内に設け、参考本線候補: と 参考別展開候補: の2行に順序付き3車組を読点区切りで明示し根拠を文章で記録する。正式な買い目・影目の欄は「なし」とし、2行は非購入・正式成績外の参考表示専用。根拠不足は判定不能、結果既知では新規参考組番も生成しない。結果既知は新規参考組番も生成せず分析担当へ引き継ぐ。資料不足でも確認済みの展開・着順別分析を継続し、具体的候補を裏付けられない場合は未取得／判定不能と明記する。重大な出走者矛盾・中止では参考組番を生成しない。公式中止/不成立はCANCELLED・EXCLUDED、通常予想・着順・当否・損失対象外。参考分析で既存正式原本を上書きしない。Webの判定・保存で参考保管欄へ原文を別保存。TXTは手動出力のみ。",
   "",
   "■ 4. 出力・Web保存互換【厳守】",
   "対象Rを省略せず、1R＝独立したtextコードブロック1個、番号昇順。固定単Rヘッダー、7キー（date/venue/race/raceSelectGrade/purchaseDecision/purchasePoints/investmentYen）、6見出し（【出走表】【並び】【展開】【買い目】【影目】【設計メモ】）を規定順に各1回。COPY RANGEの実対象集合に一致させる。両券面欄には規定の4列形式（各01から連番）または「なし」単独のみ記載。正式見出し以外の行頭を「買い目」「影目」「影買い目」（【付きも含む）にせず、購入候補・影候補等を使う。固定キー再掲・他Rヘッダー・全R集計表・追加の独立【…】見出し・本文内コードフェンス禁止。小見出しは■。",
@@ -4458,7 +4459,7 @@ export const PAST_ANALYSIS_REFERENCE_TEXT = [
   "projectRuleVersion: v1.3",
   "DB_ID: 1n4iw7orNxBa9kZd-O4NzCw8U4tPkzjFj4HJNhT3hQis",
   "第17章・P23～P26: N素材の予約キーだけを設計メモに原文転記し、再計算・確率丸め・購入判断への混入は禁止。MATERIAL_MATCHED、validated、保存時刻・独立封印をGPTが宣言しない。原文とWeb保存証拠は別管理。分析v1.4／DB121～124は参考比較・原文保管のための区画で、SOURCE_ONLYや未採用情報を本番根拠にしない。",
-  "WEB改善 STEP1の参考はanalysisTimeClass: PRE_START（締切後未発走と確認済み）/ POST_START_REFERENCE / RESULT_KNOWN / TIME_UNKNOWNの該当値、evaluationEligibility: REFERENCE_ONLY、predictionStatus: HOLD、purchaseFinalizedAt: null、candidateCount: 0、購入・影欄なし。元の事前原本を上書きせず、必要な場合のみ専用ボタンから別TXTに保管する。",
+  "WEB改善 STEP1の参考はanalysisTimeClass: PRE_START（締切後未発走と確認済み）/ POST_START_REFERENCE / RESULT_KNOWN / TIME_UNKNOWNの該当値、evaluationEligibility: REFERENCE_ONLY、predictionStatus: HOLD、purchaseFinalizedAt: null、candidateCount: 0、購入・影欄なし。元の事前原本を上書きせず、Webの判定・保存で別の参考保管欄へ保存する。TXTは手動出力のみ。",
   "保存互換追加QA：weatherApplicability、oddsQuality、DB_ACCESS、analysisStatus、analysisTimeClass、evaluationEligibility、analysisGrade、predictionStatus、candidateCount、reasonCodesは設計メモに各1回。展開では日本語で説明し固定キーを再掲しない。出走表は車番 | 選手名 | 登録番号から始まる必須30列のヘッダーと全車の行を1表にまとめ、年間・同走路・当所等の補足は必ず別の■小見出し以下に分離する。",
   "PRE_ELIGIBLEは独立封印済みという意味ではなく、既存品質・発走前条件を満たす予定原本の申告。独立封印・実投票の未確認だけを理由にUNVERIFIEDへ変更しない。ただし実際に適格性が確認できない場合はUNVERIFIED等を正直に記録し、正式HOLDはC/SKIP・0点・両券面なし。未確認のままPRE_ELIGIBLEへ昇格させない。",
   "INDEX: RESEARCH_ONLY_NOT_USED",
@@ -9679,7 +9680,7 @@ buildKeirinPredictionOutputFormatContract({
 "- 分析状態・実質評価A/B/C/未確定・時点・情報品質・正式集計適格性を先に整理し、現行Web互換のraceSelectGradeとpurchaseDecisionを別に判定する",
 "- A/HITは8〜10点。2〜3分戦だけでAとせず、頭2人以内、主要1/2着枝、3着接続、追走不安、事前オッズ、購入採算を検査する",
 "- B/VALUEは10〜12点中心。異なる展開と3着への接続を説明できる強い根拠がある場合のみ14点",
-"- C/SKIPは購入0点でも本線・対抗・着順別評価を行う。締切後・発走後の結果未参照Rのみ、適格な事前資料に根拠があれば本文の■参考分析に記載。結果既知では新規参考組番なし。券面行・候補数・正式成績に含めない。通常の事前C/SKIPだけ適格な影候補を保持可。正式HOLDは両券面なし",
+"- C/SKIPは購入0点でも本線・対抗・着順別評価を行う。締切後・発走後の結果未参照Rのみ、適格な事前資料に根拠があれば【展開】の■参考分析（購入・正式成績対象外）内の参考本線候補: と参考別展開候補: の2行に順序付き3車組を読点区切りで明示し、根拠を記載。結果既知では新規参考組番なし。券面行・候補数・正式成績に含めない。通常の事前C/SKIPだけ適格な影候補を保持可。正式HOLDは両券面なし",
 "- 通常予想が成立する場合は既存の候補枠と購入/影候補の分離を維持する。candidateCountは実際の券面候補数、18未満は理由を記録し、水増しは禁止。本文の参考候補は含めない",
 "- 主要1着-2着の枝ごとに本線3番手、別線自力・別線番手の3着、単騎・追込、番手差しと先行残り、同じ3車の順序入替、別線頭＋本線の自然順を確認する",
 "- VALUE-1〜5は有効な定義・版と根拠を確認できる場合のみ適用する。確認不能な条件・昇格を創作しない",
@@ -9777,6 +9778,7 @@ export function PredictionPage() {
   const [selectedRaceNo, setSelectedRaceNo] = useState<number>(1);
   const [predictionMemo, setPredictionMemo] = useState(DEFAULT_PREDICTION_MEMO);
   const [predictionSlotDraft, setPredictionSlotDraft] = useState("");
+  const [referenceArchiveRevision, setReferenceArchiveRevision] = useState(0);
   const [predictionSlotStatus, setPredictionSlotStatus] = useState("");
   const draftOperationalDateRef = useRef(getJstOperationalDate());
   const draftStateRef = useRef({ raceKey: "", text: "", savedText: "" });
@@ -10571,10 +10573,16 @@ const resolvedPredictionSourceText = useMemo(
     [resolvedPredictionSourceText]
   );
 
+  const referenceArchive = useMemo(() => {
+    try {
+      return {records:readPredictionReferenceArchive(window.localStorage).filter(r=>r.raceKey===selectedPredictionSlotRaceKey),error:false};
+    } catch { return {records:[],error:true}; }
+  }, [selectedPredictionSlotRaceKey, referenceArchiveRevision]);
+  const currentReferenceSaved = referenceArchive.records.some(r=>r.raw===predictionSlotDraft);
   draftStateRef.current = {
     raceKey: selectedPredictionSlotRaceKey,
     text: predictionSlotDraft,
-    savedText: selectedPredictionSlotLookup.record?.predictionText ?? "",
+    savedText: currentReferenceSaved ? predictionSlotDraft : selectedPredictionSlotLookup.record?.predictionText ?? "",
   };
 
   useEffect(() => {
@@ -11080,7 +11088,7 @@ selectedWeatherFallbackText
       ? "素材生成済み"
       : "素材補完中";
 
-  const predictionSlotSaveStateLabel = selectedSavedPredictionSlot ? "保存済み" : "未保存";
+  const predictionSlotSaveStateLabel = selectedSavedPredictionSlot ? "正式保存済み" : referenceArchive.records.length ? "参考・未検証原本保存済み（正式成績外）" : "未保存";
 
   const hasMatchingMaterialVenue = Boolean(predictionFeed?.date === TODAY && selectedVenue
     && selectedPredictionMaterialVenue
@@ -11265,9 +11273,14 @@ selectedWeatherFallbackText
         const numericFacts=(value:NumericComparison)=>value.status==="AVAILABLE"?JSON.stringify(value.input.map(r=>[r.carNo,r.registrationNo,r.score])):"";
         const matchedNumeric=freshNumeric?.status==="AVAILABLE"?freshNumeric:
           selectedMatch?.status==="AVAILABLE"&&expectedNumeric.status==="AVAILABLE"&&numericFacts(selectedMatch)===numericFacts(expectedNumeric)?selectedMatch:freshNumeric;
-        return commitOfficialPaperPlan({raw,target,timing,guard:{storageReadable,existingOriginal,exactOriginal},rosterMatched,metadataMatched,oddsMatched,
+        const plan=commitOfficialPaperPlan({raw,target,timing,guard:{storageReadable,existingOriginal,exactOriginal},rosterMatched,metadataMatched,oddsMatched,
           getWriteClock:()=>({savedAt:new Date().toISOString(),operationalDate:getJstOperationalDate()}),
           write:(savedAt,saveEvidence)=>saveValidatedPredictionSlot(window.localStorage,{...target,raceKey,raceId:currentRaceId,predictionText:raw,savedAt,saveEvidence},matchedNumeric)});
+        if(plan.action==="archive") {
+          const archiveStatus=appendPredictionReferenceArchive(window.localStorage,{...target,raceKey,raw,kind:plan.kind,savedAt:new Date().toISOString(),reasons:plan.reasons});
+          return {...plan,archiveStatus};
+        }
+        return plan;
       });
       if (outcome.action === "write-result") {
         setSavedPredictionSlots(loadStoredPredictionSlots());
@@ -11277,8 +11290,14 @@ selectedWeatherFallbackText
           setPredictionSlotStatus("事前予定原本を保存しました（紙上評価用・実投票／独立封印ではありません）");
         } else setPredictionSlotStatus("正式保存未完了："+outcome.result.status+"。貼付原文は保持しています");
       } else if (outcome.action === "archive") {
-        // The primary save button must never initiate a file download. Keep the draft and explicit manual export separate.
-        setPredictionSlotStatus("正式保存していません："+outcome.reasons.join(" / ")+"。貼付原文は保持しています。必要な場合のみ「貼付原文TXT（未検証）」で出力してください");
+        // Archive-only writes never touch the formal slots, results or automatic downloads.
+        setReferenceArchiveRevision(v=>v+1);
+        if(outcome.archiveStatus==="saved"||outcome.archiveStatus==="unchanged") {
+          if(draftStateRef.current.raceKey===raceKey&&draftStateRef.current.text===raw)discardPredictionDraftBackup();
+          setPredictionSlotStatus("参考・未検証原本をWeb内に"+(outcome.archiveStatus==="saved"?"保存しました":"保持しています")+"（正式成績対象外）："+outcome.reasons.join(" / "));
+        } else {
+          setPredictionSlotStatus("参考保存に失敗しました。正式保存していません："+outcome.reasons.join(" / ")+"。貼付原文は保持しています");
+        }
       } else if (outcome.action === "unchanged") {
         setPredictionSlotStatus("同一原本を保持しています。変更していません");
       } else {
@@ -11811,7 +11830,7 @@ selectedWeatherFallbackText
                   <div>
                     <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.18em", color: "#8c63c7", marginBottom: "10px" }}>GPT PREDICTION</div>
                     <div style={{ fontSize: "28px", fontWeight: 900, color: "#081224", marginBottom: "8px", lineHeight: 1.15 }}>GPT予想貼り付け欄</div>
-                    <div style={{ fontSize: "13px", color: "#526072", lineHeight: 1.9 }}>GPTの単R原文を貼り付けます。正式保存の適格性を検証し、保存できない場合は理由を表示して原文を保持します。TXT出力は専用ボタンを押した場合のみ。未保存原文は正式券面・集計に使用しません。</div>
+                    <div style={{ fontSize: "13px", color: "#526072", lineHeight: 1.9 }}>GPTの単R原文を貼り付けます。正式適格な原本は正式保存、締切後・発走後・未検証等は別の参考保管欄へ保存します。不適合な形式は理由を表示して原文を保持します。TXT出力は専用ボタンのみ。参考原本は正式券面・集計に使用しません。</div>
                   </div>
                   {predictionSlotStatus || selectedPredictionSaveBlocked ? <span role="status" style={{ minWidth: 0, overflowWrap: "anywhere", padding: "6px 10px", fontSize: "12px", fontWeight: 900, color: "#7a67b8" }}>{selectedPredictionSaveBlocked ? "保存不整合：このRは集計・出力から除外しています" : predictionSlotStatus}</span> : null}
                 </div>
@@ -11874,13 +11893,15 @@ selectedWeatherFallbackText
                     const parsed = parseKeirinCanonicalPredictionBlock(text);
                     const numeric = parseNumericComparison(text);
                     const value = isSaved ? saved?.predictionJson?.numericComparison : numeric.comparison;
+                    const reference = parsed.isValid ? parsePredictionReferenceCandidates(text) : {main:[],alternate:[]};
+                    const isReference = !isSaved && isNonformalV12Text(text);
                     const groups = [
-                      {label:"買い目",color:"#166534",bg:"#f0fdf4",border:"#bbf7d0",rows:parsed.isValid?parsed.purchaseTickets.map(t=>({combination:t.combination,detail:t.betType==="2車単"?"2車単":""})):[],empty:parsed.isValid?"なし":"未入力・形式未確認"},
-                      {label:"影目",color:"#6d28d9",bg:"#faf5ff",border:"#e9d5ff",rows:parsed.isValid?parsed.shadowTickets.map(t=>({combination:t.combination,detail:t.betType==="2車単"?"2車単":""})):[],empty:parsed.isValid?"なし":"未入力・形式未確認"},
+                      {label:isReference?"参考本線（非購入）":"買い目",color:"#166534",bg:"#f0fdf4",border:"#bbf7d0",rows:parsed.isValid?(isReference&&reference.main.length?reference.main.map(combination=>({combination,detail:"参考"})):parsed.purchaseTickets.map(t=>({combination:t.combination,detail:isReference?"原文・未検証":t.betType==="2車単"?"2車単":""}))):[],empty:parsed.isValid?(isReference?"参考組番未記載・判定不能":"なし"):"未入力・形式未確認"},
+                      {label:isReference?"参考別展開（非購入）":"影目",color:"#6d28d9",bg:"#faf5ff",border:"#e9d5ff",rows:parsed.isValid?(isReference&&reference.alternate.length?reference.alternate.map(combination=>({combination,detail:"参考"})):parsed.shadowTickets.map(t=>({combination:t.combination,detail:isReference?"原文・未検証":t.betType==="2車単"?"2車単":""}))):[],empty:parsed.isValid?(isReference?"参考組番未記載・判定不能":"なし"):"未入力・形式未確認"},
                       {label:"数値比較",color:"#234b83",bg:"#f3f8ff",border:"#bfd8fa",rows:value?.status==="AVAILABLE"&&!numeric.errors.length?value.top.map(t=>({combination:t.combination,detail:(t.probability*100).toFixed(3)+"%"})):[],empty:numeric.errors.length?"形式エラー":value?.status==="UNAVAILABLE"?"未取得・対象外":"未入力"},
                     ];
                     return <div aria-label="3方式の予想プレビュー" style={{minWidth:0,display:"grid",gap:"6px"}}>
-                      <div style={{fontSize:"11px",color:"#64748b"}}>{isSaved?"保存済み原文":"プレビュー・未保存"} ／ 影目・数値比較は非購入。参考TXTは正式集計外。</div>
+                      <div style={{fontSize:"11px",color:"#64748b"}}>{isSaved?"保存済み原文":currentReferenceSaved?"参考保存済み・正式成績外":"プレビュー・未保存"} ／ 影目・数値比較・参考候補は非購入。参考原本は正式集計外。</div>
                       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 180px),1fr))",gap:"8px",minWidth:0}}>
                         {groups.map(group=><div key={group.label} style={{minWidth:0,borderRadius:"14px",border:"1px solid "+group.border,background:group.bg,color:group.color,padding:"9px 10px"}}>
                           <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:"4px",fontSize:"12px",fontWeight:800}}><span>{group.label}</span><span>{group.rows.length}組</span></div>
@@ -11932,6 +11953,11 @@ selectedWeatherFallbackText
                       このRの予想をクリア
                     </button>
                   </div>
+                  {referenceArchive.error && <div role="status">参考保管欄を読み取れません。既存原本は変更していません。</div>}
+                  {referenceArchive.records.length > 0 && <div aria-label="参考保存原本" style={{border:"1px solid #e7def3",borderRadius:"20px",padding:"12px",overflowWrap:"anywhere"}}>
+                    <strong>参考・未検証の保存原本（正式成績外） {referenceArchive.records.length}件</strong>
+                    {[...referenceArchive.records].reverse().map((record,i)=><details key={record.savedAt+"-"+i} style={{marginTop:"8px"}}><summary>{formatPredictionSlotSavedAt(record.savedAt)} ／ {record.kind} ／ {record.reasons.join(" / ")}</summary><pre style={{whiteSpace:"pre-wrap",fontSize:"11px",maxHeight:"360px",overflow:"auto"}}>{record.raw}</pre><button type="button" onClick={()=>{try{downloadPredictionArchive(record.raw,record,record.kind);}catch{setPredictionSlotStatus("参考原本のTXT出力に失敗しました");}}}>参考原本TXT（手動）</button></details>)}
+                  </div>}
                   {selectedSavedPredictionSlot && <div style={{ borderRadius: "20px", border: "1px solid #ece4f6", background: "rgba(255,255,255,0.90)", padding: "14px 16px" }}>
                     <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.14em", color: "#7b8a9d", marginBottom: "8px" }}>保存済みプレビュー</div>
                     <div style={{ whiteSpace: "pre-wrap", fontSize: "12px", lineHeight: 1.9, color: "#526072", maxHeight: "220px", overflow: "auto" }}>{selectedSavedPredictionSlot?.predictionText || "このレースの保存済み予想はまだありません。"}</div>
