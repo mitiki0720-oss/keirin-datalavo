@@ -31,14 +31,16 @@ test("venue cards use group-specific metrics and separate three modes",()=>{
  assert.match(block,/numeric\["not-recorded"\]/);
  assert.doesNotMatch(block,/todaySummary\.numeric/);
 });
-test("financial cards display all four existing real values independently",()=>{
- const start=source.indexOf('aria-label="会場別実収支"');
+test("financial cards display all four paper values independently and distinguish actual purchases",()=>{
+ const start=source.indexOf('aria-label="会場別予想収支"');
  const block=source.slice(start,source.indexOf("</button>",start));
- assert.match(block,/label="実投資".*formatYen\(performance\.actualInvestment\)/);
- assert.match(block,/label="実収入（払戻）".*formatYen\(performance\.actualPayout\)/);
- assert.match(block,/label="実収支".*formatProfit\(performance\.actualProfit\)/);
- assert.match(block,/label="実回収率".*formatRate\(performance\.actualRoi\)/);
+ assert.match(block,/label="予想投資".*formatYen\(performance\.actualInvestment\)/);
+ assert.match(block,/label="予想払戻".*formatYen\(performance\.actualPayout\)/);
+ assert.match(block,/label="予想収支".*formatProfit\(performance\.actualProfit\)/);
+ assert.match(block,/label="予想回収率".*formatRate\(performance\.actualRoi\)/);
  assert.doesNotMatch(block,/numeric\./);
+ assert.match(block,/実投票の証明ではありません/);
+ assert.match(source,/const showPaperMoney=performance\.purchasedSettledRaceCount>0\|\|allSkip/);
  assert.match(block,/auto-fit,minmax\(min\(100%, 125px\),1fr\)/);
 });
 test("metric component wraps without truncation and keeps adaptive font",()=>{
