@@ -34,13 +34,14 @@ test("venue cards use group-specific metrics and separate three modes",()=>{
 test("financial cards display all four paper values independently and distinguish actual purchases",()=>{
  const start=source.indexOf('aria-label="会場別予想収支"');
  const block=source.slice(start,source.indexOf("</button>",start));
- assert.match(block,/label="予想投資".*formatYen\(performance\.actualInvestment\)/);
- assert.match(block,/label="予想払戻".*formatYen\(performance\.actualPayout\)/);
- assert.match(block,/label="予想収支".*formatProfit\(performance\.actualProfit\)/);
- assert.match(block,/label="予想回収率".*formatRate\(performance\.actualRoi\)/);
+ assert.match(block,/label="予想投資".*formatYen\(money\.investment\)/);
+ assert.match(block,/label="予想払戻".*formatYen\(money\.payout\)/);
+ assert.match(block,/label="予想収支".*formatProfit\(money\.profit\)/);
+ assert.match(block,/label="予想回収率".*formatRate\(money\.roi\)/);
  assert.doesNotMatch(block,/numeric\./);
  assert.match(block,/実投票の証明ではありません/);
- assert.match(source,/const showPaperMoney=performance\.purchasedSettledRaceCount>0\|\|allSkip/);
+ assert.match(source,/const showPaperMoney=formalMoney\|\|refMoney\|\|allSkip/);
+ assert.match(source,/const useReferenceMoney=!formalMoney&&refMoney/);
  assert.match(block,/auto-fit,minmax\(min\(100%, 125px\),1fr\)/);
 });
 test("metric component wraps without truncation and keeps adaptive font",()=>{
