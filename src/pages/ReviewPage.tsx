@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { readPredictionReferenceArchive, selectPredictionReferenceRecords, getPredictionSavedCoverage, mergePredictionAnalysisSections, buildPredictionReferenceArchiveText, parsePredictionReferenceCandidates, type PredictionReferenceRecord } from "../lib/predictionReferenceArchive";
+import { readPredictionReferenceArchive, selectPredictionReferenceRecords, getPredictionSavedCoverage, mergePredictionAnalysisSections, buildPredictionReferenceArchiveText, compareArchivedPredictionCandidates, type PredictionReferenceRecord } from "../lib/predictionReferenceArchive";
 import {evaluateNumericReview, aggregateNumericReview, type NumericReview} from "../lib/numericReviewMetrics";
 import {parseNumericComparison} from "../lib/numericPrediction";
 import { buildReviewOfficialResultsFeed } from "../lib/reviewOfficialResults";
@@ -2045,7 +2045,7 @@ function getReferenceCardCounts(group:VenueReviewGroup, records:readonly Predict
   }
   const counts={main:{hit:0,total:0},alternate:{hit:0,total:0},numeric:{hit:0,total:0}};
   const zeroSkip=new Set<number>();
-  const raceComparisons=new Map<number,{main:boolean|null;alternate:boolean|null;numeric:boolean|null}>();
+  const raceComparisons=new Map<number,{main:boolean|null;alternate:boolean|null;numeric:boolean|null;complete:boolean;hasCandidates:boolean}>();
   for(const [n,r] of latest){
     if(normalRaceNumbers.includes(n))continue;
     const header=r.raw.normalize("NFKC").replace(/\r\n?/g,"\n").split("【出走表】")[0];
@@ -2056,12 +2056,12 @@ function getReferenceCardCounts(group:VenueReviewGroup, records:readonly Predict
     if((result.officialResultSource??feedRace?.officialResultSource)!=="KEIRIN.JP"||String(result.sourceType??feedRace?.sourceType??"").toUpperCase()!=="OFFICIAL")continue;
     const combo=result.payout3tan?.combination;
     if(!combo||! /^[1-9]-[1-9]-[1-9]$/.test(combo)||new Set(combo.split("-")).size!==3||getResultOrder(undefined,feedRace)!==combo)continue;
-    const candidates=parsePredictionReferenceCandidates(r.raw);
+    const candidates=compareArchivedPredictionCandidates(r.raw,combo);
     const numeric=parseNumericComparison(r.raw);
-    const lists={main:candidates.main,alternate:candidates.alternate,numeric:!numeric.errors.length&&numeric.comparison?.status==="AVAILABLE"?numeric.comparison.top.map(t=>t.combination):[]};
-    const matches={main:null,alternate:null,numeric:null} as {main:boolean|null;alternate:boolean|null;numeric:boolean|null};
+    const numericTop=!numeric.errors.length&&numeric.comparison?.status==="AVAILABLE"?numeric.comparison.top:[];
+    const matches={...candidates,numeric:numericTop.length?numericTop.some(t=>t.combination===combo):null};
     for(const key of ["main","alternate","numeric"] as const){
-      if(lists[key].length){matches[key]=lists[key].includes(combo);counts[key].total++;if(matches[key])counts[key].hit++;}
+      if(matches[key]!==null){counts[key].total++;if(matches[key])counts[key].hit++;}
     }
     raceComparisons.set(n,matches);
   }
@@ -3185,7 +3185,7 @@ export default function ReviewPage() {
   const selectedRaceStatusChips=useMemo(()=>{
     const group=isLocalReviewSelected?selectedVenueGroup:selectedFileFallbackVenueGroup;
     const coverage=selectedReviewReadiness.savedCoverage;
-    const comparisons=group?getReferenceCardCounts(group,selectedReferenceRecords,coverage.normalRaceNumbers).raceComparisons:new Map<number,{main:boolean|null;alternate:boolean|null;numeric:boolean|null}>();
+    const comparisons=group?getReferenceCardCounts(group,selectedReferenceRecords,coverage.normalRaceNumbers).raceComparisons:new Map<number,{main:boolean|null;alternate:boolean|null;numeric:boolean|null;complete:boolean;hasCandidates:boolean}>();
     return coverage.targetRaceNumbers.map(n=>{
       const race=group?.races.find(r=>r.raceNumber===n);
       const ref=coverage.referenceOnlyRaceNumbers.includes(n);
@@ -3205,8 +3205,9 @@ export default function ReviewPage() {
             : !m?neutral("参考予想・照合保留")
             : m.main===true?green("参考本線HIT")
             : m.alternate===true?purple("参考別展開HIT")
-            : m.main===null||m.alternate===null?neutral("参考候補・照合保留")
-            : red("参考候補不一致")
+            : m.complete&&m.hasCandidates?red("参考予想・不的中")
+            : m.complete?neutral("参考候補なし")
+            : neutral("参考候補・判定不能")
         : !race?.hasPrediction?neutral("予想保存済み・照合保留")
         : race.performance.classification.purchaseDecision==="hold"?neutral("予想保留")
         : race.performance.classification.warnings.includes("manual-investment-skip-conflict")?neutral("購入記録不一致・精算保留")
