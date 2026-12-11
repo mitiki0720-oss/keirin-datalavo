@@ -72,6 +72,7 @@ try{
   await page.getByLabel("参考保存原本",{exact:true}).waitFor({timeout:60000});
   assert.match(await page.getByLabel("参考保存原本",{exact:true}).innerText(),/1件/);
   assert.match(await preview.innerText(),/参考保存済み・正式成績外/);
+  assert.equal(await draft.inputValue(),reference,"reference original must be restored in the textarea after reload");
   await page.goto(base+"#review-page");
   await page.getByLabel("参考保存原本（正式成績外）",{exact:true}).waitFor({timeout:30000});
   assert.match(await page.getByLabel("参考保存原本（正式成績外）",{exact:true}).textContent(),/1件/);
@@ -80,7 +81,7 @@ try{
   assert.equal(await page.getByText("会場別・R別 研究評価",{exact:true}).count(),0);
   assert.equal(await page.getByText("実購入成績",{exact:true}).count(),1);
   assert.equal(await page.getByText("影目の効果",{exact:true}).count(),1);
-  await page.locator('[aria-label="会場別実収支"]').first().waitFor({timeout:60000});
+  await page.locator('[aria-label="会場別予想収支"]').first().waitFor({timeout:60000});
   assert(await page.locator('[aria-label="会場別3方式成績"]').count()>0);
   const cards=page.locator("#review-venue-cards"), exportArea=page.locator("#review-export-material");
   const first=cards.getByRole("button").first();
@@ -113,9 +114,9 @@ try{
  await page.route("**/data/predictions/saved-predictions.generated.json*",r=>r.fulfill({json:{records:{[key]:record}}}));
  await page.route("**/data/reviews/index.json*",r=>r.fulfill({json:{dates:[]}}));
  await page.goto(base+"#review-page");
- const money=page.locator('[aria-label="会場別実収支"]').filter({has:page.locator('[data-review-metric-value="実収入（払戻）"]',{hasText:"1,234,567円"})}).first();
+ const money=page.locator('[aria-label="会場別予想収支"]').filter({has:page.locator('[data-review-metric-value="予想払戻"]',{hasText:"1,234,567円"})}).first();
  await money.waitFor({timeout:30000});
- assert.equal(await money.locator('[data-review-metric-value="実収入（払戻）"]').innerText(),"1,234,567円");
+ assert.equal(await money.locator('[data-review-metric-value="予想払戻"]').innerText(),"1,234,567円");
  const card=money.locator("..");
  assert.match(await card.locator('[aria-label="会場別3方式成績"]').innerText(),/1\/1R/);
  for(const w of [1024,800]){
@@ -134,12 +135,13 @@ try{
   const mixedVenue="TEST_MIXED";
   const normalRecords=Object.fromEntries([5,6,7].map(n=>{
    const k="prediction-slot:"+date+":"+mixedVenue+":"+n;
-   return [k,{...record,raceKey:k,raceNumber:n,venue:mixedVenue,raceId:raceId.slice(0,-2)+String(n).padStart(2,"0"),predictionText:raw.replaceAll("TEST_ONLY",mixedVenue).replaceAll(" 1R"," "+n+"R")}];
+   const skipText=raw.replaceAll("TEST_ONLY",mixedVenue).replaceAll(" 1R"," "+n+"R").replace("race: 1R","race: "+n+"R").replace("raceSelectGrade: A","raceSelectGrade: C").replace("purchaseDecision: BUY","purchaseDecision: SKIP").replace("purchasePoints: 1","purchasePoints: 0").replace("investmentYen: 100","investmentYen: 0").replace("01 | 3連単 | "+combo+" | "+mixedVenue,"なし");
+   return [k,{...record,raceKey:k,raceNumber:n,venue:mixedVenue,raceId:raceId.slice(0,-2)+String(n).padStart(2,"0"),predictionText:skipText,predictionJson:{...record.predictionJson,tickets:[{index:"02",betType:"3連単",combination:"1-2-3"}],betPlan:{status:"structured",purchaseTicketIndices:[],shadowTicketIndices:["02"],purchaseDecision:"SKIP",declaredPurchasePoints:0,declaredInvestmentYen:0,unitStakeYen:100}}}];
   }));
-  const refRecords=[1,1,2,3,4].map((n,i)=>({date,venue:mixedVenue,raceNumber:n,raceKey:"ref:"+n,raw:"TEST_REFERENCE_RAW_"+i,kind:"reference",savedAt:date+"T00:1"+i+":00Z",reasons:["NOT_FORMAL_STATISTICS"]}));
+  const refRecords=[1,1,2,3,4].map((n,i)=>({date,venue:mixedVenue,raceNumber:n,raceKey:"ref:"+n,raw:[`【${date} ${mixedVenue} ${n}R】`,"date: "+date,"venue: "+mixedVenue,"race: "+n+"R","raceSelectGrade: C","purchaseDecision: SKIP","purchasePoints: 0","investmentYen: 0","【出走表】","TEST_REFERENCE_RAW_"+i,"【並び】","TEST_ONLY","【展開】","■参考分析（購入・正式成績対象外）","参考本線候補: "+combo,"参考別展開候補: 1-2-3","【買い目】","なし","【影目】","なし","【設計メモ】","projectRuleVersion: v1.3","analysisTimeClass: POST_START_REFERENCE","evaluationEligibility: REFERENCE_ONLY","analysisStatus: PARTIAL","predictionStatus: HOLD",...api.numericMemoLines(comparison)].join("\n"),kind:"reference",savedAt:date+"T00:1"+i+":00Z",reasons:["NOT_FORMAL_STATISTICS"]}));
   const others=[{...refRecords[0],venue:"TEST_OTHER",raw:"OTHER_VENUE_RAW"},{...refRecords[0],date:"2099-01-02",raw:"OTHER_DATE_RAW"}];
   await mixCtx.addInitScript(records=>localStorage.setItem("kurari:prediction-reference-archive:v1",JSON.stringify(records)),[...refRecords,...others]);
-  await mixPage.route("**/data/races/today.generated.json*",r=>r.fulfill({json:{date,venues:[{venue:mixedVenue,slug:"test-mixed",venueCode:"99",races:Array.from({length:7},(_,i)=>({raceNo:i+1,time:"23:59",raceOperationStatus:"scheduled"}))}]}}));
+  await mixPage.route("**/data/races/today.generated.json*",r=>r.fulfill({json:{date,venues:[{venue:mixedVenue,slug:"test-mixed",venueCode:"99",races:Array.from({length:7},(_,i)=>({raceNo:i+1,time:"23:59",raceOperationStatus:"finished",resultStatus:"confirmed",result,officialResultSource:"KEIRIN.JP",sourceType:"OFFICIAL"}))}]}}));
   await mixPage.route("**/data/races/keirin-jp-results.generated.json*",r=>r.fulfill({json:{date,source:{provider:"KEIRIN.JP"},venues:[]}}));
   await mixPage.route("**/data/predictions/saved-predictions.generated.json*",r=>r.fulfill({json:{records:normalRecords}}));
   await mixPage.route("**/data/reviews/index.json*",r=>r.fulfill({json:{dates:[]}}));
@@ -147,6 +149,12 @@ try{
   const mixCard=mixPage.locator("#review-venue-cards").getByRole("button").filter({hasText:mixedVenue}).first();
   await mixCard.getByText("予想 7/7",{exact:true}).waitFor({timeout:30000});
   assert.doesNotMatch(await mixCard.innerText(),/通常 3R|参考のみ 4R/);
+  for(const metric of ["予想投資","予想払戻","予想収支"])assert.equal(await mixCard.locator('[data-review-metric-value="'+metric+'"]').innerText(),"0円");
+  assert.equal(await mixCard.locator('[data-review-metric-value="買い目"]').innerText(),"見送り");
+  assert.match(await mixCard.innerText(),/参考 4\/4R/);
+  assert.match(await mixCard.innerText(),/参考 0\/4R/);
+  assert.equal(await mixCard.locator('[data-review-metric-value="予想回収率"]').innerText(),"--");
+  assert.match(await mixCard.innerText(),/実投票の証明ではありません/);
   await mixCard.click();
   const mixArea=mixPage.locator("#review-export-material");
   assert.match(await mixArea.innerText(),/予想まとめをコピー（7\/7）/);

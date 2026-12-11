@@ -10578,11 +10578,13 @@ const resolvedPredictionSourceText = useMemo(
       return {records:readPredictionReferenceArchive(window.localStorage).filter(r=>r.raceKey===selectedPredictionSlotRaceKey),error:false};
     } catch { return {records:[],error:true}; }
   }, [selectedPredictionSlotRaceKey, referenceArchiveRevision]);
+  // Restore the same original chosen by Review: formal first, latest reference otherwise.
+  const restoredPredictionText = selectedPredictionSlotLookup.record?.predictionText || referenceArchive.records.reduce<typeof referenceArchive.records[number] | undefined>((latest,r)=>!latest || Date.parse(r.savedAt)>=Date.parse(latest.savedAt)?r:latest,undefined)?.raw || "";
   const currentReferenceSaved = referenceArchive.records.some(r=>r.raw===predictionSlotDraft);
   draftStateRef.current = {
     raceKey: selectedPredictionSlotRaceKey,
     text: predictionSlotDraft,
-    savedText: currentReferenceSaved ? predictionSlotDraft : selectedPredictionSlotLookup.record?.predictionText ?? "",
+    savedText: currentReferenceSaved ? predictionSlotDraft : restoredPredictionText,
   };
 
   useEffect(() => {
@@ -10608,13 +10610,13 @@ const resolvedPredictionSourceText = useMemo(
   }, []);
 
   useEffect(() => {
-    const savedText = selectedPredictionSlotLookup.record?.predictionText ?? "";
+    const savedText = restoredPredictionText;
     if (predictionDraftEditRaceKeyRef.current === selectedPredictionSlotRaceKey) return;
     predictionDraftEditRaceKeyRef.current = null;
     const { text, raceKey } = draftStateRef.current;
     try {
       const rawSlots = JSON.parse(window.localStorage.getItem(PREDICTION_SLOT_STORAGE_KEY) ?? "{}");
-      if (isPredictionSlotCleared(rawSlots?.[selectedPredictionSlotRaceKey])) {
+      if (isPredictionSlotCleared(rawSlots?.[selectedPredictionSlotRaceKey]) && !referenceArchive.records.length) {
         setPredictionSlotDraft("");
         return;
       }
@@ -10643,7 +10645,7 @@ const resolvedPredictionSourceText = useMemo(
       // Do not overwrite an unreadable draft backup.
     }
     setPredictionSlotDraft(savedText);
-  }, [selectedPredictionSlotLookup.record?.predictionText, selectedPredictionSlotRaceKey]);
+  }, [restoredPredictionText, selectedPredictionSlotRaceKey]);
 
   useEffect(() => {
     if (ENABLE_PREDICTION_DEBUG_LOGS) {
