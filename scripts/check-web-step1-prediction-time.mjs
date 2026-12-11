@@ -20,7 +20,9 @@ function verifyPrompt(text){
  assert.match(text,/purchaseFinalizedAt: null/);
  assert.match(text,/INDEX: RESEARCH_ONLY_NOT_USED/);
  assert.match(text,/適格な事前資料/);
- assert.match(text,/結果既知では新規参考組番も生成しない/);
+ assert.match(text,/cache: reused finalized race/);
+ assert.match(text,/終了状態だけではRESULT_KNOWNとしない/);
+ assert.match(text,/実際の着順・成立組・払戻等を知った場合は新規参考組番も生成しない/);
  assert.match(text,/projectRuleVersion: v1\.3/);
  assert.match(text,/P01～P26/);
  assert.doesNotMatch(text,/projectRuleVersion: v1\.2|\{会場名\}/);
