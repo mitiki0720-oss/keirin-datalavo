@@ -86,3 +86,14 @@ test("review reference archive missing, overlapping, reference-only targets are 
  const coverage=api.getPredictionSavedCoverage([1,2,3,4],[1,1],[{...record,raceNumber:1},{...record,raceNumber:3},{...record,raceNumber:5}]);
  assert.deepEqual(coverage.targetRaceNumbers,[1,2,3,4,5]);assert.deepEqual(coverage.savedRaceNumbers,[1,3,5]);assert.deepEqual(coverage.normalRaceNumbers,[1]);assert.deepEqual(coverage.referenceOnlyRaceNumbers,[3,5]);assert.deepEqual(coverage.missingRaceNumbers,[2,4]);
 });
+
+test("unified analysis copy retains ordinary originals, latest reference fallback, provenance and identity",()=>{
+ const records=[{...record,raw:"OLD_RAW"},{...record,raw:"NEW_RAW\r\n  exact",savedAt:"2099-01-01T04:00:00Z"},{...record,raceNumber:2,raw:"SHOULD_NOT_REPLACE"},{...record,raceNumber:3,venue:"OTHER",raw:"OTHER_VENUE"},{...record,raceNumber:4,date:"2099-01-02",raw:"OTHER_DATE"}];
+ const result=api.mergePredictionAnalysisSections([{raceNumber:2,text:"ORDINARY_RAW"}],records,target.date,target.venue);
+ assert.deepEqual(result.map(r=>r.raceNumber),[1,2]);
+ assert.ok(result[0].text.startsWith(records[1].raw+"\n\n"));
+ assert.match(result[0].text,/recordedSaveState: reference-archive/);
+ assert.equal(result[1].text,"ORDINARY_RAW");
+ assert.doesNotMatch(result.map(x=>x.text).join("\n"),/OLD_RAW|SHOULD_NOT_REPLACE|OTHER_VENUE|OTHER_DATE/);
+ assert.equal(records.length,5);
+});
