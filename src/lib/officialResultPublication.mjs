@@ -159,3 +159,38 @@ export function attachOfficialReviewResults(feed, official) {
     })};
   })};
 }
+
+// Review material only: keep both independently identity-checked official observations
+// under a separate property. Never reintroduce them to race.result or settlement.
+export function attachReviewConflictMaterial(feed, official) {
+  if (!feed || feed.date!==official?.date || official.source?.provider!=="KEIRIN.JP" ||
+      !Number.isFinite(Date.parse(official.source?.fetchCompletedAt)) || !Array.isArray(official.venues)) return feed;
+  const venueName=value=>normalizedName(value).replace(/競輪場$/u,"");
+  return {...feed,venues:feed.venues.map(venue=>{
+    const matches=official.venues.filter(v=>v.date===feed.date&&String(v.venueCode)===String(venue.venueCode)&&venueName(v.venueName)===venueName(venue.venue));
+    if(matches.length!==1)return venue;
+    return {...venue,races:venue.races.map(race=>{
+      if(!isOfficialResultOnHold(race))return race;
+      const sources=matches[0].races.filter(r=>r.raceNumber===race.raceNo);
+      if(sources.length!==1)return race;
+      const marker=sources[0].officialResultConflict;
+      if(!marker||marker.status!=="unresolved"||marker.schemaVersion!==1||marker.conflictId!==race.officialResultConflict?.conflictId||
+        marker.raceId!==feed.date+":"+String(venue.venueCode)+":"+race.raceNo)return race;
+      try {
+        const convert=(raw)=>{
+          if(raw?.raceNumber!==race.raceNo||raw.resultStatus!=="confirmed"||raw.raceEnded!==true||raw.resultVisible!==true||raw.resultCode!==0||
+            !Array.isArray(raw.finishOrder)||raw.finishOrder.some(row=>!/^\d{6}$/.test(clean(row.registrationNo))))return null;
+          const converted=officialResultToTodayRace(raw,{entries:race.riders},official.source.fetchCompletedAt);
+          if(!converted?.result?.finishOrder?.length)return null;
+          return {raceNo:race.raceNo,riders:race.riders,...converted,officialResultListUrl:official.source.listUrl,
+            result:{...converted.result,reviewSettlementEligible:false},rawPayouts:raw.payouts,officialUpdatedAt:raw.lastUpdateTime};
+        };
+        const previous=convert(marker.previous),candidate=convert(marker.candidate);
+        if(!previous||!candidate)return race;
+        return {...race,reviewConflictMaterial:{conflictId:marker.conflictId,changedFields:marker.changedFields,
+          firstDetectedAt:marker.firstDetectedAt,lastObservedAt:marker.lastObservedAt,evidenceSha256:marker.evidenceSha256,
+          previous,candidate}};
+      }catch{return race;}
+    })};
+  })};
+}
