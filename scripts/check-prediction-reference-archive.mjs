@@ -51,3 +51,17 @@ test("archived pre-cutoff claimed original stays nonformal after actual cutoff",
  const storage=mock();assert.equal(api.appendPredictionReferenceArchive(storage,{...record,raw:claimed,kind:"late-review"}),"saved");
  assert.equal(storage.getItem(api.PREDICTION_SLOT_STORAGE_KEY),null);assert.equal(storage.getItem(api.PREDICTION_RESULT_STORAGE_KEY),null);
 });
+
+test("finished feed without result-content exposure remains reference-only and displays explicit synthetic candidates",()=>{
+ const finished={...after,resultKnown:true};
+ const txt=raw.replace("reasonCodes: HOLD_STARTED","reasonCodes: HOLD_STARTED\n結果状態: cache: reused finalized race／着順・払戻未参照");
+ assert.equal(api.classifyPredictionSaveRoute(txt,target,finished).route,"REFERENCE_ARCHIVE");
+ assert.deepEqual(api.parsePredictionReferenceCandidates(txt),{main:["1-2-3","2-1-3"],alternate:["3-2-1"]});
+ assert.deepEqual(api.parsePredictionReferenceCandidates(txt.replace("POST_START_REFERENCE","RESULT_KNOWN")),{main:[],alternate:[]});
+ const formal=txt.replace("POST_START_REFERENCE","PRE_START").replace("REFERENCE_ONLY","PRE_ELIGIBLE").replace("predictionStatus: HOLD","predictionStatus: READY");
+ assert.equal(api.classifyPredictionSaveRoute(formal,target,finished).route,"LATE_IMPORT_REVIEW");
+ const storage=mock({[api.PREDICTION_SLOT_STORAGE_KEY]:"formal-sentinel",[api.PREDICTION_RESULT_STORAGE_KEY]:"result-sentinel"});
+ assert.equal(api.appendPredictionReferenceArchive(storage,{...record,raw:txt,reasons:["RESULT_OR_CANCELLATION"]}),"saved");
+ assert.equal(api.readPredictionReferenceArchive(storage)[0].raw,txt);
+ assert.equal(storage.getItem(api.PREDICTION_SLOT_STORAGE_KEY),"formal-sentinel");assert.equal(storage.getItem(api.PREDICTION_RESULT_STORAGE_KEY),"result-sentinel");
+});
