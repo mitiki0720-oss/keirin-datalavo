@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { readPredictionReferenceArchive, type PredictionReferenceRecord } from "../lib/predictionReferenceArchive";
 import {evaluateNumericReview, aggregateNumericReview, type NumericReview} from "../lib/numericReviewMetrics";
 import { buildReviewOfficialResultsFeed } from "../lib/reviewOfficialResults";
 import { attachOfficialReviewResults } from "../lib/officialResultPublication.mjs";
@@ -2598,6 +2599,32 @@ export default function ReviewPage() {
   };
   const [copyStatus, setCopyStatus] = useState("");
   const [selectedDate, setSelectedDate] = useState(operationalToday);
+  const [referenceArchive, setReferenceArchive] = useState<{records:PredictionReferenceRecord[];error:boolean}>({records:[],error:false});
+  useEffect(()=>{
+    const refresh=()=>{
+      try { setReferenceArchive({records:readPredictionReferenceArchive(window.localStorage).filter(r=>r.date===selectedDate),error:false}); }
+      catch { setReferenceArchive({records:[],error:true}); }
+    };
+    refresh();
+    window.addEventListener("storage",refresh);
+    window.addEventListener("focus",refresh);
+    return ()=>{window.removeEventListener("storage",refresh);window.removeEventListener("focus",refresh);};
+  },[selectedDate]);
+  const referenceArchiveText = () => [
+    "REFERENCE_ARCHIVE_ONLY｜参考・未検証の保存原本（非購入・正式成績外）",
+    "対象日: "+selectedDate,
+    "正式予想まとめ・NC1正式評価・実投票・DB取込の対象外。保存時刻は事前固定証拠ではない。",
+    ...referenceArchive.records.flatMap((r,i)=>[
+      "REFERENCE_RECORD_BEGIN "+(i+1),
+      "対象: "+r.date+" "+r.venue+" "+r.raceNumber+"R",
+      "保存時刻: "+r.savedAt+" / "+r.kind,
+      "理由: "+r.reasons.join(" / "),
+      "原文開始",
+      r.raw,
+      "原文終了",
+      "REFERENCE_RECORD_END",
+    ]),
+  ].join("\n");
   const operationalDayRef = useRef(operationalToday);
   const isTodaySelected = selectedDate === operationalToday;
   const isYesterdaySelected = selectedDate === yesterdayReviewDate;
@@ -4016,6 +4043,16 @@ export default function ReviewPage() {
               </div>
             )}
 
+            <div aria-label="参考保存原本（正式成績外）" style={{marginTop:"12px",border:"1px solid #e7def3",borderRadius:"20px",padding:"14px",overflowWrap:"anywhere"}}>
+              <strong>参考・未検証保存原本（正式成績外・対象日の全会場）</strong>
+              <p style={{fontSize:"12px"}}>正式予想まとめ・的中判定・数値比較成績・Slack・DB取込とは別保管。保存時刻は事前証拠ではありません。</p>
+              {referenceArchive.error ? <p>参考保管領域を読み取れません。原本は変更していません。</p> :
+                <><div>{referenceArchive.records.length}件</div>
+                {referenceArchive.records.length>0 && <><button type="button" onClick={()=>void copyText(referenceArchiveText()).then(()=>setCopyStatus("参考原本まとめをコピーしました（正式成績外）")).catch(()=>setCopyStatus("参考原本のコピーに失敗しました"))}>参考原本まとめをコピー</button>{" "}
+                <button type="button" onClick={()=>{try{downloadTextFile(selectedDate+"-reference-archive-only.txt",referenceArchiveText());setCopyStatus("参考原本TXTを出力しました（正式成績外）");}catch{setCopyStatus("参考原本TXT出力に失敗しました");}}}>参考原本TXT（手動）</button>
+                {[...referenceArchive.records].reverse().map((r,i)=><details key={r.savedAt+"-"+i} style={{marginTop:"8px"}}><summary>{r.venue} {r.raceNumber}R ／ {r.savedAt} ／ {r.kind}</summary><pre style={{whiteSpace:"pre-wrap",maxHeight:"360px",overflow:"auto",fontSize:"11px"}}>{r.raw}</pre></details>)}</>}
+                </>}
+            </div>
             {copyStatus ? <div style={{ marginTop: "12px", fontSize: "13px", fontWeight: 800, color: heroTone.text }}>{copyStatus}</div> : null}
             <div style={{display:"flex",justifyContent:"center",marginTop:"22px"}}>
               <button type="button" onClick={() => scrollToReviewSection(venueCardsRef.current)} style={{border:"1px solid #d8c9f5",background:"#f7f3ff",color:"#6542be",borderRadius:"999px",padding:"12px 24px",fontSize:"13px",fontWeight:900,cursor:"pointer"}}>↑ 会場カード一覧に戻る</button>

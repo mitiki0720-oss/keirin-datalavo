@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { build } from "esbuild";
+const bundle=await build({stdin:{contents:'export * from "./src/lib/predictionReferenceArchive"; export * from "./src/lib/predictionSaveRouting"; export { validateKeirinPredictionSave } from "./src/lib/keirinPredictionCanonicalFormat"; export { PREDICTION_SLOT_STORAGE_KEY,PREDICTION_RESULT_STORAGE_KEY } from "./src/lib/predictionSlotSave";',resolveDir:process.cwd(),loader:"ts"},bundle:true,platform:"node",format:"esm",write:false});
+const api=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
+const target={date:"2099-01-01",venue:"TEST_ONLY",raceNumber:1};
+const raw=["【2099-01-01 TEST_ONLY 1R】","date: 2099-01-01","venue: TEST_ONLY","race: 1R","raceSelectGrade: C","purchaseDecision: SKIP","purchasePoints: 0","investmentYen: 0","【出走表】","TEST_ONLY","【並び】","TEST_ONLY","【展開】","■参考分析（購入・正式成績対象外）","参考本線候補: 1-2-3、2-1-3","参考別展開候補: 3-2-1","TEST_ONLY","【買い目】","なし","【影目】","なし","【設計メモ】","projectRuleVersion: v1.3","analysisStatus: PARTIAL","analysisTimeClass: POST_START_REFERENCE","evaluationEligibility: REFERENCE_ONLY","analysisGrade: B","DB_ACCESS: DB_PARTIAL","oddsQuality: VERIFIED_PRE","weatherApplicability: OUTDOOR","predictionStatus: HOLD","candidateCount: 0","shadowPoints: 0","reasonCodes: HOLD_STARTED","purchaseFinalizedAt: null"].join("\n");
+const record={...target,raceKey:"TEST_ONLY",raw,kind:"reference",savedAt:"2099-01-01T03:10:00.000Z",reasons:["NOT_FORMAL_STATISTICS","FORMAL_HOLD_COMPAT"]};
+const after={timing:"AT_OR_AFTER_CUTOFF",resultKnown:false,cancelled:false};
+const mock=(initial={})=>{const map=new Map(Object.entries(initial));return {getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),map};};
+test("reference text is a valid HOLD, not a formal ticket or formal slot",()=>{
+ const parsed=api.validateKeirinPredictionSave(raw,target);
+ assert.equal(parsed.isValid,true,parsed.errors.join(";"));
+ assert.equal(parsed.purchaseTickets.length,0);assert.equal(parsed.shadowTickets.length,0);
+ assert.equal(api.classifyPredictionSaveRoute(raw,target,after).route,"REFERENCE_ARCHIVE");
+ assert.deepEqual(api.parsePredictionReferenceCandidates(raw),{main:["1-2-3","2-1-3"],alternate:["3-2-1"]});
+});
+test("separate archive roundtrip preserves raw CRLF and existing formal slots/results byte for byte",()=>{
+ const storage=mock({[api.PREDICTION_SLOT_STORAGE_KEY]:"formal-sentinel",[api.PREDICTION_RESULT_STORAGE_KEY]:"result-sentinel"});
+ const original={...record,raw:raw.replaceAll("\n","\r\n")};
+ assert.equal(api.appendPredictionReferenceArchive(storage,original),"saved");
+ assert.deepEqual(api.readPredictionReferenceArchive(storage),[original]);
+ assert.equal(api.appendPredictionReferenceArchive(storage,original),"unchanged");
+ assert.equal(api.appendPredictionReferenceArchive(storage,{...original,raw:original.raw+"\nTEST_SECOND_VERSION"}),"saved");
+ assert.equal(api.readPredictionReferenceArchive(storage).length,2);
+ assert.equal(storage.getItem(api.PREDICTION_SLOT_STORAGE_KEY),"formal-sentinel");
+ assert.equal(storage.getItem(api.PREDICTION_RESULT_STORAGE_KEY),"result-sentinel");
+});
+test("bad storage, rejected writes and invalid identity do not report success",()=>{
+ const bad=mock({[api.PREDICTION_REFERENCE_ARCHIVE_KEY]:"{broken"});
+ assert.equal(api.appendPredictionReferenceArchive(bad,record),"blocked");
+ assert.equal(bad.getItem(api.PREDICTION_REFERENCE_ARCHIVE_KEY),"{broken");
+ assert.equal(api.appendPredictionReferenceArchive({getItem:()=>null,setItem:()=>{throw Error("quota");}},record),"blocked");
+ assert.equal(api.appendPredictionReferenceArchive({getItem:()=>null,setItem:()=>{}},record),"blocked");
+ assert.equal(api.appendPredictionReferenceArchive(mock(),{...record,raceNumber:0}),"blocked");
+});
+test("never infer new reference candidates from result-known, excluded, unknown or ordinary text",()=>{
+ for(const v of [
+   raw.replace("POST_START_REFERENCE","RESULT_KNOWN"),
+   raw.replace("POST_START_REFERENCE","TIME_UNKNOWN"),
+   raw.replace("REFERENCE_ONLY","PRE_ELIGIBLE"),
+   raw.replace("REFERENCE_ONLY","EXCLUDED"),
+   raw.replace("PARTIAL","CANCELLED"),
+   raw.replace("■参考分析（購入・正式成績対象外）","■別の章"),
+   raw.replace("参考本線候補: 1-2-3、2-1-3","参考本線候補: 1-2-3、3-2-1"),
+ ])assert.deepEqual(api.parsePredictionReferenceCandidates(v),{main:[],alternate:[]});
+});
+test("archived pre-cutoff claimed original stays nonformal after actual cutoff",()=>{
+ const claimed=raw.replace("POST_START_REFERENCE","PRE_START").replace("REFERENCE_ONLY","PRE_ELIGIBLE").replace("predictionStatus: HOLD","predictionStatus: READY");
+ assert.equal(api.classifyPredictionSaveRoute(claimed,target,after).route,"LATE_IMPORT_REVIEW");
+ const storage=mock();assert.equal(api.appendPredictionReferenceArchive(storage,{...record,raw:claimed,kind:"late-review"}),"saved");
+ assert.equal(storage.getItem(api.PREDICTION_SLOT_STORAGE_KEY),null);assert.equal(storage.getItem(api.PREDICTION_RESULT_STORAGE_KEY),null);
+});
