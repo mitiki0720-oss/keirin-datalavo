@@ -145,7 +145,15 @@ export function parsePredictionReferenceCandidates(raw:string) {
      // An unreadable or missing explicit list must not be silently treated as a miss.
      const main=explicit.main.length?explicit.main.includes(combo):null;
      const alternate=explicit.alternate.length?explicit.alternate.includes(combo):null;
-     const complete=main!==null&&alternate!==null;
+     const explicitEmpty=(label:string)=>{
+       const lines=raw.normalize("NFKC").replace(/\r\n?/g,"\n").split("\n").map(s=>s.trim());
+       const start=lines.indexOf("■参考分析(購入・正式成績対象外)");
+       if(start<0)return false;
+       const end=lines.findIndex((s,i)=>i>start&&(s.startsWith("■")||/^【[^】]+】$/.test(s)));
+       const values=lines.slice(start+1,end<0?lines.length:end).filter(s=>s.startsWith(label+":"));
+       return values.length===1&&values[0].slice(label.length+1).trim()==="なし";
+     };
+     const complete=(main!==null||explicitEmpty("参考本線候補"))&&(alternate!==null||explicitEmpty("参考別展開候補"));
      return {main,alternate,complete,hasCandidates:true};
    }
    if(!parsed.isValid)return {main:null,alternate:null,complete:false,hasCandidates:false};
@@ -160,6 +168,7 @@ export function parsePredictionReferenceCandidates(raw:string) {
      return rows.length===1&&rows[0]==="なし";
    };
    const hasCandidates=main!==null||alternate!==null;
-   const complete=(main!==null||empty("【買い目】"))&&(alternate!==null||empty("【影目】"));
+   const hasReferenceDeclaration=lines.some(s=>s==="■参考分析(購入・正式成績対象外)"||/^(?:参考本線候補|参考別展開候補):/.test(s));
+   const complete=(main!==null||empty("【買い目】"))&&(alternate!==null||empty("【影目】"))&&(!hasReferenceDeclaration||hasCandidates);
    return {main,alternate,complete,hasCandidates};
  }
