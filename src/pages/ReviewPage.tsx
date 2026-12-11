@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { readPredictionReferenceArchive, selectPredictionReferenceRecords, getPredictionSavedCoverage, mergePredictionAnalysisSections, buildPredictionReferenceArchiveText, compareArchivedPredictionCandidates, type PredictionReferenceRecord } from "../lib/predictionReferenceArchive";
+import { readPredictionReferenceArchive, selectPredictionReferenceRecords, getPredictionSavedCoverage, mergePredictionAnalysisSections, buildPredictionReferenceArchiveText, compareArchivedPredictionCandidates, readArchivedPaperPlan, settleArchivedPaperPlan, type PredictionReferenceRecord } from "../lib/predictionReferenceArchive";
 import {evaluateNumericReview, aggregateNumericReview, type NumericReview} from "../lib/numericReviewMetrics";
 import {parseNumericComparison} from "../lib/numericPrediction";
 import { buildReviewOfficialResultsFeed } from "../lib/reviewOfficialResults";
@@ -2045,17 +2045,26 @@ function getReferenceCardCounts(group:VenueReviewGroup, records:readonly Predict
   }
   const counts={main:{hit:0,total:0},alternate:{hit:0,total:0},numeric:{hit:0,total:0}};
   const zeroSkip=new Set<number>();
+  const paper={planned:0,plannedR:0,investment:0,payout:0,settledR:0,paidR:0};
   const raceComparisons=new Map<number,{main:boolean|null;alternate:boolean|null;numeric:boolean|null;complete:boolean;hasCandidates:boolean}>();
   for(const [n,r] of latest){
     if(normalRaceNumbers.includes(n))continue;
-    const header=r.raw.normalize("NFKC").replace(/\r\n?/g,"\n").split("【出走表】")[0];
-    if(/^purchaseDecision:[ \t]*SKIP[ \t]*$/m.test(header)&&/^purchasePoints:[ \t]*0[ \t]*$/m.test(header)&&/^investmentYen:[ \t]*0[ \t]*$/m.test(header))zeroSkip.add(n);
+    const plan=readArchivedPaperPlan(r.raw);
+    if(plan){paper.planned+=plan.investment;paper.plannedR++;if(plan.investment===0)zeroSkip.add(n);}
     const feedRace=group.races.find(race=>race.raceNumber===n)?.feedRace;
     const result=feedRace?.result;
     if(!result||result.status!=="confirmed"||result.reviewSettlementEligible!==true||isOfficialResultOnHold(feedRace)||hasUnverifiedReviewRefund(feedRace)||isReviewAllRefundRace(feedRace))continue;
     if((result.officialResultSource??feedRace?.officialResultSource)!=="KEIRIN.JP"||String(result.sourceType??feedRace?.sourceType??"").toUpperCase()!=="OFFICIAL")continue;
     const combo=result.payout3tan?.combination;
     if(!combo||! /^[1-9]-[1-9]-[1-9]$/.test(combo)||new Set(combo.split("-")).size!==3||getResultOrder(undefined,feedRace)!==combo)continue;
+    if(plan){
+      const officialPayout=(row:typeof result.payout3tan)=>{
+        const amount=parsePayoutAmountYen(row);
+        return row?.combination&&amount!==undefined?{combination:row.combination,amount}:undefined;
+      };
+      const settled=settleArchivedPaperPlan(plan,combo,{"3連単":officialPayout(result.payout3tan),"2車単":officialPayout(result.payout2tan)});
+      if(settled){paper.investment+=settled.investment;paper.payout+=settled.payout;paper.settledR++;if(settled.investment>0)paper.paidR++;}
+    }
     const candidates=compareArchivedPredictionCandidates(r.raw,combo);
     const numeric=parseNumericComparison(r.raw);
     const numericTop=!numeric.errors.length&&numeric.comparison?.status==="AVAILABLE"?numeric.comparison.top:[];
@@ -2065,7 +2074,7 @@ function getReferenceCardCounts(group:VenueReviewGroup, records:readonly Predict
     }
     raceComparisons.set(n,matches);
   }
-  return {counts,zeroSkip,raceComparisons};
+  return {counts,zeroSkip,raceComparisons,paper};
 }
 
 function getReviewPredictionExportText(race: Pick<VenueReviewRace, "predictionText" | "predictionJson">) {
@@ -3644,7 +3653,15 @@ export default function ReviewPage() {
           const numeric = aggregateNumericReview(group.races);
           const reference=getReferenceCardCounts(group,referenceArchive.records,normalReadyRaces);
           const allSkip=predictionReadyCount>0&&coverage.savedRaceNumbers.every(n=>normalReadyRaces.includes(n)?group.races.some(r=>r.raceNumber===n&&r.performance.classification.explicitSkip):reference.zeroSkip.has(n));
-          const showPaperMoney=performance.purchasedSettledRaceCount>0||allSkip;
+          const normalZero=group.races.filter(r=>normalReadyRaces.includes(r.raceNumber)&&r.performance.classification.explicitSkip&&r.performance.classification.status==="classified");
+          const formalMoney=performance.purchasedSettledRaceCount>0;
+          const refMoney=reference.paper.paidR>0;
+          const useReferenceMoney=!formalMoney&&refMoney;
+          const showPaperMoney=formalMoney||refMoney||allSkip||normalZero.length>0||reference.zeroSkip.size>0;
+          const money=useReferenceMoney?{investment:reference.paper.investment,payout:reference.paper.payout,profit:reference.paper.payout-reference.paper.investment,roi:reference.paper.investment>0?reference.paper.payout/reference.paper.investment*100:undefined}:{investment:performance.actualInvestment,payout:performance.actualPayout,profit:performance.actualProfit,roi:performance.actualRoi};
+          const moneySub=useReferenceMoney?"参考原文・確定分":formalMoney?"通常予想・確定分":allSkip?"全保存予想が見送り":"確認済み見送り分";
+          const referenceValue=(v:{hit:number;total:number})=>v.total?`${v.hit}/${v.total}R`:"";
+          const refSub=(v:{hit:number;total:number})=>v.total?`参考一致率 ${formatRate(v.hit/v.total*100)}`:"";
           const referenceLabel=(v:{hit:number;total:number})=>v.total?`参考 ${v.hit}/${v.total}R`:"";
           const stageLabel = getPredictionVenueStageLabel(group, group.date);
 
@@ -3728,20 +3745,20 @@ export default function ReviewPage() {
               </div>
 
               <div aria-label="会場別3方式成績" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 92px),1fr))",gap:"6px",minWidth:0}}>
-                <ReviewVenueMetric compact tone="purchase" label="買い目" value={performance.purchasedSettledRaceCount ? `${performance.purchaseHitCount}/${performance.purchasedSettledRaceCount}R` : allSkip ? "見送り" : "--"} sub={[performance.purchasedSettledRaceCount?`予想一致率 ${formatRate(performance.actualHitRate)}`:"",referenceLabel(reference.counts.main)].filter(Boolean).join(" / ")||"購入対象なし・未確定"} />
-                <ReviewVenueMetric compact tone="shadow" label="影目" value={performance.classifiedSettledRaceCount ? `${performance.shadowHitCount}R` : reference.counts.alternate.total ? "参考" : "--"} sub={["影目のみHIT",referenceLabel(reference.counts.alternate)].filter(Boolean).join(" / ")} />
-                <ReviewVenueMetric compact tone="numeric" label="数値予想" value={numeric.evaluated ? `${numeric.hit}/${numeric.evaluated}R` : "--"} sub={[numeric.evaluated ? `一致率 ${formatRate(numeric.hitRate)}` : numeric.recorded ? "評価待ち・対象外" : "正式未記録",referenceLabel(reference.counts.numeric)].filter(Boolean).join(" / ")} />
+                <ReviewVenueMetric compact tone="purchase" label="買い目" value={performance.purchasedSettledRaceCount ? `${performance.purchaseHitCount}/${performance.purchasedSettledRaceCount}R` : referenceValue(reference.counts.main)|| (allSkip?"見送り":"未確定")} sub={performance.purchasedSettledRaceCount?[`予想一致率 ${formatRate(performance.actualHitRate)}`,referenceLabel(reference.counts.main)].filter(Boolean).join(" / "):refSub(reference.counts.main)||(allSkip?"購入対象なし":"購入対象なし・未確定")} />
+                <ReviewVenueMetric compact tone="shadow" label="影目" value={performance.classifiedSettledRaceCount ? `${performance.shadowHitCount}R` : referenceValue(reference.counts.alternate)||"未確定"} sub={performance.classifiedSettledRaceCount?["影目のみHIT",referenceLabel(reference.counts.alternate)].filter(Boolean).join(" / "):refSub(reference.counts.alternate)||"結果待ち・対象なし"} />
+                <ReviewVenueMetric compact tone="numeric" label="数値予想" value={numeric.evaluated ? `${numeric.hit}/${numeric.evaluated}R` : referenceValue(reference.counts.numeric)||"未確定"} sub={numeric.evaluated?[`一致率 ${formatRate(numeric.hitRate)}`,referenceLabel(reference.counts.numeric)].filter(Boolean).join(" / "):refSub(reference.counts.numeric)||"評価待ち・対象外"} />
               </div>
               <div style={{fontSize:"10px",lineHeight:1.5,color:"#64748b",marginTop:"6px",overflowWrap:"anywhere"}}>
                 数値：結果待ち {numeric.pending}R ／ 未取得・対象外 {numeric.unavailable+numeric.excluded}R ／ 未記録 {numeric["not-recorded"]}R
               </div>
               <div aria-label="会場別予想収支" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 125px),1fr))",gap:"6px",marginTop:"10px",minWidth:0}}>
-                <ReviewVenueMetric compact label="予想投資" value={showPaperMoney ? formatYen(performance.actualInvestment) : "--"} />
-                <ReviewVenueMetric compact label="予想払戻" value={showPaperMoney ? formatYen(performance.actualPayout) : "--"} />
-                <ReviewVenueMetric compact label="予想収支" value={showPaperMoney ? formatProfit(performance.actualProfit) : "--"} />
-                <ReviewVenueMetric compact label="予想回収率" value={formatRate(performance.actualRoi)} />
+                <ReviewVenueMetric compact label="予想投資" value={showPaperMoney ? formatYen(money.investment) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
+                <ReviewVenueMetric compact label="予想払戻" value={showPaperMoney ? formatYen(money.payout) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
+                <ReviewVenueMetric compact label="予想収支" value={showPaperMoney ? formatProfit(money.profit) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
+                <ReviewVenueMetric compact label="予想回収率" value={money.roi===undefined?"対象外":formatRate(money.roi)} sub={money.roi===undefined?"投資0円・未確定":moneySub} />
               </div>
-              <div style={{fontSize:"10px",color:"#64748b",marginTop:"6px"}}>予想上の確定集計分（全見送りは0円）。実投票の証明ではありません。</div>
+              <div style={{fontSize:"10px",color:"#64748b",marginTop:"6px"}}>予想上の確定集計分。実投票の証明ではありません。{formalMoney&&refMoney? ` 参考原文別計：投資 ${formatYen(reference.paper.investment)}／払戻 ${formatYen(reference.paper.payout)}／収支 ${formatProfit(reference.paper.payout-reference.paper.investment)}／回収率 ${formatRate(reference.paper.payout/reference.paper.investment*100)}。`:""}{reference.paper.plannedR>reference.paper.settledR&&reference.paper.planned>reference.paper.investment?` 参考原文の未精算予定額 ${formatYen(reference.paper.planned-reference.paper.investment)}。`:""}</div>
             </button>
           );
         })
