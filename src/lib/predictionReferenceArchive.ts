@@ -70,7 +70,7 @@ export function parsePredictionReferenceCandidates(raw:string) {
 }
 
  // Review coverage only. Never pass these records into formal prediction slots,
- // result settlement, numeric metrics, Slack, or the standard predictions TXT.
+ // result settlement, numeric metrics, or Slack. The analysis TXT may include raw reference originals with evidence.
  export function selectPredictionReferenceRecords(records:readonly PredictionReferenceRecord[],date:string,venue?:string) {
    const key=(v:string)=>v.normalize("NFKC").replace(/競輪場|競輪/g,"").trim();
    return records.filter(r=>r.date===date && (venue===undefined || key(r.venue)===key(venue)));
@@ -100,4 +100,32 @@ export function parsePredictionReferenceCandidates(raw:string) {
        "原文開始",r.raw,"原文終了","REFERENCE_RECORD_END",
      ]),
    ].join("\n");
+ }
+
+ // One analysis export per R: preserve the original ordinary prediction where it
+ // exists, otherwise the newest saved reference original. History remains intact.
+ export function mergePredictionAnalysisSections(normal:readonly {raceNumber:number;text:string}[],records:readonly PredictionReferenceRecord[],date:string,venue:string) {
+   const byRace=new Map<number,string>();
+   for(const n of normal)if(n.text.trim())byRace.set(n.raceNumber,n.text);
+   const latest=new Map<number,PredictionReferenceRecord>();
+   for(const r of selectPredictionReferenceRecords(records,date,venue)){
+     const previous=latest.get(r.raceNumber);
+     if(!previous || Date.parse(r.savedAt)>=Date.parse(previous.savedAt))latest.set(r.raceNumber,r);
+   }
+   for(const [n,r] of latest)if(!byRace.has(n)){
+     byRace.set(n,r.raw+"\n\n"+[
+       "■Web保存証拠（予想原文とは別・独立封印ではない）",
+       "recordLocator: "+r.raceKey,
+       "recordedSaveState: reference-archive",
+       "recordedSavedAt: "+r.savedAt,
+       "recordedCutoffJst: 未取得",
+       "recordedSaveEvidence: 未取得",
+       "recordedNumericComparison: 未取得",
+       "recordedNumericSourceStatus: 未取得／対象外",
+       "recordedArchiveKind: "+r.kind,
+       "recordedArchiveReasons: "+r.reasons.join(" / "),
+       "■Web保存証拠終了"
+     ].join("\n"));
+   }
+   return [...byRace].sort((a,b)=>a[0]-b[0]).map(([raceNumber,text])=>({raceNumber,text}));
  }
