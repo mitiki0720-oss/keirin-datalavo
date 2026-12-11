@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { readPredictionReferenceArchive, type PredictionReferenceRecord } from "../lib/predictionReferenceArchive";
+import { readPredictionReferenceArchive, selectPredictionReferenceRecords, getPredictionSavedCoverage, buildPredictionReferenceArchiveText, type PredictionReferenceRecord } from "../lib/predictionReferenceArchive";
 import {evaluateNumericReview, aggregateNumericReview, type NumericReview} from "../lib/numericReviewMetrics";
 import { buildReviewOfficialResultsFeed } from "../lib/reviewOfficialResults";
 import { attachOfficialReviewResults } from "../lib/officialResultPublication.mjs";
@@ -2089,6 +2089,7 @@ function buildVenueGroups(
   feed: PredictionTodayFeed | null,
   raceResultSnapshotMap: ReviewRaceResultSnapshotMap,
   fileGroups: ReviewFileVenueGroup[],
+  referenceRecords: readonly PredictionReferenceRecord[] = [],
 ): VenueReviewGroup[] {
   const slots = Object.values(slotMap).filter((item) => item.date === date && hasReviewPrediction(item));
   const feedVenueMap = new Map((feed?.venues ?? []).map((venue) => [normalizeVenueName(venue.venue), venue]));
@@ -2140,6 +2141,7 @@ function buildVenueGroups(
     })),
     reviewPredictions,
     reviewResults,
+    referenceRaces: selectPredictionReferenceRecords(referenceRecords,date).map(r=>({venueKey:normalizeVenueName(r.venue),raceNumber:r.raceNumber})),
   });
 
   for (const source of raceSources) {
@@ -2610,21 +2612,7 @@ export default function ReviewPage() {
     window.addEventListener("focus",refresh);
     return ()=>{window.removeEventListener("storage",refresh);window.removeEventListener("focus",refresh);};
   },[selectedDate]);
-  const referenceArchiveText = () => [
-    "REFERENCE_ARCHIVE_ONLY｜参考・未検証の保存原本（非購入・正式成績外）",
-    "対象日: "+selectedDate,
-    "正式予想まとめ・NC1正式評価・実投票・DB取込の対象外。保存時刻は事前固定証拠ではない。",
-    ...referenceArchive.records.flatMap((r,i)=>[
-      "REFERENCE_RECORD_BEGIN "+(i+1),
-      "対象: "+r.date+" "+r.venue+" "+r.raceNumber+"R",
-      "保存時刻: "+r.savedAt+" / "+r.kind,
-      "理由: "+r.reasons.join(" / "),
-      "原文開始",
-      r.raw,
-      "原文終了",
-      "REFERENCE_RECORD_END",
-    ]),
-  ].join("\n");
+  const referenceArchiveText = () => buildPredictionReferenceArchiveText(referenceArchive.records,selectedDate);
   const operationalDayRef = useRef(operationalToday);
   const isTodaySelected = selectedDate === operationalToday;
   const isYesterdaySelected = selectedDate === yesterdayReviewDate;
@@ -2785,8 +2773,9 @@ export default function ReviewPage() {
       selectedFeed,
       raceResultSnapshotMap,
       reviewFileGroups,
+      referenceArchive.records,
     ),
-  [selectedDate, slotMap, resultMap, selectedFeed, raceResultSnapshotMap, reviewFileGroups],
+  [selectedDate, slotMap, resultMap, selectedFeed, raceResultSnapshotMap, reviewFileGroups, referenceArchive.records],
 );
 
   useEffect(() => {
@@ -3005,6 +2994,8 @@ export default function ReviewPage() {
         selectedReviewFileGroup?.summaryFile,
       );
 
+  const selectedReferenceRecords = useMemo(()=>selectedDisplayVenueName ? selectPredictionReferenceRecords(referenceArchive.records,selectedDate,selectedDisplayVenueName) : [],[referenceArchive.records,selectedDate,selectedDisplayVenueName]);
+  const selectedReferenceCopy = useMemo(()=>buildPredictionReferenceArchiveText(selectedReferenceRecords,selectedDate,selectedDisplayVenueName),[selectedReferenceRecords,selectedDate,selectedDisplayVenueName]);
   const selectedPredictionCopy = useMemo(
     () => {
       if (isLocalReviewSelected) {
@@ -3065,6 +3056,7 @@ export default function ReviewPage() {
     savedResultRecords.forEach((record) => targetRaceNumbers.add(record.raceNumber));
     predictionSections.forEach((section) => targetRaceNumbers.add(section.raceNumber));
     resultSections.forEach((section) => targetRaceNumbers.add(section.raceNumber));
+    selectedReferenceRecords.forEach(record=>targetRaceNumbers.add(record.raceNumber));
 
     const predictionSectionMap = new Map(
       predictionSections.map((section) => [section.raceNumber, section.text]),
@@ -3127,9 +3119,11 @@ export default function ReviewPage() {
       }
     });
 
+    const savedCoverage=getPredictionSavedCoverage(raceNumbers,predictionRaceNumbers,selectedReferenceRecords);
     const comparison = compareReviewRaceReadiness(raceNumbers, predictionRaceNumbers, resultRaceNumbers);
     return {
       totalRaceCount: raceNumbers.length,
+      savedCoverage,
       predictionReadyCount,
       resultReadyCount,
       predictionMissingRaceNumbers,
@@ -3149,6 +3143,7 @@ export default function ReviewPage() {
     selectedReviewFileGroup,
     selectedVenueGroup,
     selectedFeed,
+    selectedReferenceRecords,
   ]);
 
   const todaySummary = useMemo(() => {
@@ -3560,9 +3555,9 @@ export default function ReviewPage() {
           const resultSectionMap = new Map(
             parseReviewCopySections(fileGroup?.resultText ?? "").map((section) => [section.raceNumber, section.text]),
           );
-          const predictionReadyCount = group.races.filter((race) =>
-            isPredictionReviewReady(race, predictionSectionMap.get(race.raceNumber)),
-          ).length;
+          const normalReadyRaces=group.races.filter((race)=>isPredictionReviewReady(race,predictionSectionMap.get(race.raceNumber))).map(race=>race.raceNumber);
+          const coverage=getPredictionSavedCoverage(group.races.map(race=>race.raceNumber),normalReadyRaces,selectPredictionReferenceRecords(referenceArchive.records,group.date,group.venue));
+          const predictionReadyCount=coverage.savedRaceNumbers.length;
           const resultReadyCount = group.races.filter((race) =>
             isResultReviewReady(race, resultSectionMap.get(race.raceNumber)),
           ).length;
@@ -3604,8 +3599,9 @@ export default function ReviewPage() {
                   </div>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "9px" }}>
                     <span style={{ fontSize: "10px", fontWeight: 900, color: predictionReady ? "#7b5be3" : "#8a8fa1", background: predictionReady ? "rgba(123,91,227,0.1)" : "rgba(238, 240, 245, 0.9)", border: `1px solid ${predictionReady ? "rgba(196, 181, 253, 0.8)" : "rgba(219, 223, 232, 0.92)"}`, borderRadius: "999px", padding: "4px 8px" }}>
-                      {predictionReady ? `予想 ${predictionReadyCount}/${group.races.length}` : "予想未登録"}
+                      {predictionReady ? `予想保存 ${predictionReadyCount}/${coverage.targetRaceNumbers.length}` : referenceArchive.error ? "参考保存状態未確認" : "予想未登録"}
                     </span>
+                    {coverage.referenceRaceNumbers.length>0 && <span style={{fontSize:"10px",fontWeight:900,color:"#6542be",border:"1px solid #d8c9f5",borderRadius:"999px",padding:"4px 8px"}}>通常 {coverage.normalRaceNumbers.length}R / 参考のみ {coverage.referenceOnlyRaceNumbers.length}R{coverage.referenceRaceNumbers.length>coverage.referenceOnlyRaceNumbers.length?`（両方 ${coverage.referenceRaceNumbers.length-coverage.referenceOnlyRaceNumbers.length}R）`:""}</span>}
                     <span style={{ fontSize: "10px", fontWeight: 900, color: resultReady ? "#7b5be3" : "#8a8fa1", background: resultReady ? "rgba(123,91,227,0.1)" : "rgba(238, 240, 245, 0.9)", border: `1px solid ${resultReady ? "rgba(196, 181, 253, 0.8)" : "rgba(219, 223, 232, 0.92)"}`, borderRadius: "999px", padding: "4px 8px" }}>
                       {resultReady ? `結果 ${resultReadyCount}/${group.races.length}` : "結果なし"}
                     </span>
@@ -3778,7 +3774,7 @@ export default function ReviewPage() {
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "12px", marginBottom: "18px" }}>
                   <SummaryChip label="対象会場" value={`${selectedDisplayVenueName ?? "--"} / ${formatDateShort(selectedDate)}`} />
                   <SummaryChip label={isLocalReviewSelected ? "対象R数" : "表示モード"} value={isLocalReviewSelected ? `${selectedVenueGroup?.races.length ?? 0}R` : "FILE ARCHIVE"} />
-                  <SummaryChip label={isLocalReviewSelected ? "R対応" : "保存方式"} value={isLocalReviewSelected ? selectedReviewReadiness.raceNumbersMatch ? "予想・結果一致" : "要確認" : "fetch only"} />
+                  <SummaryChip label={isLocalReviewSelected ? "R対応" : "保存方式"} value={isLocalReviewSelected ? selectedReviewReadiness.raceNumbersMatch ? "通常予想・結果一致" : "通常予想・結果を確認" : "fetch only"} />
                 </div>
 
                 {selectedFeed && selectedFeed === historicalOfficialFeed && selectedVenueGroup ? (
@@ -3844,7 +3840,7 @@ export default function ReviewPage() {
                       <div>
                         <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.16em", color: "#9a7ad9", marginBottom: "8px" }}>PREDICTION COPY</div>
                         <div style={{ fontSize: "22px", fontWeight: 900, color: "#111827" }}>
-                          予想まとめをコピー
+                          予想まとめをコピー（保存 {selectedReviewReadiness.savedCoverage.savedRaceNumbers.length}/{selectedReviewReadiness.totalRaceCount}）
                           <span style={{
                             marginLeft: "4px",
                             color: selectedReviewReadiness.totalRaceCount === 0
@@ -3855,17 +3851,19 @@ export default function ReviewPage() {
                                   ? "#c2415d"
                                   : "#b76a12",
                           }}>
-                            （{selectedReviewReadiness.predictionReadyCount}/{selectedReviewReadiness.totalRaceCount}）
+                            （通常 {selectedReviewReadiness.predictionReadyCount}/{selectedReviewReadiness.totalRaceCount}）
                           </span>
                         </div>
-                        {selectedReviewReadiness.predictionMissingRaceNumbers.length > 0 ? (
+                        {selectedReviewReadiness.savedCoverage.missingRaceNumbers.length > 0 ? (
                           <div style={{ marginTop: "6px", fontSize: "12px", fontWeight: 700, color: "#b76a12" }}>
-                            未入力: {selectedReviewReadiness.predictionMissingRaceNumbers.map((raceNumber) => `${raceNumber}R`).join(", ")}
+                            未保存: {selectedReviewReadiness.savedCoverage.missingRaceNumbers.map((raceNumber) => `${raceNumber}R`).join(", ")}
                           </div>
                         ) : null}
-                        {selectedReviewReadiness.totalRaceCount > 0 && selectedReviewReadiness.predictionMissingRaceNumbers.length === 0 ? (
-                          <div style={{ marginTop: "6px", fontSize: "12px", fontWeight: 700, color: "#16835b" }}>全Rあり</div>
+                        {selectedReviewReadiness.totalRaceCount > 0 && selectedReviewReadiness.savedCoverage.missingRaceNumbers.length === 0 ? (
+                          <div style={{ marginTop: "6px", fontSize: "12px", fontWeight: 700, color: "#16835b" }}>全R保存あり（通常・参考を含む）</div>
                         ) : null}
+                        <div style={{marginTop:"6px",fontSize:"12px"}}>通常予想 {selectedReviewReadiness.savedCoverage.normalRaceNumbers.length}R ／ 参考のみ {selectedReviewReadiness.savedCoverage.referenceOnlyRaceNumbers.length}R。通常TXTには参考原本を含めません。</div>
+                        {referenceArchive.error && <div style={{fontSize:"12px",color:"#b76a12"}}>参考保管領域読取不能。保存数は下限です。</div>}
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" }}>
   <button
@@ -3886,7 +3884,7 @@ export default function ReviewPage() {
       fontWeight: 900,
     }}
   >
-    コピー
+    通常予想コピー
   </button>
 
   <button
@@ -3913,9 +3911,15 @@ export default function ReviewPage() {
       fontWeight: 900,
     }}
   >
-    TXT
+    通常予想TXT
   </button>
 </div>
+                    </div>
+                    <div aria-label="選択会場の参考原本" style={{borderTop:"1px solid #e7def3",paddingTop:"12px",display:"flex",flexWrap:"wrap",gap:"8px",alignItems:"center"}}>
+                      <strong>参考原本まとめ（{selectedReviewReadiness.savedCoverage.referenceRaceNumbers.length}/{selectedReviewReadiness.totalRaceCount}R・{selectedReferenceRecords.length}件）</strong>
+                      <span style={{fontSize:"12px"}}>{selectedReviewReadiness.savedCoverage.referenceRaceNumbers.map(r=>`${r}R`).join("、")||"なし"} ／ 正式成績・DB取込対象外</span>
+                      <button type="button" disabled={!selectedReferenceRecords.length} onClick={()=>void copyText(selectedReferenceCopy).then(()=>setCopyStatus("会場別参考原本をコピーしました（正式成績外）")).catch(()=>setCopyStatus("参考原本のコピーに失敗しました"))}>参考原本コピー</button>
+                      <button type="button" disabled={!selectedReferenceRecords.length} onClick={()=>{if(!selectedDisplayVenueName)return;const slug=selectedDisplayVenueSlug??normalizeVenueName(selectedDisplayVenueName).replace(/[^\p{L}\p{N}_-]/gu,"_");downloadTextFile(`${selectedDate}-${slug}-reference-archive-only.txt`,selectedReferenceCopy);setCopyStatus("会場別参考原本TXTを出力しました（正式成績外）");}}>参考原本TXT</button>
                     </div>
                   </div>
 
@@ -4029,11 +4033,13 @@ export default function ReviewPage() {
                 </div>
                 <div style={{ marginTop: "14px", borderRadius: "18px", border: `1px solid ${selectedReviewReadiness.raceNumbersMatch ? "rgba(22,131,91,0.24)" : "rgba(205,153,42,0.3)"}`, background: selectedReviewReadiness.raceNumbersMatch ? "rgba(236,250,244,0.78)" : "rgba(255,248,230,0.78)", padding: "13px 15px", fontSize: "12px", lineHeight: 1.7, color: "#4b5563" }}>
                   <div style={{ fontWeight: 900, color: selectedReviewReadiness.raceNumbersMatch ? "#16835b" : "#9a6817" }}>
-                    {selectedReviewReadiness.raceNumbersMatch ? "予想と結果のRが一致" : "予想と結果のRを確認"}
+                    {selectedReviewReadiness.raceNumbersMatch ? "通常予想と結果のRが一致" : "通常予想と結果のRを確認（参考は別保管）"}
                   </div>
-                  <div>予想R: {selectedReviewReadiness.predictionRaceNumbers.map((raceNumber) => `${raceNumber}R`).join(", ") || "なし"}</div>
+                  <div>全保存予想R: {selectedReviewReadiness.savedCoverage.savedRaceNumbers.map(r=>`${r}R`).join(", ")||"なし"}</div>
+                   <div>参考のみR: {selectedReviewReadiness.savedCoverage.referenceOnlyRaceNumbers.map(r=>`${r}R`).join(", ")||"なし"}</div>
+                   <div>通常予想R: {selectedReviewReadiness.predictionRaceNumbers.map((raceNumber) => `${raceNumber}R`).join(", ") || "なし"}</div>
                   <div>結果R: {selectedReviewReadiness.resultRaceNumbers.map((raceNumber) => `${raceNumber}R`).join(", ") || "なし"}</div>
-                  {selectedReviewReadiness.predictionMissingRaceNumbers.length > 0 ? <div>予想不足: {selectedReviewReadiness.predictionMissingRaceNumbers.map((raceNumber) => `${raceNumber}R`).join(", ")}</div> : null}
+                  {selectedReviewReadiness.savedCoverage.missingRaceNumbers.length > 0 ? <div>予想未保存: {selectedReviewReadiness.savedCoverage.missingRaceNumbers.map((raceNumber) => `${raceNumber}R`).join(", ")}</div> : null}
                   {selectedReviewReadiness.resultMissingRaceNumbers.length > 0 ? <div>結果不足: {selectedReviewReadiness.resultMissingRaceNumbers.map((raceNumber) => `${raceNumber}R`).join(", ")}</div> : null}
                 </div>
               </>

@@ -21,6 +21,7 @@ type ReviewRaceSourceUnionInput<TPrediction, TFeed, TResult> = {
   results: Array<ReviewRaceSourceValue<TResult>>;
   reviewPredictions?: ReviewRaceSourceRef[];
   reviewResults?: ReviewRaceSourceRef[];
+  referenceRaces?: ReviewRaceSourceRef[];
 };
 
 function buildReviewRaceSourceKey(venueKey: string, raceNumber: number) {
@@ -33,6 +34,7 @@ export function buildReviewRaceSourceUnion<TPrediction, TFeed, TResult>({
   results,
   reviewPredictions = [],
   reviewResults = [],
+  referenceRaces = [],
 }: ReviewRaceSourceUnionInput<TPrediction, TFeed, TResult>) {
   const entries = new Map<string, ReviewRaceSourceUnionEntry<TPrediction, TFeed, TResult>>();
 
@@ -51,6 +53,8 @@ export function buildReviewRaceSourceUnion<TPrediction, TFeed, TResult>({
   for (const item of feedRaces) getEntry(item.venueKey, item.raceNumber).feed = item.value;
   for (const item of predictions) getEntry(item.venueKey, item.raceNumber).prediction = item.value;
   for (const item of results) getEntry(item.venueKey, item.raceNumber).result = item.value;
+  // Reference originals establish an inventory target only, never a formal prediction or result.
+  for (const item of referenceRaces) getEntry(item.venueKey, item.raceNumber);
   for (const item of reviewPredictions) {
     getEntry(item.venueKey, item.raceNumber).hasReviewPrediction = true;
   }

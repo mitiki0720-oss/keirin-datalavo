@@ -126,6 +126,52 @@ try{
  }
  await money.scrollIntoViewIfNeeded();await shot(page,"synthetic-large-money");assert.deepEqual(errors,[]);
  await ctx.close();passed++;console.log("PASS synthetic large-money and numeric result (browser fixture only)");
+
+ // Seven-race mixed-save fixture: replicate reported 3 normal + 4 reference-only R, including duplicate history.
+ {
+  const mixCtx=await browser.newContext({viewport:{width:1440,height:900},permissions:["clipboard-read","clipboard-write"],acceptDownloads:true});
+  const mixPage=await mixCtx.newPage(),mixErrors=[];mixPage.on("pageerror",e=>mixErrors.push(e.message));
+  const mixedVenue="TEST_MIXED";
+  const normalRecords=Object.fromEntries([5,6,7].map(n=>{
+   const k="prediction-slot:"+date+":"+mixedVenue+":"+n;
+   return [k,{...record,raceKey:k,raceNumber:n,venue:mixedVenue,raceId:raceId.slice(0,-2)+String(n).padStart(2,"0"),predictionText:raw.replaceAll("TEST_ONLY",mixedVenue).replaceAll(" 1R"," "+n+"R")}];
+  }));
+  const refRecords=[1,1,2,3,4].map((n,i)=>({date,venue:mixedVenue,raceNumber:n,raceKey:"ref:"+n,raw:"TEST_REFERENCE_RAW_"+i,kind:"reference",savedAt:date+"T00:1"+i+":00Z",reasons:["NOT_FORMAL_STATISTICS"]}));
+  const others=[{...refRecords[0],venue:"TEST_OTHER",raw:"OTHER_VENUE_RAW"},{...refRecords[0],date:"2099-01-02",raw:"OTHER_DATE_RAW"}];
+  await mixCtx.addInitScript(records=>localStorage.setItem("kurari:prediction-reference-archive:v1",JSON.stringify(records)),[...refRecords,...others]);
+  await mixPage.route("**/data/races/today.generated.json*",r=>r.fulfill({json:{date,venues:[{venue:mixedVenue,slug:"test-mixed",venueCode:"99",races:Array.from({length:7},(_,i)=>({raceNo:i+1,time:"23:59",raceOperationStatus:"scheduled"}))}]}}));
+  await mixPage.route("**/data/races/keirin-jp-results.generated.json*",r=>r.fulfill({json:{date,source:{provider:"KEIRIN.JP"},venues:[]}}));
+  await mixPage.route("**/data/predictions/saved-predictions.generated.json*",r=>r.fulfill({json:{records:normalRecords}}));
+  await mixPage.route("**/data/reviews/index.json*",r=>r.fulfill({json:{dates:[]}}));
+  await mixPage.goto(base+"#review-page");
+  const mixCard=mixPage.locator("#review-venue-cards").getByRole("button").filter({hasText:mixedVenue}).first();
+  await mixCard.getByText("予想保存 7/7",{exact:true}).waitFor({timeout:30000});
+  assert.match(await mixCard.innerText(),/通常 3R \/ 参考のみ 4R/);
+  await mixCard.click();
+  const mixArea=mixPage.locator("#review-export-material");
+  assert.match(await mixArea.innerText(),/予想まとめをコピー（保存 7\/7）/);
+  assert.match(await mixArea.innerText(),/参考原本まとめ（4\/7R・5件）/);
+  assert.doesNotMatch(await mixArea.innerText(),/予想未保存:/);
+  await mixArea.getByRole("button",{name:"通常予想コピー",exact:true}).click();
+  await mixPage.waitForFunction(async()=> (await navigator.clipboard.readText()).includes("TEST_MIXED 7R"),{},{timeout:20000});
+  const normalCopy=await mixPage.evaluate(()=>navigator.clipboard.readText());
+  assert.deepEqual([...normalCopy.matchAll(/^■ TEST_MIXED (\d+)R$/gm)].map(m=>Number(m[1])),[5,6,7]);
+  assert.doesNotMatch(normalCopy,/TEST_REFERENCE_RAW|REFERENCE_ARCHIVE_ONLY/);
+  await mixArea.getByRole("button",{name:"参考原本コピー",exact:true}).click();
+  await mixPage.waitForFunction(async()=> (await navigator.clipboard.readText()).startsWith("REFERENCE_ARCHIVE_ONLY"),{},{timeout:20000});
+  const referenceCopy=await mixPage.evaluate(()=>navigator.clipboard.readText());
+  assert.equal([...referenceCopy.matchAll(/^REFERENCE_RECORD_BEGIN /gm)].length,5);
+  for(const r of refRecords)assert.ok(referenceCopy.includes(r.raw));
+  assert.doesNotMatch(referenceCopy,/OTHER_VENUE_RAW|OTHER_DATE_RAW/);
+  const download=mixPage.waitForEvent("download",{timeout:20000});
+  await mixArea.getByRole("button",{name:"参考原本TXT",exact:true}).click();
+  const file=await download;
+  assert.match(file.suggestedFilename(),/test-mixed-reference-archive-only\.txt$/);
+  assert.equal(await readFile(await file.path(),"utf8"),referenceCopy);
+  assert.deepEqual(await mixPage.evaluate(()=>JSON.parse(localStorage.getItem("kurari:prediction-reference-archive:v1"))),[...refRecords,...others]);
+  assert.deepEqual(mixErrors,[]);await shot(mixPage,"mixed-seven-races");await mixCtx.close();
+  passed++;console.log("PASS mixed 7/7 coverage, deduplicated history, independent venue-specific copy/TXT (browser fixture)");
+ }
  // Real checked-in official source: read-only browser fixture, no generated-data writes.
  const actualFeed=JSON.parse(await readFile("public/data/races/today.generated.json","utf8"));
  const actualOfficial=JSON.parse(await readFile("public/data/races/keirin-jp-results.generated.json","utf8"));

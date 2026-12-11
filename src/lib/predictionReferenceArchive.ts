@@ -68,3 +68,36 @@ export function parsePredictionReferenceCandidates(raw:string) {
   if(alternate.some(x=>main.includes(x)))return {main:[],alternate:[]};
   return {main,alternate};
 }
+
+ // Review coverage only. Never pass these records into formal prediction slots,
+ // result settlement, numeric metrics, Slack, or the standard predictions TXT.
+ export function selectPredictionReferenceRecords(records:readonly PredictionReferenceRecord[],date:string,venue?:string) {
+   const key=(v:string)=>v.normalize("NFKC").replace(/競輪場|競輪/g,"").trim();
+   return records.filter(r=>r.date===date && (venue===undefined || key(r.venue)===key(venue)));
+ }
+ export function getPredictionSavedCoverage(target:readonly number[],normal:readonly number[],records:readonly PredictionReferenceRecord[]) {
+   const distinct=(values:readonly number[])=>[...new Set(values.filter(n=>Number.isInteger(n)&&n>=1&&n<=12))].sort((a,b)=>a-b);
+   const normalRaceNumbers=distinct(normal);
+   const referenceRaceNumbers=distinct(records.map(r=>r.raceNumber));
+   const savedRaceNumbers=distinct([...normalRaceNumbers,...referenceRaceNumbers]);
+   const targetRaceNumbers=distinct([...target,...savedRaceNumbers]);
+   const referenceOnlyRaceNumbers=referenceRaceNumbers.filter(n=>!normalRaceNumbers.includes(n));
+   const missingRaceNumbers=targetRaceNumbers.filter(n=>!savedRaceNumbers.includes(n));
+   return {targetRaceNumbers,normalRaceNumbers,referenceRaceNumbers,referenceOnlyRaceNumbers,savedRaceNumbers,missingRaceNumbers};
+ }
+ export function buildPredictionReferenceArchiveText(records:readonly PredictionReferenceRecord[],date:string,venue?:string) {
+   const selected=selectPredictionReferenceRecords(records,date,venue).sort((a,b)=>a.venue.localeCompare(b.venue,"ja")||a.raceNumber-b.raceNumber||a.savedAt.localeCompare(b.savedAt));
+   return [
+     "REFERENCE_ARCHIVE_ONLY｜参考・未検証の保存原本（非購入・正式成績外）",
+     "対象日: "+date,
+     "対象会場: "+(venue??"全会場"),
+     "正式予想まとめ・NC1正式評価・実投票・DB取込の対象外。保存時刻は事前固定証拠ではない。",
+     ...selected.flatMap((r,i)=>[
+       "REFERENCE_RECORD_BEGIN "+(i+1),
+       "対象: "+r.date+" "+r.venue+" "+r.raceNumber+"R",
+       "保存時刻: "+r.savedAt+" / "+r.kind,
+       "理由: "+r.reasons.join(" / "),
+       "原文開始",r.raw,"原文終了","REFERENCE_RECORD_END",
+     ]),
+   ].join("\n");
+ }
