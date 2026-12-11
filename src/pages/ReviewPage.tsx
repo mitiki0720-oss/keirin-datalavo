@@ -2367,19 +2367,23 @@ export function buildResultCopy(
         "結果確定ステータス: 公式結果資料あり／公式差分・精算保留","最終判定: 精算・的中判定保留","3連単照合キー: 判定保留","投資・払戻・収支・回収率: 未判定",
         "【公式結果の変更証拠】",`conflictId: ${conflict.conflictId}`,`変更項目: ${conflict.changedFields.join(", ")}`,`初回検知: ${conflict.firstDetectedAt}`,`最終観測: ${conflict.lastObservedAt}`,`evidenceSha256: ${conflict.evidenceSha256}`,
         "下記は公式取得値の更新候補と旧版。正式採用未承認・精算対象外。");
-      const appendObservation=(label:string,observation:ReviewConflictObservation)=>{
-        lines.push(label,`公式更新時刻: ${observation.officialUpdatedAt||"未取得"}`,"【実際の結果】",
+      const observationLines=(observation:ReviewConflictObservation)=>{
+        const rows=getReviewFinishOrderRows(observation);
+        const out=[`公式更新時刻: ${observation.officialUpdatedAt||"未取得"}`,"【実際の結果】",
+          `着順: ${getReviewResultOrderLabel(observation)}`,
+          ...[1,2,3].map(rank=>`${rank}着: ${rows.filter(row=>row.place===String(rank)).map(row=>row.carNo+" "+row.name).join(" / ")||"未取得"}`),
           `決まり手: ${observation.result?.kimarite||"未取得"}`,`2着決まり手: ${observation.result?.secondKimarite||"未取得"}`,
           `S/H/B: ${observation.result?.sLeaderCarNo||"未取得"}/${observation.result?.hLeaderCarNo||"未取得"}/${observation.result?.bLeaderCarNo||"未取得"}`,
-          "【全着順】",...buildReviewFullResultLines(observation),"【払戻】",...buildReviewPayoutLines(observation));
+          "【全着順】",...buildReviewFullResultLines(observation),"【払戻】",...buildReviewPayoutLines(observation)];
         for(const [key,rows] of Object.entries(observation.rawPayouts??{})){
-          lines.push("公式払戻原文("+key+"): "+rows.map(row=>[row.combination||"組なし",row.payoutDisplay??row.payoutYen??"未取得",row.popularity==null?"人気未取得":row.popularity+"人気"].join(" / ")).join(" ; "));
+          out.push("公式払戻原文("+key+"): "+rows.map(row=>[row.combination||"組なし",row.payoutDisplay??row.payoutYen??"未取得",row.popularity==null?"人気未取得":row.popularity+"人気"].join(" / ")).join(" ; "));
         }
-        lines.push("【天気・風 / WEATHER ACTUAL】",...buildReviewWeatherLines(observation,undefined,observation.result?.weatherActual),
-          "【source】","source名: KEIRIN.JP",`source取得日時: ${observation.result?.sourceFetchedAt||"未取得"}`,"source種別: official","精算適格: false");
+        out.push("【天気・風 / WEATHER ACTUAL】",...buildReviewWeatherLines(observation,undefined,observation.result?.weatherActual),
+          "【source】","source名: KEIRIN.JP","source取得日時: 個別取得時刻未取得",`公式結果スナップショット取得完了: ${observation.result?.sourceFetchedAt||"未取得"}`,"source種別: official","精算適格: false");
+        return out;
       };
-      appendObservation("■最新公式取得候補（採用保留）",conflict.candidate);
-      appendObservation("■以前の公式取得値（履歴）",conflict.previous);
+      lines.push("■最新公式取得候補（採用保留）",...observationLines(conflict.candidate));
+      lines.push("■以前の公式取得値（履歴）",...observationLines(conflict.previous).map(line=>"旧版 | "+line));
       lines.push("====================","");
       return;
     }
@@ -3156,6 +3160,7 @@ export default function ReviewPage() {
     const resultRaceNumbers: number[] = [];
     let predictionReadyCount = 0;
     let resultReadyCount = 0;
+    const resultConflictRaceNumbers:number[]=[];
 
     raceNumbers.forEach((raceNumber) => {
       const sourceRace = racesByNumber.get(raceNumber);
@@ -3189,6 +3194,7 @@ export default function ReviewPage() {
         predictionMissingRaceNumbers.push(raceNumber);
       }
 
+      if(getReviewConflictMaterial(race?.feedRace))resultConflictRaceNumbers.push(raceNumber);
       if (isReviewResultMaterialReady(race, resultSectionMap.get(raceNumber))) {
         resultReadyCount += 1;
         resultRaceNumbers.push(raceNumber);
@@ -3206,6 +3212,7 @@ export default function ReviewPage() {
       resultReadyCount,
       predictionMissingRaceNumbers,
       resultMissingRaceNumbers,
+      resultConflictRaceNumbers,
       predictionRaceNumbers: comparison.predictionRaceNumbers,
       resultRaceNumbers: comparison.resultRaceNumbers,
       predictionOnlyRaceNumbers: comparison.predictionOnlyRaceNumbers,
@@ -4042,6 +4049,7 @@ export default function ReviewPage() {
                         {selectedReviewReadiness.totalRaceCount > 0 && selectedReviewReadiness.resultMissingRaceNumbers.length === 0 ? (
                           <div style={{ marginTop: "6px", fontSize: "12px", fontWeight: 700, color: "#16835b" }}>全Rあり</div>
                         ) : null}
+                        {selectedReviewReadiness.resultConflictRaceNumbers.length>0 && <div style={{marginTop:"6px",fontSize:"11px",color:"#8a6b20"}}>公式変更・精算保留: {selectedReviewReadiness.resultConflictRaceNumbers.map(n=>n+"R").join(", ")}（旧版・更新候補をTXTに収録済み）</div>}
                         <div style={{ marginTop: "6px", fontSize: "11px", lineHeight: 1.6, color: "#6d7687" }}>
                           summary用・重要結果情報を保持。内部JSONを除外し、払戻・全着順・上がり・天気を残します。
                         </div>
