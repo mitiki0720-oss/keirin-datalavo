@@ -18,7 +18,7 @@ const finish=[...combo.split("-"),...riders.map(r=>r.carNo).filter(c=>!combo.spl
 let passed=0;
 const shot=async(page,name)=>{if(process.env.WEB_TEST_SHOTS){await mkdir(process.env.WEB_TEST_SHOTS,{recursive:true});await page.screenshot({path:process.env.WEB_TEST_SHOTS+"/"+name+".png",fullPage:false});}};
 try{
- for(const width of [1440,1024]){
+ for(const width of [1920,1440,1024]){
   const ctx=await browser.newContext({viewport:{width,height:900},permissions:["clipboard-read","clipboard-write"]});
   const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
   await page.goto(base+"#prediction-page");
@@ -45,7 +45,12 @@ try{
   const data=JSON.parse(await readFile("public/data/races/today.generated.json","utf8"));
   const selectedDate=data.date;
   const reference=[`【${selectedDate} ${match[1]} ${match[2]}R】`,`date: ${selectedDate}`,`venue: ${match[1]}`,`race: ${match[2]}R`,"raceSelectGrade: C","purchaseDecision: SKIP","purchasePoints: 0","investmentYen: 0","【出走表】","TEST_ONLY","【並び】","TEST_ONLY","【展開】","■参考分析（購入・正式成績対象外）","参考本線候補: 1-2-3","参考別展開候補: 3-2-1","TEST_ONLY","【買い目】","なし","【影目】","なし","【設計メモ】","projectRuleVersion: v1.3","analysisStatus: PARTIAL","analysisTimeClass: POST_START_REFERENCE","evaluationEligibility: REFERENCE_ONLY","analysisGrade: C","DB_ACCESS: DB_PARTIAL","oddsQuality: ASOF_UNVERIFIED","weatherApplicability: UNKNOWN","predictionStatus: HOLD","candidateCount: 0","reasonCodes: TEST_ONLY","purchaseFinalizedAt: null"].join("\n");
-  await draft.fill(reference);
+  const longReference=reference+"\n■QA\n"+JSON.stringify({longToken:"X".repeat(12000),numericTop:comparison.top});
+  await draft.fill(longReference);
+  const layout=page.getByLabel("予想入力レイアウト",{exact:true});
+  const geometry=()=>layout.evaluate(el=>{const a=el.querySelector('[aria-label="GPT貼り付け用素材パネル"]'),b=el.querySelector('[aria-label="GPT予想貼り付けパネル"]'),t=b.querySelector("textarea");return {left:a.getBoundingClientRect().width,right:b.getBoundingClientRect().width,x:b.getBoundingClientRect().x,editor:t.getBoundingClientRect().width,height:t.getBoundingClientRect().height,section:el.getBoundingClientRect().width,overflow:el.scrollWidth-el.clientWidth,edge:b.getBoundingClientRect().right,viewport:innerWidth};});
+  const before=await geometry();
+  const assertStable=async()=>{const after=await geometry();for(const k of ["left","right","x","editor","height","section"])assert.ok(Math.abs(after[k]-before[k])<=1,"layout changed "+width+" "+k+": "+before[k]+" -> "+after[k]);assert.ok(after.overflow<=1&&after.edge<=after.viewport+1,JSON.stringify(after));};
   assert.match(await preview.innerText(),/参考本線（非購入）/);
   assert.match(await preview.innerText(),/参考別展開（非購入）/);
   assert.match(await preview.innerText(),/1-2-3/);
@@ -54,25 +59,31 @@ try{
   let autoDownloads=0; const onDownload=()=>{autoDownloads++;};page.on("download",onDownload);
   await page.getByRole("button",{name:"判定・保存",exact:true}).click();
   await page.getByRole("status").filter({hasText:"NOT_FORMAL_STATISTICS"}).waitFor({timeout:30000});
-  assert.equal(await draft.inputValue(),reference);
+  assert.equal(await draft.inputValue(),longReference);
   assert.equal(autoDownloads,0);
+  await assertStable();
+  const history=page.getByLabel("参考保存原本",{exact:true});
+  await history.locator("summary").first().click();await assertStable();
+  await history.locator("summary").first().click();
+  await shot(page,"prediction-long-saved-"+width);
   assert.match(await page.getByRole("status").filter({hasText:"NOT_FORMAL_STATISTICS"}).innerText(),/Web内に保存しました/);
   const archive=await page.evaluate(()=>JSON.parse(localStorage.getItem("kurari:prediction-reference-archive:v1")||"[]"));
-  assert.equal(archive.length,1);assert.equal(archive[0].raw,reference);assert.equal(archive[0].kind,"reference");
+  assert.equal(archive.length,1);assert.equal(archive[0].raw,longReference);assert.equal(archive[0].kind,"reference");
   assert.equal(await page.evaluate(()=>localStorage.getItem("kurari-data-labo-prediction-slots")),formalBefore);
   page.off("download",onDownload);
   const manualDownload=page.waitForEvent("download",{timeout:10000});
   await page.getByRole("button",{name:"貼付原文TXT（未検証）",exact:true}).click();
   const manualFile=await manualDownload;
-  assert.equal(await readFile(await manualFile.path(),"utf8"),reference);
+  assert.equal(await readFile(await manualFile.path(),"utf8"),longReference);
   assert.match(manualFile.suggestedFilename(),/raw-draft/);
-  assert.equal(await draft.inputValue(),reference);
+  assert.equal(await draft.inputValue(),longReference);
   console.log("PASS reference archive saved, formal slots unchanged, explicit raw TXT only",width);
   await page.reload();
   await page.getByLabel("参考保存原本",{exact:true}).waitFor({timeout:60000});
   assert.match(await page.getByLabel("参考保存原本",{exact:true}).innerText(),/1件/);
   assert.match(await preview.innerText(),/参考保存済み・正式成績外/);
-  assert.equal(await draft.inputValue(),reference,"reference original must be restored in the textarea after reload");
+  assert.equal(await draft.inputValue(),longReference,"reference original must be restored in the textarea after reload");
+  await assertStable();console.log("PASS prediction width stable after save, history expansion, reload",width);
   await page.goto(base+"#review-page");
   await page.getByLabel("参考保存原本（正式成績外）",{exact:true}).waitFor({timeout:30000});
   assert.match(await page.getByLabel("参考保存原本（正式成績外）",{exact:true}).textContent(),/1件/);

@@ -11673,9 +11673,9 @@ selectedWeatherFallbackText
             </div>
           </section>
 
-          <section style={{ display: "grid", gap: "24px" }}>
-            <div style={{ display: "grid", gridTemplateColumns: isPredictionCompactLayout ? "minmax(0, 1fr)" : "minmax(0, 0.92fr) minmax(420px, 1.08fr)", gap: "24px", alignItems: "start" }}>
-              <article style={{ borderRadius: "34px", border: "1px solid #ded5f0", background: "linear-gradient(145deg, rgba(255,255,255,0.99) 0%, rgba(247,242,255,0.98) 56%, rgba(243,249,255,0.98) 100%)", boxShadow: "0 24px 52px rgba(15, 23, 42, 0.06)", padding: isPredictionCompactLayout ? "22px" : "26px", display: "grid", gap: "18px" }}>
+          <section aria-label="予想入力レイアウト" style={{ display: "grid", gridTemplateColumns:"minmax(0, 1fr)", minWidth:0, maxWidth:"100%", gap: "24px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: isPredictionCompactLayout ? "minmax(0, 1fr)" : "minmax(0, 0.92fr) minmax(0, 1.08fr)", minWidth:0, maxWidth:"100%", gap: "24px", alignItems: "start" }}>
+              <article aria-label="GPT貼り付け用素材パネル" style={{ minWidth:0, maxWidth:"100%", boxSizing:"border-box", overflowWrap:"anywhere", borderRadius: "34px", border: "1px solid #ded5f0", background: "linear-gradient(145deg, rgba(255,255,255,0.99) 0%, rgba(247,242,255,0.98) 56%, rgba(243,249,255,0.98) 100%)", boxShadow: "0 24px 52px rgba(15, 23, 42, 0.06)", padding: isPredictionCompactLayout ? "22px" : "26px", display: "grid", gap: "18px" }}>
                 <div>
                   <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.18em", color: "#8c63c7", marginBottom: "7px" }}>GPT MATERIAL</div>
                   <div style={{ fontSize: isPredictionCompactLayout ? "25px" : "28px", fontWeight: 900, color: "#081224", lineHeight: 1.15 }}>GPT貼り付け用素材</div>
@@ -11826,17 +11826,17 @@ selectedWeatherFallbackText
                 </div>
               </article>)}
 
-              <div style={{ display: "grid", gap: "18px" }}>
-              <article style={{ borderRadius: "34px", border: "1px solid #e7dcf4", background: "linear-gradient(180deg, rgba(255,255,255,0.99) 0%, rgba(252,247,255,0.98) 56%, rgba(247,249,255,0.98) 100%)", boxShadow: "0 24px 52px rgba(15, 23, 42, 0.06)", padding: "24px" }}>
-                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "12px", marginBottom: "14px" }}>
-                  <div>
+              <div style={{ display: "grid", gridTemplateColumns:"minmax(0, 1fr)", minWidth:0, maxWidth:"100%", gap: "18px" }}>
+              <article aria-label="GPT予想貼り付けパネル" style={{ minWidth:0, maxWidth:"100%", boxSizing:"border-box", overflowWrap:"anywhere", borderRadius: "34px", border: "1px solid #e7dcf4", background: "linear-gradient(180deg, rgba(255,255,255,0.99) 0%, rgba(252,247,255,0.98) 56%, rgba(247,249,255,0.98) 100%)", boxShadow: "0 24px 52px rgba(15, 23, 42, 0.06)", padding: "24px" }}>
+                <div style={{ display: "flex", flexDirection:"column", minWidth:0, gap: "8px", marginBottom: "14px" }}>
+                  <div style={{minWidth:0}}>
                     <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.18em", color: "#8c63c7", marginBottom: "10px" }}>GPT PREDICTION</div>
                     <div style={{ fontSize: "28px", fontWeight: 900, color: "#081224", marginBottom: "8px", lineHeight: 1.15 }}>GPT予想貼り付け欄</div>
                     <div style={{ fontSize: "13px", color: "#526072", lineHeight: 1.9 }}>GPTの単R原文を貼り付けます。正式適格な原本は正式保存、締切後・発走後・未検証等は別の参考保管欄へ保存します。不適合な形式は理由を表示して原文を保持します。TXT出力は専用ボタンのみ。参考原本は正式券面・集計に使用しません。</div>
                   </div>
-                  {predictionSlotStatus || selectedPredictionSaveBlocked ? <span role="status" style={{ minWidth: 0, overflowWrap: "anywhere", padding: "6px 10px", fontSize: "12px", fontWeight: 900, color: "#7a67b8" }}>{selectedPredictionSaveBlocked ? "保存不整合：このRは集計・出力から除外しています" : predictionSlotStatus}</span> : null}
+                  {predictionSlotStatus || selectedPredictionSaveBlocked ? <span role="status" style={{ display:"block", minWidth: 0, maxWidth:"100%", boxSizing:"border-box", overflowWrap: "anywhere", padding: "6px 10px", fontSize: "12px", fontWeight: 900, color: "#7a67b8" }}>{selectedPredictionSaveBlocked ? "保存不整合：このRは集計・出力から除外しています" : predictionSlotStatus}</span> : null}
                 </div>
-                <div style={{ display: "grid", gap: "14px" }}>
+                <div style={{ display: "grid", gridTemplateColumns:"minmax(0, 1fr)", minWidth:0, gap: "14px" }}>
                   <div
   style={{
     display: "grid",
@@ -11885,7 +11885,7 @@ selectedWeatherFallbackText
                         setPredictionSlotDraft(event.target.value);
                       }}
                       placeholder={"ここにGPTの予想文を貼り付け\n例：\n本命：2 木村皆斗\n対抗：5 山岸佳太\n穴：1 纐纈洸翔\n展開：\n...\n買い目：\n..."}
-                      style={{ width: "100%", minHeight: "360px", maxHeight: "560px", borderRadius: "20px", border: "1px solid #e7def3", background: "rgba(255,255,255,0.97)", padding: "17px 18px", resize: "vertical", overflow: "auto", fontSize: "13px", lineHeight: 1.92, color: "#334155", outline: "none" }}
+                      style={{ width: "100%", maxWidth:"100%", minWidth:0, boxSizing:"border-box", height:"360px", minHeight: "360px", maxHeight: "560px", borderRadius: "20px", border: "1px solid #e7def3", background: "rgba(255,255,255,0.97)", padding: "17px 18px", resize: "vertical", overflow: "auto", fontSize: "13px", lineHeight: 1.92, color: "#334155", outline: "none" }}
                     />
                   </div>
                   {(() => {
@@ -11957,13 +11957,13 @@ selectedWeatherFallbackText
                     </button>
                   </div>
                   {referenceArchive.error && <div role="status">参考保管欄を読み取れません。既存原本は変更していません。</div>}
-                  {referenceArchive.records.length > 0 && <div aria-label="参考保存原本" style={{border:"1px solid #e7def3",borderRadius:"20px",padding:"12px",overflowWrap:"anywhere"}}>
+                  {referenceArchive.records.length > 0 && <div aria-label="参考保存原本" style={{border:"1px solid #e7def3",borderRadius:"20px",padding:"12px",minWidth:0,maxWidth:"100%",boxSizing:"border-box",overflowWrap:"anywhere"}}>
                     <strong>参考・未検証の保存原本（正式成績外） {referenceArchive.records.length}件</strong>
-                    {[...referenceArchive.records].reverse().map((record,i)=><details key={record.savedAt+"-"+i} style={{marginTop:"8px"}}><summary>{formatPredictionSlotSavedAt(record.savedAt)} ／ {record.kind} ／ {record.reasons.join(" / ")}</summary><pre style={{whiteSpace:"pre-wrap",fontSize:"11px",maxHeight:"360px",overflow:"auto"}}>{record.raw}</pre><button type="button" onClick={()=>{try{downloadPredictionArchive(record.raw,record,record.kind);}catch{setPredictionSlotStatus("参考原本のTXT出力に失敗しました");}}}>参考原本TXT（手動）</button></details>)}
+                    {[...referenceArchive.records].reverse().map((record,i)=><details key={record.savedAt+"-"+i} style={{marginTop:"8px"}}><summary>{formatPredictionSlotSavedAt(record.savedAt)} ／ {record.kind} ／ {record.reasons.join(" / ")}</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",minWidth:0,maxWidth:"100%",fontSize:"11px",maxHeight:"360px",overflow:"auto"}}>{record.raw}</pre><button type="button" onClick={()=>{try{downloadPredictionArchive(record.raw,record,record.kind);}catch{setPredictionSlotStatus("参考原本のTXT出力に失敗しました");}}}>参考原本TXT（手動）</button></details>)}
                   </div>}
                   {selectedSavedPredictionSlot && <div style={{ borderRadius: "20px", border: "1px solid #ece4f6", background: "rgba(255,255,255,0.90)", padding: "14px 16px" }}>
                     <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.14em", color: "#7b8a9d", marginBottom: "8px" }}>保存済みプレビュー</div>
-                    <div style={{ whiteSpace: "pre-wrap", fontSize: "12px", lineHeight: 1.9, color: "#526072", maxHeight: "220px", overflow: "auto" }}>{selectedSavedPredictionSlot?.predictionText || "このレースの保存済み予想はまだありません。"}</div>
+                    <div style={{ whiteSpace: "pre-wrap", overflowWrap:"anywhere", minWidth:0, maxWidth:"100%", fontSize: "12px", lineHeight: 1.9, color: "#526072", maxHeight: "220px", overflow: "auto" }}>{selectedSavedPredictionSlot?.predictionText || "このレースの保存済み予想はまだありません。"}</div>
                   </div>}
 
                 </div>
