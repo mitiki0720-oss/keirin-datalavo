@@ -48,3 +48,28 @@ test("blank response cannot erase observed payout publication",async()=>{
 test("already-valid published result incurs no extra calls",async()=>{
  const r=await run([confirmed]);assert.equal(r.attempt,1);assert.equal(r.race.resultStatus,"confirmed");
 });
+
+test("9-car same-bracket payouts 4=4 and 4-4 (observed in Sasebo 3R confirmed feed) are valid before finish publication",async()=>{
+ const c=structuredClone(waiting);
+ c.haraiGakuSubData.WH2HaraiGakuDispItemSubData=[payout("4=4")];
+ c.haraiGakuSubData.WT2HaraiGakuDispItemSubData=[payout("4-4")];
+ assert.equal(validateOfficialResultIdentity({raceNumber,date,venueCode,data:c,entries,detail}).kind,"awaiting-finish");
+ const r=await run([c]);assert.equal(r.attempt,1);assert.equal(r.race.resultStatus,"pending");
+ assert.equal(r.race.payouts.bracketQuinella[0].combination,"4=4");
+ assert.equal(r.race.payouts.bracketExacta[0].combination,"4-4");
+ assert.equal(officialResultToTodayRace(r.race,{entries:[]}),null);
+});
+for(const [key,combination] of [
+ ["WH2HaraiGakuDispItemSubData","1=1"],["WT2HaraiGakuDispItemSubData","3-3"],
+ ["WH2HaraiGakuDispItemSubData","7=7"],["SH2HaraiGakuDispItemSubData","4=4"],
+ ["ST2HaraiGakuDispItemSubData","4-4"],["RH3HaraiGakuDispItemSubData","4=4=5"],
+ ["RT3HaraiGakuDispItemSubData","4-4-5"],["WHaraiGakuDispItemSubData","4=4"]
+])test("still rejects invalid repeated component "+key+" "+combination,()=>{
+ const c=structuredClone(waiting);c.haraiGakuSubData[key]=[payout(combination)];
+ assert.throws(()=>validateOfficialResultIdentity({raceNumber,date,venueCode,data:c,entries,detail}),e=>e.message==="OFFICIAL_UNRANKED_PAYOUT_FORMAT_INVALID"&&e.payoutDiagnostic.field===key+"[0].kumiBan");
+});
+test("same bracket exception requires a verified complete nine-car roster",()=>{
+ const c=structuredClone(waiting);c.haraiGakuSubData.WH2HaraiGakuDispItemSubData=[payout("4=4")];
+ const e=structuredClone(entries),d=structuredClone(detail);e.sensyuTypeInfo.pop();d.C0201data.C0201racedtl.C0201sensyu.pop();
+ assert.throws(()=>validateOfficialResultIdentity({raceNumber,date,venueCode,data:c,entries:e,detail:d}),/OFFICIAL_UNRANKED_PAYOUT_FORMAT_INVALID/);
+});
