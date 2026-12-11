@@ -238,6 +238,28 @@ try{
   assert.equal([...body.matchAll(/^【(\d+)R】$/gm)].length,12);assert.match(body,/事故棄権/);
   assert.deepEqual(realErrors,[]);await shot(realPage,"sasebo-12-results");await realCtx.close();passed++;console.log("PASS SASEBO actual 12/12 clipboard and TXT");
  }
+ // Replay the actual checked-in Matsudo conflict (read-only).
+ if(actualFeed.date==="2026-12-11"&&actualOfficial.date===actualFeed.date&&date===actualFeed.date&&actualOfficial.venues.find(v=>v.venueCode==="31")?.races.find(r=>r.raceNumber===1)?.officialResultConflict?.status==="unresolved"){
+  const ctx=await browser.newContext({viewport:{width:1440,height:900},permissions:["clipboard-read","clipboard-write"],acceptDownloads:true});
+  const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+  await page.route("**/data/races/today.generated.json*",r=>r.fulfill({json:actualFeed}));
+  await page.route("**/data/races/keirin-jp-results.generated.json*",r=>r.fulfill({json:actualOfficial}));
+  await page.route("**/data/reviews/index.json*",r=>r.fulfill({json:{dates:[]}}));
+  await page.goto(base+"#review-page");
+  const card=page.locator("#review-venue-cards").getByRole("button").filter({hasText:"松戸"}).first();
+  await card.getByText("結果 12/12",{exact:true}).waitFor({timeout:60000});await card.click();
+  const area=page.locator("#review-export-material");
+  await area.getByText(/結果まとめをコピー.*12\/12/).first().waitFor({timeout:30000});
+  assert.match(await area.innerText(),/公式変更・精算保留: 1R/);
+  await area.getByRole("button",{name:"コピー",exact:true}).last().click();
+  await page.waitForFunction(async()=> (await navigator.clipboard.readText()).includes("【12R】"),{},{timeout:30000});
+  const body=await page.evaluate(()=>navigator.clipboard.readText());
+  assert.match(body,/結果資料収録R: 12\/12/);assert.match(body,/失格（斜行） \/ 落車棄権/);assert.match(body,/5-3-4/);assert.match(body,/精算・的中判定保留/);
+  const dl=page.waitForEvent("download",{timeout:30000});await area.getByRole("button",{name:"TXT",exact:true}).last().click();
+  assert.equal(await readFile(await (await dl).path(),"utf8"),body);
+  assert.deepEqual(errors,[]);await shot(page,"matsudo-conflict-material");await ctx.close();passed++;
+  console.log("PASS MATSUDO actual 12/12 clipboard/TXT and hold preserved");
+ }
  for(const width of [390,430]){
   const ctx=await browser.newContext({viewport:{width,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
   const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
