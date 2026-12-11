@@ -269,7 +269,14 @@ function classifyUnrankedPublication(context) {
         const count = ["RH3HaraiGakuDispItemSubData", "RT3HaraiGakuDispItemSubData"].includes(key) ? 3 : 2;
         const cars = combination.split(separator);
         if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/u.test(display) || numberValue(display) <= 0) throw unrankedPayoutError(field+".haraiGaku","positive numeric payout","nonpositive or invalid display");
-        if (cars.length !== count || cars.some(car => !/^[1-9]$/u.test(car)) || new Set(cars).size !== cars.length) throw unrankedPayoutError(field+".kumiBan","valid distinct components",{componentCount:cars.length,expectedCount:count,digitOnly:cars.every(car=>/^[1-9]$/u.test(car)),distinct:new Set(cars).size===cars.length});
+        // Two different riders may occupy the same bracket in a 9-rider event.
+        // Frame 4: cars 4/5; frame 5: 6/7; frame 6: 8/9. This exception is
+        // restricted to the two bracket bet types and a verified full 1..9 roster.
+        const bracket = key === "WH2HaraiGakuDispItemSubData" || key === "WT2HaraiGakuDispItemSubData";
+        const nineCarRoster = context.entries.sensyuTypeInfo.length === 9 &&
+          context.entries.sensyuTypeInfo.map(r=>clean(r.syaban)).sort().join("")==="123456789";
+        const sameBracket = bracket && nineCarRoster && cars.length===2 && cars[0]===cars[1] && /^[456]$/u.test(cars[0]);
+        if (cars.length !== count || cars.some(car => !/^[1-9]$/u.test(car)) || (new Set(cars).size !== cars.length && !sameBracket)) throw unrankedPayoutError(field+".kumiBan","valid components (same frame allowed for two-rider frames in 9-car bracket bets)",{componentCount:cars.length,expectedCount:count,digitOnly:cars.every(car=>/^[1-9]$/u.test(car)),distinct:new Set(cars).size===cars.length,bracket,nineCarRoster});
         if (row.kumiDispFlg !== true) throw unrankedPayoutError(field+".kumiDispFlg",true,typeof row.kumiDispFlg==="boolean"?row.kumiDispFlg:typeof row.kumiDispFlg);
         if (typeof row.ninkiDispFlg !== "boolean") throw unrankedPayoutError(field+".ninkiDispFlg","boolean",typeof row.ninkiDispFlg);
         numeric += 1;
