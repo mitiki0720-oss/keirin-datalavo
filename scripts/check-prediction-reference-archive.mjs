@@ -97,3 +97,18 @@ test("unified analysis copy retains ordinary originals, latest reference fallbac
  assert.doesNotMatch(result.map(x=>x.text).join("\n"),/OLD_RAW|SHOULD_NOT_REPLACE|OTHER_VENUE|OTHER_DATE/);
  assert.equal(records.length,5);
 });
+
+test("archived ordinary SKIP shadow rows compare without requiring REFERENCE_ONLY memo",()=>{
+ const text=raw.replace(/■参考分析[^\n]*\n参考本線候補:[^\n]*\n参考別展開候補:[^\n]*\n/,"").replace("【影目】\nなし","【影目】\n01 | 3連単 | 1-2-3 | TEST_ONLY").replace("POST_START_REFERENCE","PRE_START").replace("REFERENCE_ONLY","PRE_ELIGIBLE").replace("predictionStatus: HOLD","predictionStatus: READY");
+ assert.deepEqual(api.compareArchivedPredictionCandidates(text,"1-2-3"),{main:null,alternate:true,complete:true,hasCandidates:true});
+ assert.deepEqual(api.compareArchivedPredictionCandidates(text,"3-2-1"),{main:null,alternate:false,complete:true,hasCandidates:true});
+ const two=text.replace("3連単 | 1-2-3","2車単 | 1-2");assert.equal(api.compareArchivedPredictionCandidates(two,"1-2-4").alternate,true);
+ assert.equal(api.compareArchivedPredictionCandidates(text.replace("【影目】","【不明】"),"3-2-1").complete,false);
+});
+test("reference candidates remain separate; explicit empty list is not an unknown",()=>{
+ assert.deepEqual(api.compareArchivedPredictionCandidates(raw,"1-2-3"),{main:true,alternate:false,complete:true,hasCandidates:true});
+ assert.deepEqual(api.compareArchivedPredictionCandidates(raw,"4-5-6"),{main:false,alternate:false,complete:true,hasCandidates:true});
+ assert.deepEqual(api.compareArchivedPredictionCandidates(raw.replace("参考本線候補: 1-2-3、2-1-3","参考本線候補: なし"),"4-5-6"),{main:null,alternate:false,complete:true,hasCandidates:true});
+ assert.equal(api.compareArchivedPredictionCandidates(raw.replace("参考別展開候補: 3-2-1","参考別展開候補: 判定不能"),"4-5-6").complete,false);
+ assert.equal(api.compareArchivedPredictionCandidates(raw.replace("参考別展開候補: 3-2-1","参考別展開候補: 1-2-3"),"4-5-6").complete,false);
+});
