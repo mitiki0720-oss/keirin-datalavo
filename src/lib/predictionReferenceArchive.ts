@@ -1,0 +1,70 @@
+import type { PredictionArchiveKind } from "./predictionArchiveRouting";
+import type { PredictionSaveTarget } from "./predictionSaveRouting";
+
+// Separate local archive: never read by the formal slot, result settlement,
+// numeric metrics, Slack or DB export paths. Records are not ASOF evidence.
+export const PREDICTION_REFERENCE_ARCHIVE_KEY = "kurari:prediction-reference-archive:v1";
+export type PredictionReferenceRecord = PredictionSaveTarget & {
+  raceKey: string; raw: string; kind: PredictionArchiveKind; savedAt: string; reasons: string[];
+};
+type ReadStorage = Pick<Storage, "getItem">;
+type WriteStorage = Pick<Storage, "getItem" | "setItem">;
+const kinds = ["reference","excluded","late-review","legacy-review","original-review","raw-draft"];
+function isRecord(value:unknown): value is PredictionReferenceRecord {
+  if (!value || typeof value !== "object") return false;
+  const r = value as Partial<PredictionReferenceRecord>;
+  return typeof r.raceKey === "string" && !!r.raceKey && typeof r.raw === "string" && !!r.raw.trim()
+    && typeof r.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.date)
+    && typeof r.venue === "string" && !!r.venue.trim()
+    && typeof r.raceNumber === "number" && Number.isInteger(r.raceNumber) && r.raceNumber >= 1 && r.raceNumber <= 12
+    && typeof r.kind === "string" && kinds.includes(r.kind)
+    && typeof r.savedAt === "string" && Number.isFinite(Date.parse(r.savedAt))
+    && Array.isArray(r.reasons) && r.reasons.every(x => typeof x === "string");
+}
+function decode(raw:string|null):PredictionReferenceRecord[] {
+  const data:unknown = raw === null ? [] : JSON.parse(raw);
+  if (!Array.isArray(data) || !data.every(isRecord)) throw Error("INVALID_REFERENCE_ARCHIVE");
+  return data;
+}
+export function readPredictionReferenceArchive(storage:ReadStorage):PredictionReferenceRecord[] {
+  return decode(storage.getItem(PREDICTION_REFERENCE_ARCHIVE_KEY));
+}
+export function appendPredictionReferenceArchive(storage:WriteStorage, record:PredictionReferenceRecord):"saved"|"unchanged"|"blocked" {
+  try {
+    if (!isRecord(record) || record.kind === "raw-draft") return "blocked";
+    const previous=storage.getItem(PREDICTION_REFERENCE_ARCHIVE_KEY);
+    const records=decode(previous);
+    if (records.some(r=>r.raceKey===record.raceKey && r.date===record.date && r.venue===record.venue && r.raceNumber===record.raceNumber && r.raw===record.raw && r.kind===record.kind)) return "unchanged";
+    const next=JSON.stringify([...records,record]);
+    if (storage.getItem(PREDICTION_REFERENCE_ARCHIVE_KEY)!==previous) return "blocked";
+    storage.setItem(PREDICTION_REFERENCE_ARCHIVE_KEY,next);
+    return storage.getItem(PREDICTION_REFERENCE_ARCHIVE_KEY)===next?"saved":"blocked";
+  } catch { return "blocked"; }
+}
+// Explicit non-ticket lists inside the reference prose. Do not infer combinations
+// from commentary, NC1 JSON or result text. The raw text is always preserved.
+export function parsePredictionReferenceCandidates(raw:string) {
+  const lines=raw.normalize("NFKC").replace(/\r\n?/g,"\n").split("\n").map(x=>x.trim());
+  const memo=lines.slice(lines.indexOf("【設計メモ】")+1);
+  const read=(key:string)=>memo.filter(l=>l.startsWith(key+":")).map(l=>l.slice(key.length+1).trim());
+  if (read("evaluationEligibility").join("")!=="REFERENCE_ONLY" ||
+    read("analysisTimeClass").some(x=>!["PRE_START","POST_START_REFERENCE"].includes(x)) ||
+    read("analysisTimeClass").length!==1 || read("analysisStatus").includes("CANCELLED")) return {main:[],alternate:[]};
+  const start=lines.indexOf("【展開】"),end=lines.indexOf("【買い目】");
+  if(start<0||end<=start) return {main:[],alternate:[]};
+  const section=lines.slice(start+1,end);
+  const heading=section.indexOf("■参考分析(購入・正式成績対象外)");
+  if(heading<0)return {main:[],alternate:[]};
+  const rest=section.slice(heading+1);
+  const boundary=rest.findIndex(l=>l.startsWith("■"));
+  const block=boundary<0?rest:rest.slice(0,boundary);
+  const list=(label:string):string[]=>{
+    const values=block.filter(l=>l.startsWith(label+":")).map(l=>l.slice(label.length+1).trim());
+    if(values.length!==1||values[0]==="なし"||values[0]==="判定不能")return [];
+    const items=values[0].split(/[,、\s]+/u).filter(Boolean);
+    return items.length<=30&&items.every(x=>/^[1-9]-[1-9]-[1-9]$/.test(x)&&new Set(x.split("-")).size===3)&&new Set(items).size===items.length?items:[];
+  };
+  const main=list("参考本線候補"),alternate=list("参考別展開候補");
+  if(alternate.some(x=>main.includes(x)))return {main:[],alternate:[]};
+  return {main,alternate};
+}
