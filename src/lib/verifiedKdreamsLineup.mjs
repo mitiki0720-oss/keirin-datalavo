@@ -21,7 +21,7 @@ export function lineupRosterMatches(left, right) {
 }
 // 16-digit Kdreams id: venue(2), event start(8), day number(2), race number(4).
 export function kdreamsRaceIdMatches(raceId, date, venueCode, raceNo) {
-  if (!/^\d{16}$/u.test(raceId ?? "") || !/^\d{4}-\d{2}-\d{2}$/u.test(date ?? "")
+  if (typeof raceId !== "string" || !/^\d{16}$/u.test(raceId) || !/^\d{4}-\d{2}-\d{2}$/u.test(date ?? "")
     || !/^\d{2}$/u.test(venueCode ?? "") || !Number.isInteger(raceNo) || raceNo < 1 || raceNo > 12
     || raceId.slice(0, 2) !== venueCode || Number(raceId.slice(12)) !== raceNo) return false;
   const startDate = raceId.slice(2, 6) + "-" + raceId.slice(6, 8) + "-" + raceId.slice(8, 10);
@@ -35,7 +35,7 @@ export function kdreamsRaceIdMatches(raceId, date, venueCode, raceNo) {
 export function verifiedKdreamsGroupedLineup(race, context = {}) {
   const o = race?.lineupObservation;
   const riders = race?.riders ?? [];
-  if (!o || o.identityConflict || o.provider !== "kdreams" || race.isGirls
+  if (!o || !Array.isArray(riders) || riders.some(r => !r) || o.identityConflict || o.provider !== "kdreams" || race.isGirls
     || /ガールズ|[ＬL]級/u.test(String(race.title ?? ""))
     || riders.some(r => /^L[12]$/iu.test(String(r.grade ?? "")))) return "";
   if (o.date !== race.date || o.venueCode !== race.venueCode || o.raceNo !== race.raceNo
@@ -45,7 +45,7 @@ export function verifiedKdreamsGroupedLineup(race, context = {}) {
     || !/^\d{2}$/u.test(o.venueCode ?? "")
     || !/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/u.test(o.fetchedAt ?? "")) return "";
   const observed = Date.parse(o.fetchedAt);
-  const start = /^\d{1,2}:\d{2}$/u.test(race.time ?? "")
+  const start = /^(?:[01]?\d|2[0-3]):[0-5]\d$/u.test(race.time ?? "")
     ? Date.parse(o.date + "T" + race.time.padStart(5, "0") + ":00+09:00") : NaN;
   if (!Number.isFinite(observed) || !Number.isFinite(start) || observed >= start
     || new Date(observed + 9 * 3600000).toISOString().slice(0, 10) !== o.date) return "";
