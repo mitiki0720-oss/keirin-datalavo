@@ -9,7 +9,7 @@ import { fetchWithRetry } from "./lib/fetch-with-retry.mjs";
 import { classifyOddsPage, classifyRacecardFailure, createOddsAcquisition, hasConflictingTrifectaPrices, retainPreRaceOddsSnapshot, reusableVerifiedOdds, validateKdreamsRaceLink, validateTrifectaOdds } from "./lib/odds-acquisition.mjs";
 import { assertCurrentDayWriteDate, attachKdreamsDetailLinks, buildOfficialTodayVenues, indexOfficialTodayRaces, indexOfficialTodayResults, isFreshOfficialResultSnapshot, mergeOfficialTodayRiders, officialResultToTodayRace, validateOfficialTodayEntries } from "./lib/official-today-source.mjs";
 import { isOfficialResultOnHold, withOfficialResultHold } from "../src/lib/officialResultConflict.mjs";
-import { verifiedKdreamsGroupedLineup, kdreamsRaceIdMatches, lineupRosterSnapshot, lineupRosterMatches } from "../src/lib/verifiedKdreamsLineup.mjs";
+import { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup, createLineupCorroboration, kdreamsRaceIdMatches, lineupRosterSnapshot, lineupRosterMatches } from "../src/lib/verifiedKdreamsLineup.mjs";
 import { probeVenueOfficialSite } from "./lib/venue-official-sources.mjs";
 
 const KDREAMS_RACECARD_URL = "https://keirin.kdreams.jp/racecard/";
@@ -1010,8 +1010,19 @@ function isVenueInPhaseSession(venue, updatePhase) {
   return updatePhase.catchUp || updatePhase.session === "all" || venue?.session === updatePhase.session;
 }
 
-function shouldFetchLineupForRace(race, venue, updatePhase) {
+function shouldFetchLineupForRace(race, venue, updatePhase, context = {}) {
   if (!isVenueInPhaseSession(venue, updatePhase)) return false;
+  // Flat car order and invalid raw grouping are not complete lineup evidence.
+  const start = /^\d{4}-\d{2}-\d{2}$/u.test(context.date ?? "") &&
+    /^(?:[01]?\d|2[0-3]):[0-5]\d$/u.test(context.startTime ?? "")
+    ? Date.parse(context.date + "T" + context.startTime.padStart(5, "0") + ":00+09:00") : NaN;
+  const now = context.nowMs ?? Date.now();
+  const girls = race?.isGirls || /ガールズ|女子|[ＬL]級/u.test(String(race?.title ?? ""))
+    || race?.riders?.some(r => /^L[12]$/iu.test(String(r.grade ?? r.raceClass ?? "")));
+  if (SOURCE_POLICY.kdreams && race && !girls && Number.isFinite(start) && now < start &&
+    race.resultStatus !== "confirmed" && !["cancelled", "postponed", "suspended", "finished"].includes(race.raceOperationStatus) &&
+    (updatePhase.catchUp || ["lineup", "odds"].includes(updatePhase.phase)) &&
+    !verifiedKdreamsGroupedLineup(race, context) && !verifiedCorroboratedLineup(race, context)) return true;
   if (updatePhase.catchUp && !hasLineupValue(race)) return true;
   if (!(["lineup", "backfill", "final"].includes(updatePhase.phase))) return false;
   return !hasLineupValue(race) || !isRaceLineupCheckedOrComplete(race);
@@ -3267,7 +3278,12 @@ function mergeRaceDetailWithFallback(primary, fallback) {
   const safeFallback = fallback ?? createEmptyRaceDetail(primary?.raceNo ?? 0, "fallback unavailable");
   const primaryHasData = hasMeaningfulRaceData(safePrimary);
   const fallbackHasData = hasMeaningfulRaceData(safeFallback);
-  const kdreamsLineupOwner = safePrimary.kdreamsLineupRaw ? safePrimary : safeFallback;
+  const fallbackStart = /^\d{4}-\d{2}-\d{2}$/u.test(safeFallback.date ?? "") &&
+    /^(?:[01]?\d|2[0-3]):[0-5]\d$/u.test(safeFallback.time ?? "")
+    ? Date.parse(safeFallback.date + "T" + safeFallback.time.padStart(5, "0") + ":00+09:00") : NaN;
+  const keepPreStartLineup = Boolean(verifiedCorroboratedLineup(safeFallback)) &&
+    Date.parse(safePrimary.lineupObservation?.fetchedAt ?? "") >= fallbackStart;
+  const kdreamsLineupOwner = keepPreStartLineup ? safeFallback : safePrimary.kdreamsLineupRaw ? safePrimary : safeFallback;
 
   const merged = {
     raceNo: safePrimary.raceNo ?? safeFallback.raceNo,
@@ -3280,10 +3296,11 @@ function mergeRaceDetailWithFallback(primary, fallback) {
     oddsparkLineupRawDiagnostic: safePrimary.oddsparkLineupRawDiagnostic || safeFallback.oddsparkLineupRawDiagnostic,
     winticketLineupRaw: safePrimary.winticketLineupRaw || safeFallback.winticketLineupRaw,
     netkeirinLineupRaw: safePrimary.netkeirinLineupRaw || safeFallback.netkeirinLineupRaw,
-    kdreamsLineupRaw: safePrimary.kdreamsLineupRaw || safeFallback.kdreamsLineupRaw,
+    kdreamsLineupRaw: kdreamsLineupOwner.kdreamsLineupRaw || "",
     date: kdreamsLineupOwner.date || "",
     venueCode: kdreamsLineupOwner.venueCode || "",
     lineupObservation: kdreamsLineupOwner.lineupObservation ?? null,
+    lineupCorroboration: kdreamsLineupOwner.lineupCorroboration ?? null,
     sourceName: safePrimary.sourceName || safeFallback.sourceName || "",
     sourceType: safePrimary.sourceType || safeFallback.sourceType || "unknown",
     sourceFetchedAt: safePrimary.sourceFetchedAt || safeFallback.sourceFetchedAt || "",
@@ -4286,7 +4303,7 @@ async function loadOfficialTodayResults(todayIso, shouldRefresh) {
   return stored ? { payload: stored, freshness: "STALE" } : null;
 }
 
-function applyOfficialEntryToRace(race, officialRace, venueName) {
+function applyOfficialEntryToRace(race, officialRace, venueName, context = {}) {
   if (!officialRace) return race;
   let riders;
   try {
@@ -4300,13 +4317,25 @@ function applyOfficialEntryToRace(race, officialRace, venueName) {
     ? { ...race.lineupObservation, identityConflict: true }
     : race.lineupObservation;
   const mergedLineupRace = { ...race, riders, lineupObservation, time: startTime || race.time };
+  const checkedAt = context.checkedAt ?? new Date().toISOString();
+  const newCorroboration = createLineupCorroboration(mergedLineupRace, officialRace, { ...context, checkedAt });
+  const start = /^\d{4}-\d{2}-\d{2}$/u.test(race.date ?? "") &&
+    /^(?:[01]?\d|2[0-3]):[0-5]\d$/u.test(mergedLineupRace.time ?? "")
+    ? Date.parse(race.date + "T" + mergedLineupRace.time.padStart(5, "0") + ":00+09:00") : NaN;
+  // Preserve a genuine pre-start observation through post-start updates.
+  // Fresh pre-start disagreement invalidates the current-view candidate.
+  const retainEarlier = (Date.parse(checkedAt) >= start || !officialRace.officialLineup?.positions?.length) &&
+    Boolean(verifiedCorroboratedLineup(mergedLineupRace, context));
+  const lineupCorroboration = newCorroboration ?? (retainEarlier ? race.lineupCorroboration : null);
+  const verifiedCross = verifiedCorroboratedLineup({ ...mergedLineupRace, lineupCorroboration }, context);
   return {
     ...race,
     time: /^\d{1,2}:\d{2}$/.test(startTime) ? startTime : race.time,
     title: officialRace.raceMeta?.raceName || race.title || "",
-    // JSJ005 is car order only; never flatten a verified Kdreams grouped observation.
+    // JSJ005 flat strings alone are not grouping evidence.
     lineupObservation,
-    lineup: verifiedKdreamsGroupedLineup(mergedLineupRace) || officialRace.lineup || race.lineup,
+    lineupCorroboration,
+    lineup: verifiedKdreamsGroupedLineup(mergedLineupRace) || verifiedCross || officialRace.lineup || race.lineup,
     isGirls: Boolean(race.isGirls || (officialRace.entries.length > 0
       && officialRace.entries.every((entry) => /^L[12]$/iu.test(String(entry.raceClass ?? "").trim())))),
     riders,
@@ -4515,7 +4544,7 @@ async function main() {
           ...extra,
           riders: Array.isArray(extra.riders) && extra.riders.length ? extra.riders : reusableRace.riders,
         });
-        if (officialEntries) fetchedRaces[fetchedRaces.length - 1] = applyOfficialEntryToRace(fetchedRaces[fetchedRaces.length - 1], officialRaces.get(`${venue.venueCode}:${raceNo}`), venue.venue);
+        if (officialEntries) fetchedRaces[fetchedRaces.length - 1] = applyOfficialEntryToRace(fetchedRaces[fetchedRaces.length - 1], officialRaces.get(`${venue.venueCode}:${raceNo}`), venue.venue, { date: todayIso, venueCode: venue.venueCode });
         if (officialResults) fetchedRaces[fetchedRaces.length - 1] = applyOfficialResultToRace(fetchedRaces[fetchedRaces.length - 1], officialResultRaces.get(`${venue.venueCode}:${raceNo}`), officialRaces.get(`${venue.venueCode}:${raceNo}`), venue.venue, officialResults.source?.fetchCompletedAt ?? "");
         cacheReusedCount += 1;
         console.log(`[skip] ${venue.venue} ${raceNo}R finalized complete; skip all fetch`);
@@ -4534,7 +4563,7 @@ async function main() {
       cacheFetchedCount += 1;
       const netkeirinRaceId = buildNetkeirinRaceId(todayIso, venue.venueCode, raceNo);
       const needsSeedDetail = !effectiveCachedRace || !String(effectiveCachedRace.time ?? "").trim() || !String(effectiveCachedRace.title ?? "").trim();
-      const fetchLineup = shouldFetchLineupForRace(effectiveCachedRace, venue, updatePhase);
+      const fetchLineup = shouldFetchLineupForRace(effectiveCachedRace, venue, updatePhase, preOddsContext);
       const fetchRiderDetail = shouldFetchRiderDetailForRace(effectiveCachedRace, venue, updatePhase);
       // During the existing odds window, migrate a legacy cache lacking a proven pre-start snapshot.
       // Do not add an out-of-window request or change final/result fetch policy.
@@ -4736,7 +4765,7 @@ async function main() {
           ...preOddsContext, reusedAt: new Date().toISOString(),
         }),
       });
-      if (officialEntries) fetchedRaces[fetchedRaces.length - 1] = applyOfficialEntryToRace(fetchedRaces[fetchedRaces.length - 1], officialRaces.get(`${venue.venueCode}:${raceNo}`), venue.venue);
+      if (officialEntries) fetchedRaces[fetchedRaces.length - 1] = applyOfficialEntryToRace(fetchedRaces[fetchedRaces.length - 1], officialRaces.get(`${venue.venueCode}:${raceNo}`), venue.venue, { date: todayIso, venueCode: venue.venueCode });
       if (officialResults) fetchedRaces[fetchedRaces.length - 1] = applyOfficialResultToRace(fetchedRaces[fetchedRaces.length - 1], officialResultRaces.get(`${venue.venueCode}:${raceNo}`), officialRaces.get(`${venue.venueCode}:${raceNo}`), venue.venue, officialResults.source?.fetchCompletedAt ?? "");
     }
 
