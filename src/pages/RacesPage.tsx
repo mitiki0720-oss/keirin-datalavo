@@ -590,6 +590,7 @@ type LiveRaceOperationStatus = LiveVenueOperationStatus | "finished";
 
 type LiveRaceDetail = {
   lineupObservation?: PredictionRaceItem["lineupObservation"];
+  lineupCorroboration?: PredictionRaceItem["lineupCorroboration"];
   isGirls?: boolean;
   raceNo: number;
   time: string;
