@@ -3241,16 +3241,21 @@ const hasPredictionLineupEvidence = (race: PredictionRaceItem | null | undefined
     && new Set(cars).size === cars.length && riderCars.every((car) => cars.includes(car));
 };
 
-const resolvePredictionLineup = (race?: PredictionRaceItem | null) => {
+const resolvePredictionLineup = (race?: PredictionRaceItem | null, context: { date?: string; venueCode?: string } = {}) => {
   const candidates = getPredictionLineupCandidates(race).map((candidate) => ({
     ...candidate,
     parsed: parsePredictionLineupRaw(candidate.raw),
   }));
-  const groupedCandidate = isPredictionGirlsRace(race)
+  const contextMatches = (!context.date || race?.date === context.date) && (!context.venueCode || race?.venueCode === context.venueCode);
+  const groupedCandidate = !contextMatches || isPredictionGirlsRace(race)
     ? null
     : candidates.find((candidate) => candidate.parsed.hasExplicitGroups
       && hasPredictionLineupEvidence(race, candidate.source, candidate.parsed.orderCars)) ?? null;
-  const orderCandidate = groupedCandidate ?? candidates.find((candidate) => candidate.parsed.orderCars.length > 0) ?? null;
+  const riderCars = (race?.riders ?? []).map(rider => String(rider.carNo ?? "").trim());
+  const orderCandidate = groupedCandidate ?? candidates.find(({ parsed }) => parsed.orderCars.length > 0
+    && new Set(parsed.orderCars).size === parsed.orderCars.length
+    && (!riderCars.length || (riderCars.length === parsed.orderCars.length
+      && new Set(riderCars).size === riderCars.length && riderCars.every(car => parsed.orderCars.includes(car))))) ?? null;
 
   return {
     groupedCandidate,
@@ -3265,9 +3270,10 @@ const resolvePredictionLineup = (race?: PredictionRaceItem | null) => {
 
 // RACES and Prediction/GPT use this same verified group resolution.
 export const buildPredictionVerifiedLineupRaw = (race?: PredictionRaceItem | null, context: { date?: string; venueCode?: string } = {}) => {
-  if ((context.date && race?.date !== context.date) || (context.venueCode && race?.venueCode !== context.venueCode)) return "";
-  return resolvePredictionLineup(race).groupedCandidate?.raw ?? "";
+  return resolvePredictionLineup(race, context).groupedCandidate?.raw ?? "";
 };
+export const buildPredictionLineupOrderRaw = (race?: PredictionRaceItem | null, context: { date?: string; venueCode?: string } = {}) =>
+  resolvePredictionLineup(race, context).orderCandidate?.parsed.orderCars.join(" ") ?? "";
 
 export const buildPredictionLineupDisplay = (race?: PredictionRaceItem | null) => {
   const lineup = resolvePredictionLineup(race);
@@ -8772,7 +8778,8 @@ function getPredictionRookieLineupNote(category: PredictionRookieRaceCategory) {
 
 function buildPredictionKdreamsLineupExport(race?: PredictionRaceItem | null) {
   const kdreamsRaw = String(race?.kdreamsLineupRaw ?? "").trim();
-  const verifiedCandidate = resolvePredictionLineup(race).groupedCandidate;
+  const resolved = resolvePredictionLineup(race);
+  const verifiedCandidate = resolved.groupedCandidate;
   const fallbackRaw = String(
     race?.charilotoLineupRaw ||
     race?.oddsparkLineupRaw ||
@@ -8781,7 +8788,7 @@ function buildPredictionKdreamsLineupExport(race?: PredictionRaceItem | null) {
     race?.lineup ||
     ""
   ).trim();
-  const rawLineup = verifiedCandidate?.raw || kdreamsRaw || fallbackRaw;
+  const rawLineup = verifiedCandidate?.raw || resolved.orderCandidate?.raw || kdreamsRaw || fallbackRaw;
   const hasRaceDetail = Boolean(
     (race?.riders?.length ?? 0) > 0 ||
     (race?.oddsTrifecta?.length ?? 0) > 0 ||
@@ -8814,14 +8821,12 @@ function buildPredictionKdreamsLineupExport(race?: PredictionRaceItem | null) {
     ...(kdreamsRaw ? [`- KDreams raw: ${kdreamsRaw}`] : []),
     ...(!kdreamsRaw ? [`- 代替周回予想: ${carOrderOnly ? "ライン未確認" : "区切り候補あり"}`] : []),
     ...(verifiedCandidate ? [`- 区切り候補の証跡: ${verifiedCandidate.source} / ${race?.lineupObservation?.fetchedAt}`] : []),
-    `- ${carOrderOnly ? "車番順（ライン未確認）" : "周回予想"}: ${parsed.orderLabel || rawLineup}`,
+    `- ${carOrderOnly ? "車番順（ライン未確認）" : "周回予想"}: ${resolved.orderLabel || "未確認"}`,
     ...(hasGroupedLineup
       ? [`- ライン区切り: ${parsed.groupedGroups.join(" / ")}`]
-      : race?.isGirls && parsed.orderLabel
+      : isPredictionGirlsRace(race) && resolved.orderLabel
         ? ["- ライン区切り: 周回予想のみ。ライン区切りなし"]
-        : parsed.orderLabel
-          ? ["- ライン区切り: 未確認（HOLD：未照合の原文をライン・役割の根拠として使用しない）"]
-          : []),
+        : ["- ライン区切り: 未確認（HOLD：未照合の原文をライン・役割の根拠として使用しない）"]),
     ...(shouldShowRookieNote ? [`- ${rookieNote}`] : []),
   ].join("\n");
 }
