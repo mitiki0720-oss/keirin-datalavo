@@ -9,7 +9,7 @@ import { fetchWithRetry } from "./lib/fetch-with-retry.mjs";
 import { classifyOddsPage, classifyRacecardFailure, createOddsAcquisition, hasConflictingTrifectaPrices, retainPreRaceOddsSnapshot, reusableVerifiedOdds, validateKdreamsRaceLink, validateTrifectaOdds } from "./lib/odds-acquisition.mjs";
 import { assertCurrentDayWriteDate, attachKdreamsDetailLinks, buildOfficialTodayVenues, indexOfficialTodayRaces, indexOfficialTodayResults, isFreshOfficialResultSnapshot, mergeOfficialTodayRiders, officialResultToTodayRace, validateOfficialTodayEntries } from "./lib/official-today-source.mjs";
 import { isOfficialResultOnHold, withOfficialResultHold } from "../src/lib/officialResultConflict.mjs";
-import { verifiedKdreamsGroupedLineup } from "../src/lib/verifiedKdreamsLineup.mjs";
+import { verifiedKdreamsGroupedLineup, kdreamsRaceIdMatches, lineupRosterSnapshot, lineupRosterMatches } from "../src/lib/verifiedKdreamsLineup.mjs";
 import { probeVenueOfficialSite } from "./lib/venue-official-sources.mjs";
 
 const KDREAMS_RACECARD_URL = "https://keirin.kdreams.jp/racecard/";
@@ -2932,12 +2932,13 @@ async function fetchKdreamsRaceDetail(slug, kdreamsRaceId, raceNo, saveSample = 
   const observedVenueCode = /^\d{16}$/u.test(String(kdreamsRaceId)) ? String(kdreamsRaceId).slice(0, 2) : "";
   if ((context.date && observedDate !== context.date)
     || (context.venueCode && observedVenueCode !== String(context.venueCode))
-    || Number(String(kdreamsRaceId).slice(-2)) !== Number(raceNo)) {
+    || !kdreamsRaceIdMatches(String(kdreamsRaceId), observedDate, observedVenueCode, Number(raceNo))) {
     return createEmptyRaceDetail(raceNo, `kdreams racedetail identity/date mismatch: ${url}`);
   }
   const lineupObservation = lineupData.lineup && observedDate && observedVenueCode
     && Number(String(kdreamsRaceId).slice(-2)) === Number(raceNo)
-    ? { date: observedDate, venueCode: observedVenueCode, raceNo, provider: "kdreams", fetchedAt }
+    ? { date: observedDate, venueCode: observedVenueCode, raceNo, provider: "kdreams", fetchedAt,
+      version: 2, raw: String(lineupData.rawText ?? "").trim(), sourceUrl: url, roster: lineupRosterSnapshot(riders) }
     : null;
   const raceOperation = normalizeOperationStatus(`${title} ${stripTags(html).slice(0, 3000)}`, "scheduled");
   const baseSourceNote = lineupData.lineup
@@ -4295,12 +4296,17 @@ function applyOfficialEntryToRace(race, officialRace, venueName) {
     riders = mergeOfficialTodayRiders(officialRace.entries, []);
   }
   const startTime = String(officialRace.raceMeta?.startTime ?? "").trim();
+  const lineupObservation = race.lineupObservation && !lineupRosterMatches(race.riders, officialRace.entries)
+    ? { ...race.lineupObservation, identityConflict: true }
+    : race.lineupObservation;
+  const mergedLineupRace = { ...race, riders, lineupObservation, time: startTime || race.time };
   return {
     ...race,
     time: /^\d{1,2}:\d{2}$/.test(startTime) ? startTime : race.time,
     title: officialRace.raceMeta?.raceName || race.title || "",
     // JSJ005 is car order only; never flatten a verified Kdreams grouped observation.
-    lineup: verifiedKdreamsGroupedLineup({ ...race, riders, time: startTime || race.time }) || officialRace.lineup || race.lineup,
+    lineupObservation,
+    lineup: verifiedKdreamsGroupedLineup(mergedLineupRace) || officialRace.lineup || race.lineup,
     isGirls: Boolean(race.isGirls || (officialRace.entries.length > 0
       && officialRace.entries.every((entry) => /^L[12]$/iu.test(String(entry.raceClass ?? "").trim())))),
     riders,
