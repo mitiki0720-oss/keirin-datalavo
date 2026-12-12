@@ -21,6 +21,7 @@ import type { ReactNode } from "react";
 import { raceScheduleData } from "../data/raceScheduleData";
 import type { RaceScheduleItem } from "../types/raceSchedule";
 import { getRaceEventDayLabel } from "../utils/raceEventDay";
+import { verifiedKdreamsGroupedLineup } from "../lib/verifiedKdreamsLineup.mjs";
 const PAGE_MAX_WIDTH = "2040px";
 const OPEN_METEO_GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search";
 const OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
@@ -615,6 +616,7 @@ type LiveRaceDetail = {
 
 type LiveTodayVenueItem = {
   id: string;
+  venueCode?: string;
   venue: string;
   title: string;
   grade: string;
@@ -2815,11 +2817,13 @@ const selectedRaceResultCards = [
   const coreBuyLabel = selectedRace?.coreBuy?.trim() || "整理中";
   const coreFadeLabel = selectedRace?.coreFade?.trim() || "整理中";
   const raceTitleLabel = selectedRace?.title?.trim() || "レース名反映待ち";
-  const hasRawRaceLineup = Boolean(selectedRace?.lineup?.trim());
-  const raceHasGirls = /ガールズ|L級/u.test(String(selectedRace?.title ?? ""));
-  const parsedRaceLineup = raceHasGirls ? null : parseRacesPageLineup(selectedRace?.lineup);
-  const raceLineupLabel = selectedRace?.lineup?.trim()
-    ? parsedRaceLineup?.display ?? `車番順（ライン未確認）: ${normalizeRacesPageLineupRaw(selectedRace.lineup)}`
+  const verifiedRaceLineup = verifiedKdreamsGroupedLineup(selectedRace, { date: generatedDate, venueCode: selectedVenue?.venueCode });
+  const displayedRaceLineup = verifiedRaceLineup || selectedRace?.lineup;
+  const hasRawRaceLineup = Boolean(displayedRaceLineup?.trim());
+  const raceHasGirls = /ガールズ|L級/u.test(String(selectedRace?.title ?? "")) || Boolean(selectedRace?.riders?.some(rider => /^L[12]$/iu.test(String(rider.grade ?? ""))));
+  const parsedRaceLineup = raceHasGirls ? null : parseRacesPageLineup(displayedRaceLineup);
+  const raceLineupLabel = displayedRaceLineup?.trim()
+    ? parsedRaceLineup?.display ?? `車番順（ライン未確認）: ${normalizeRacesPageLineupRaw(displayedRaceLineup)}`
     : "並び予想未登録";
   const raceLineupFixedLabel = !hasRawRaceLineup
     ? "並び予想未登録"
@@ -3085,7 +3089,7 @@ const selectedRaceResultCards = [
   };
 
   const predictionCandidates = buildRacesPagePredictionCandidates(selectedRiders, {
-    lineup: raceHasGirls ? undefined : selectedRace?.lineup,
+    lineup: raceHasGirls ? undefined : displayedRaceLineup,
     lead: selectedRace?.lead,
     venueName: selectedVenue?.venue,
     shbNameLookup,

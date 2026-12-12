@@ -9,6 +9,7 @@ import { fetchWithRetry } from "./lib/fetch-with-retry.mjs";
 import { classifyOddsPage, classifyRacecardFailure, createOddsAcquisition, hasConflictingTrifectaPrices, retainPreRaceOddsSnapshot, reusableVerifiedOdds, validateKdreamsRaceLink, validateTrifectaOdds } from "./lib/odds-acquisition.mjs";
 import { assertCurrentDayWriteDate, attachKdreamsDetailLinks, buildOfficialTodayVenues, indexOfficialTodayRaces, indexOfficialTodayResults, isFreshOfficialResultSnapshot, mergeOfficialTodayRiders, officialResultToTodayRace, validateOfficialTodayEntries } from "./lib/official-today-source.mjs";
 import { isOfficialResultOnHold, withOfficialResultHold } from "../src/lib/officialResultConflict.mjs";
+import { verifiedKdreamsGroupedLineup } from "../src/lib/verifiedKdreamsLineup.mjs";
 import { probeVenueOfficialSite } from "./lib/venue-official-sources.mjs";
 
 const KDREAMS_RACECARD_URL = "https://keirin.kdreams.jp/racecard/";
@@ -4298,7 +4299,8 @@ function applyOfficialEntryToRace(race, officialRace, venueName) {
     ...race,
     time: /^\d{1,2}:\d{2}$/.test(startTime) ? startTime : race.time,
     title: officialRace.raceMeta?.raceName || race.title || "",
-    lineup: officialRace.lineup || race.lineup,
+    // JSJ005 is car order only; never flatten a verified Kdreams grouped observation.
+    lineup: verifiedKdreamsGroupedLineup({ ...race, riders, time: startTime || race.time }) || officialRace.lineup || race.lineup,
     isGirls: Boolean(race.isGirls || (officialRace.entries.length > 0
       && officialRace.entries.every((entry) => /^L[12]$/iu.test(String(entry.raceClass ?? "").trim())))),
     riders,
@@ -4914,7 +4916,7 @@ async function main() {
 
 const entrypoint = debugKdreamsOdds ? runKdreamsOddsDebug : main;
 
-export const todayUpdateTestApi = { resolveUpdatePhase, shouldFetchLineupForRace, shouldFetchRiderDetailForRace, shouldFetchOddsForRace, shouldFetchResultForRace, applyOfficialResultToRace, mergeRaceDetailWithFallback, buildOfficialAllRefundRaceMap, applyOfficialAllRefundResults };
+export const todayUpdateTestApi = { resolveUpdatePhase, shouldFetchLineupForRace, shouldFetchRiderDetailForRace, shouldFetchOddsForRace, shouldFetchResultForRace, applyOfficialResultToRace, applyOfficialEntryToRace, mergeRaceDetailWithFallback, buildOfficialAllRefundRaceMap, applyOfficialAllRefundResults };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) entrypoint().catch((error) => {
   console.error(error);

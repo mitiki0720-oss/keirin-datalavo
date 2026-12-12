@@ -7,6 +7,7 @@ import { makePredictionArchive, isNonformalV12Text, type PredictionArchiveKind }
 import { appendPredictionReferenceArchive, readPredictionReferenceArchive, parsePredictionReferenceCandidates } from "../lib/predictionReferenceArchive";
 import { resolveOfficialSaveTiming, verifyPredictionRoster, verifyLocalPlanMetadata, verifyLocalPlanOdds, commitOfficialPaperPlan, type LocalPaperSaveEvidence, type OfficialTimingFeed } from "../lib/officialPredictionSaveTiming";
 import { isOfficialResultOnHold } from "../lib/officialResultConflict.mjs";
+import { verifiedKdreamsGroupedLineup } from "../lib/verifiedKdreamsLineup.mjs";
 import { useRef } from "react";
 import type { DailyMetricItem } from "../types/dailyMetrics";
 import type { RaceGrade, RaceScheduleItem, RaceScheduleProvenance, RaceScheduleSource, RaceSession } from "../types/raceSchedule";
@@ -3216,6 +3217,7 @@ const parsePredictionLineupRaw = (raw: string) => {
 };
 
 const hasPredictionLineupEvidence = (race: PredictionRaceItem | null | undefined, source: string, cars: string[]) => {
+  if (source === "kdreams" && !verifiedKdreamsGroupedLineup(race)) return false;
   const observation = race?.lineupObservation;
   const observedAt = observation?.fetchedAt ?? "";
   const observedMs = Date.parse(observedAt);
@@ -3245,7 +3247,7 @@ const resolvePredictionLineup = (race?: PredictionRaceItem | null) => {
     ? null
     : candidates.find((candidate) => candidate.parsed.hasExplicitGroups
       && hasPredictionLineupEvidence(race, candidate.source, candidate.parsed.orderCars)) ?? null;
-  const orderCandidate = candidates.find((candidate) => candidate.parsed.orderCars.length > 0) ?? null;
+  const orderCandidate = groupedCandidate ?? candidates.find((candidate) => candidate.parsed.orderCars.length > 0) ?? null;
 
   return {
     groupedCandidate,
