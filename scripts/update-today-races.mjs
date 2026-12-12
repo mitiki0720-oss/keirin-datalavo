@@ -4916,7 +4916,7 @@ async function main() {
 
 const entrypoint = debugKdreamsOdds ? runKdreamsOddsDebug : main;
 
-export const todayUpdateTestApi = { resolveUpdatePhase, shouldFetchLineupForRace, shouldFetchRiderDetailForRace, shouldFetchOddsForRace, shouldFetchResultForRace, applyOfficialResultToRace, mergeRaceDetailWithFallback, buildOfficialAllRefundRaceMap, applyOfficialAllRefundResults };
+export const todayUpdateTestApi = { resolveUpdatePhase, shouldFetchLineupForRace, shouldFetchRiderDetailForRace, shouldFetchOddsForRace, shouldFetchResultForRace, applyOfficialResultToRace, applyOfficialEntryToRace, mergeRaceDetailWithFallback, buildOfficialAllRefundRaceMap, applyOfficialAllRefundResults };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) entrypoint().catch((error) => {
   console.error(error);
