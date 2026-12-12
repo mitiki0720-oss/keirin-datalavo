@@ -3,6 +3,7 @@ import {
   SiteHeader,
   buildPredictionExportText,
   buildPredictionVerifiedLineupRaw,
+  buildPredictionLineupOrderRaw,
   findPredictionResultRecord,
   getDisplayRidersForKeirinRace,
   getPredictionOddsUnavailableLabel,
@@ -2829,8 +2830,7 @@ const selectedRaceResultCards = [
   const raceTitleLabel = selectedRace?.title?.trim() || "レース名反映待ち";
   const verifiedRaceLineup = buildPredictionVerifiedLineupRaw(selectedRace as PredictionRaceItem | undefined, { date: generatedDate, venueCode: selectedVenue?.venueCode });
   // Unverified raw data may be displayed as car order only, never as groups or rider roles.
-  const unverifiedOrder = /^[1-9\s・/／|｜\-－ー―]+$/u.test(selectedRace?.lineup ?? "")
-    ? (selectedRace?.lineup?.match(/[1-9]/gu) ?? []).join(" ") : "";
+  const unverifiedOrder = buildPredictionLineupOrderRaw(selectedRace as PredictionRaceItem | undefined, { date: generatedDate, venueCode: selectedVenue?.venueCode });
   const displayedRaceLineup = verifiedRaceLineup || unverifiedOrder;
   const hasRawRaceLineup = Boolean(displayedRaceLineup?.trim());
   const raceHasGirls = Boolean(selectedRace?.isGirls) || /ガールズ|[ＬL]級/u.test(String(selectedRace?.title ?? "")) || Boolean(selectedRace?.riders?.some(rider => /^L[12]$/iu.test(String(rider.grade ?? "").trim())));
