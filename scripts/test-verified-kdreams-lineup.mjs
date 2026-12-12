@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
-import { verifiedKdreamsGroupedLineup, sameLineupRiderIdentity, lineupRosterMatches, lineupRosterSnapshot, kdreamsRaceIdMatches } from "../src/lib/verifiedKdreamsLineup.mjs";
+import { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup, createLineupCorroboration, sameLineupRiderIdentity, lineupRosterMatches, lineupRosterSnapshot, kdreamsRaceIdMatches } from "../src/lib/verifiedKdreamsLineup.mjs";
 import { todayUpdateTestApi } from "./update-today-races.mjs";
 const date = "2026-12-12", venueCode = "38", fetchedAt = "2026-12-11T15:08:07.405Z";
 const url = "https://keirin.kdreams.jp/shizuoka/racedetail/3820261212010005/";
@@ -143,7 +143,7 @@ const browser = loadActualFunctions("../src/pages/RacesPage.tsx", [
 const prediction = loadActualFunctions("../src/pages/PageImplementations.tsx", [
   "isPredictionGirlsRace", "getPredictionLineupCandidates", "parsePredictionLineupRaw", "hasPredictionLineupEvidence",
   "resolvePredictionLineup", "buildPredictionVerifiedLineupRaw", "buildPredictionLineupOrderRaw", "buildPredictionLineupGroups",
-], { verifiedKdreamsGroupedLineup, lineupRosterMatches }, ["buildPredictionVerifiedLineupRaw", "buildPredictionLineupOrderRaw", "buildPredictionLineupGroups"]);
+], { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup, lineupRosterMatches }, ["buildPredictionVerifiedLineupRaw", "buildPredictionLineupOrderRaw", "buildPredictionLineupGroups"]);
 test("browser official overlay uses actual rider identity and shares the prediction gate", () => {
   const r = withObservationV2(makeRace());
   r.riders[0].comment = "original rider only";
@@ -183,4 +183,105 @@ test("no evidence cannot become a confirmed group in either page", () => {
   const page = readFileSync(new URL("../src/pages/RacesPage.tsx", import.meta.url), "utf8");
   assert.match(page, /parseRacesPageLineup\(verifiedRaceLineup\)/u);
   assert.match(page, /lineup: raceHasGirls \? undefined : verifiedRaceLineup \|\| undefined/u);
+});
+
+
+// Synthetic fixture: Kdreams original IDs are missing. The separately observed
+// official positions and the official full registration roster corroborate grouping.
+function crossSourceFixture() {
+  const full = makeRace();
+  const r = withObservationV2({ ...full, riders: full.riders.map(x => ({ ...x, registrationNo: "" })) });
+  const official = {
+    ...makeOfficial(full), raceNumber: r.raceNo, entryStatus: "available",
+    operationStatus: "scheduled", raceEnded: false, official: { bKeirinjyoCd: venueCode },
+    lineup: "3 7 1 4 5 2 6",
+    officialLineup: {
+      source: "KEIRIN.JP:JSJ005:narabiyoso", lineup: "3 7 1 4 5 2 6",
+      positions: [3,7,1,4,5,2,6].map((n,i) => ({ carNo: String(n), position: [1,2,4,5,7,8,9][i] })),
+      evidence: { date, venueCode, raceNo: 5,
+        entryUrl: "https://keirin.jp/pc/json?encp=test-only&type=JSJ006",
+        lineupUrl: "https://keirin.jp/pc/json?encp=test-only&type=JSJ005",
+        entryFetchedAt: "2026-12-12T00:10:00Z", lineupFetchedAt: "2026-12-12T00:11:00Z" },
+    },
+  };
+  const context = { date, venueCode, checkedAt: "2026-12-12T00:12:00Z" };
+  return { r, official, context };
+}
+
+test("new v2 observations with missing source IDs use independent evidence without changing originals", () => {
+  const { r, official, context } = crossSourceFixture();
+  const original = structuredClone(r.lineupObservation);
+  const x = todayUpdateTestApi.applyOfficialEntryToRace(r, official, "fixture", context);
+  assert.equal(x.lineupObservation.identityConflict, true);
+  assert.deepEqual(x.lineupObservation.roster, original.roster);
+  assert.deepEqual(r.lineupObservation, original);
+  assert.equal(verifiedKdreamsGroupedLineup(x), "");
+  assert.equal(verifiedCorroboratedLineup(x), "37 14 526");
+  assert.equal(x.lineup, "37 14 526");
+  assert.equal(prediction.buildPredictionVerifiedLineupRaw(x, {date, venueCode}), "37 14 526");
+  assert.deepEqual(prediction.buildPredictionLineupGroups(x), ["3-7", "1-4", "5-2-6"]);
+  assert.equal(prediction.buildPredictionLineupOrderRaw(x), "3 7 1 4 5 2 6");
+  assert.equal(prediction.buildPredictionVerifiedLineupRaw(browser.mergeOfficialRaceIntoLiveRace(x, official, false)), "37 14 526");
+  assert.equal(x.result, r.result);
+  assert.equal(x.payouts, r.payouts);
+  assert.equal(verifiedCorroboratedLineup(x, {date:"2026-12-13"}), "");
+});
+
+test("cross-source gate rejects actual conflicts, missing/late evidence, and girls", () => {
+  for (const mutate of [
+    (r,o) => { o.entries[0].name = "other"; },
+    (r,o) => { o.entries[0].registrationNo = o.entries[1].registrationNo; },
+    (r,o) => { r.lineupObservation.roster[0].registrationNo = "999999"; },
+    (r,o) => { r.lineupObservation.roster[0].name = "other"; },
+    (r,o) => { o.officialLineup.positions[2].position = 3; },
+    (r,o) => { o.officialLineup.positions[2].position = 2; },
+    (r,o) => { o.officialLineup.positions[0].carNo = "7"; },
+    (r,o) => { o.officialLineup.evidence.date = "2026-12-13"; },
+    (r,o) => { o.officialLineup.evidence.venueCode = "31"; },
+    (r,o) => { o.officialLineup.evidence.raceNo = 6; },
+    (r,o) => { o.officialLineup.evidence.lineupUrl = "https://keirin.jp/pc/json?encp=wrong&type=JSJ005"; },
+    (r,o) => { delete o.officialLineup.evidence; },
+    (r,o) => { o.officialLineup.evidence.lineupFetchedAt = "2026-12-12T13:00:00Z"; },
+    (r,o,c) => { c.checkedAt = "2026-12-12T13:00:00Z"; },
+    (r,o) => { o.raceEnded = true; },
+    (r,o) => { r.isGirls = true; },
+    (r,o) => { r.kdreamsLineupRaw = "1 4 5 2 6 3 7"; },
+  ]) {
+    const {r, official, context} = crossSourceFixture();
+    mutate(r, official, context);
+    const x = todayUpdateTestApi.applyOfficialEntryToRace(r, official, "fixture", context);
+    assert.equal(verifiedCorroboratedLineup(x), "", String(mutate));
+    assert.equal(prediction.buildPredictionVerifiedLineupRaw(x), "", String(mutate));
+  }
+});
+
+test("later refresh retains pre-start evidence only for the same roster; late evidence cannot be created", () => {
+  const {r, official, context} = crossSourceFixture();
+  const x = todayUpdateTestApi.applyOfficialEntryToRace(r, official, "fixture", context);
+  const late = { ...context, checkedAt: "2026-12-12T14:00:00Z" };
+  const result = todayUpdateTestApi.applyOfficialEntryToRace(x, {...official, raceEnded:true}, "fixture", late);
+  assert.deepEqual(result.lineupCorroboration, x.lineupCorroboration);
+  assert.equal(verifiedCorroboratedLineup(result), "37 14 526");
+  assert.equal(createLineupCorroboration({...r,riders:x.riders}, official, late), null);
+  const changed = structuredClone(official);
+  changed.entries[0].registrationNo = "999999";
+  assert.equal(verifiedCorroboratedLineup(todayUpdateTestApi.applyOfficialEntryToRace(x,changed,"fixture",late)), "");
+  const lateRace = structuredClone(r);
+  lateRace.lineupObservation.fetchedAt = "2026-12-12T14:00:00Z";
+  const retained = todayUpdateTestApi.mergeRaceDetailWithFallback(lateRace,x);
+  assert.equal(retained.lineupObservation.fetchedAt, x.lineupObservation.fetchedAt);
+  assert.deepEqual(retained.lineupCorroboration,x.lineupCorroboration);
+});
+
+test("invalid cached grouping is retried pre-start across all automatic sessions", () => {
+  const {r, official, context} = crossSourceFixture();
+  const x = todayUpdateTestApi.applyOfficialEntryToRace(r, official, "fixture", context);
+  const phase = {phase:"odds",session:"day",catchUp:true};
+  const c = {...context,startTime:r.time,nowMs:Date.parse(context.checkedAt)};
+  for (const session of ["morning","day","night","midnight","unknown"]) {
+    assert.equal(todayUpdateTestApi.shouldFetchLineupForRace(r,{session},phase,c),true);
+    assert.equal(todayUpdateTestApi.shouldFetchLineupForRace(x,{session},phase,c),false);
+  }
+  assert.equal(todayUpdateTestApi.shouldFetchLineupForRace(r,{session:"day"},phase,{...c,nowMs:Date.parse("2026-12-12T14:00:00Z")}),false);
+  assert.equal(todayUpdateTestApi.shouldFetchLineupForRace({...r,isGirls:true},{session:"day"},phase,c),false);
 });
