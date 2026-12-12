@@ -7,7 +7,7 @@ import { makePredictionArchive, isNonformalV12Text, type PredictionArchiveKind }
 import { appendPredictionReferenceArchive, readPredictionReferenceArchive, parsePredictionReferenceCandidates } from "../lib/predictionReferenceArchive";
 import { resolveOfficialSaveTiming, verifyPredictionRoster, verifyLocalPlanMetadata, verifyLocalPlanOdds, commitOfficialPaperPlan, type LocalPaperSaveEvidence, type OfficialTimingFeed } from "../lib/officialPredictionSaveTiming";
 import { isOfficialResultOnHold } from "../lib/officialResultConflict.mjs";
-import { verifiedKdreamsGroupedLineup, lineupRosterMatches } from "../lib/verifiedKdreamsLineup.mjs";
+import { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup, lineupRosterMatches, type LineupCorroboration } from "../lib/verifiedKdreamsLineup.mjs";
 import { useRef } from "react";
 import type { DailyMetricItem } from "../types/dailyMetrics";
 import type { RaceGrade, RaceScheduleItem, RaceScheduleProvenance, RaceScheduleSource, RaceSession } from "../types/raceSchedule";
@@ -351,6 +351,7 @@ export type PredictionRaceItem = {
   raceOperationRaw?: string;
   isGirls?: boolean;
   lineupObservation?: { date?: string; venueCode?: string; raceNo?: number; provider?: string; fetchedAt?: string; version?: number; raw?: string; sourceUrl?: string; roster?: { carNo: string; registrationNo: string; name: string }[]; identityConflict?: boolean } | null;
+  lineupCorroboration?: LineupCorroboration | null;
   sourceNote?: string;
   oddsNote?: string;
   oddsAcquisition?: { date?: string; venueCode?: string; raceNo?: number; status?: string; provider?: string; requestedAt?: string | null; fetchedAt?: string | null; reason?: string; sourceUrl?: string | null; httpAttempted?: boolean };
@@ -3184,6 +3185,7 @@ const isPredictionGirlsRace = (race?: PredictionRaceItem | null) => Boolean(
 );
 
 const getPredictionLineupCandidates = (race?: PredictionRaceItem | null) => [
+  { source: "kdreams+keirin-jp", raw: verifiedCorroboratedLineup(race) },
   { source: "lineup", raw: race?.lineup },
   { source: "netkeirin", raw: race?.netkeirinLineupRaw },
   { source: "kdreams", raw: race?.kdreamsLineupRaw },
@@ -3217,6 +3219,10 @@ const parsePredictionLineupRaw = (raw: string) => {
 };
 
 const hasPredictionLineupEvidence = (race: PredictionRaceItem | null | undefined, source: string, cars: string[]) => {
+  if (source === "kdreams+keirin-jp") {
+    const raw = verifiedCorroboratedLineup(race);
+    return Boolean(raw && raw.replace(/ /g, "") === cars.join(""));
+  }
   if (source === "kdreams" && !verifiedKdreamsGroupedLineup(race)) return false;
   const observation = race?.lineupObservation;
   if (!observation || observation.identityConflict || !lineupRosterMatches(race?.riders, race?.riders)) return false;
@@ -8817,10 +8823,15 @@ function buildPredictionKdreamsLineupExport(race?: PredictionRaceItem | null) {
       : !hasGroupedLineup)
   );
   return [
-    `- KDreams並び予想: ${verifiedCandidate?.source === "kdreams" ? "区切り候補あり" : "ライン未確認"}`,
+    `- KDreams並び予想: ${verifiedCandidate?.source === "kdreams+keirin-jp" ? "公式位置・全車登録番号との別証拠で区切り照合済み（KDreams原名簿ID欠損は保持）" : verifiedCandidate?.source === "kdreams" ? "区切り候補あり" : "ライン未確認"}`,
     ...(kdreamsRaw ? [`- KDreams raw: ${kdreamsRaw}`] : []),
     ...(!kdreamsRaw ? [`- 代替周回予想: ${carOrderOnly ? "ライン未確認" : "区切り候補あり"}`] : []),
     ...(verifiedCandidate ? [`- 区切り候補の証跡: ${verifiedCandidate.source} / ${race?.lineupObservation?.fetchedAt}`] : []),
+    ...(verifiedCandidate?.source === "kdreams+keirin-jp" ? [
+      `- 公式位置情報（公式掲載順）: ${race?.lineupCorroboration?.lineupUrl} / ${race?.lineupCorroboration?.lineupFetchedAt}`,
+      `- 公式選手名簿: ${race?.lineupCorroboration?.entryUrl} / ${race?.lineupCorroboration?.entryFetchedAt}`,
+      `- 独立照合日時: ${race?.lineupCorroboration?.checkedAt}`,
+    ] : []),
     `- ${carOrderOnly ? "車番順（ライン未確認）" : "周回予想"}: ${resolved.orderLabel || "未確認"}`,
     ...(hasGroupedLineup
       ? [`- ライン区切り: ${parsed.groupedGroups.join(" / ")}`]
