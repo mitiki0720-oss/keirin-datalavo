@@ -7,7 +7,7 @@ import { makePredictionArchive, isNonformalV12Text, type PredictionArchiveKind }
 import { appendPredictionReferenceArchive, readPredictionReferenceArchive, parsePredictionReferenceCandidates } from "../lib/predictionReferenceArchive";
 import { resolveOfficialSaveTiming, verifyPredictionRoster, verifyLocalPlanMetadata, verifyLocalPlanOdds, commitOfficialPaperPlan, type LocalPaperSaveEvidence, type OfficialTimingFeed } from "../lib/officialPredictionSaveTiming";
 import { isOfficialResultOnHold } from "../lib/officialResultConflict.mjs";
-import { verifiedKdreamsGroupedLineup } from "../lib/verifiedKdreamsLineup.mjs";
+import { verifiedKdreamsGroupedLineup, lineupRosterMatches } from "../lib/verifiedKdreamsLineup.mjs";
 import { useRef } from "react";
 import type { DailyMetricItem } from "../types/dailyMetrics";
 import type { RaceGrade, RaceScheduleItem, RaceScheduleProvenance, RaceScheduleSource, RaceSession } from "../types/raceSchedule";
@@ -350,7 +350,7 @@ export type PredictionRaceItem = {
   raceOperationUpdatedAt?: string;
   raceOperationRaw?: string;
   isGirls?: boolean;
-  lineupObservation?: { date?: string; venueCode?: string; raceNo?: number; provider?: string; fetchedAt?: string } | null;
+  lineupObservation?: { date?: string; venueCode?: string; raceNo?: number; provider?: string; fetchedAt?: string; version?: number; raw?: string; sourceUrl?: string; roster?: { carNo: string; registrationNo: string; name: string }[]; identityConflict?: boolean } | null;
   sourceNote?: string;
   oddsNote?: string;
   oddsAcquisition?: { date?: string; venueCode?: string; raceNo?: number; status?: string; provider?: string; requestedAt?: string | null; fetchedAt?: string | null; reason?: string; sourceUrl?: string | null; httpAttempted?: boolean };
@@ -3219,7 +3219,10 @@ const parsePredictionLineupRaw = (raw: string) => {
 const hasPredictionLineupEvidence = (race: PredictionRaceItem | null | undefined, source: string, cars: string[]) => {
   if (source === "kdreams" && !verifiedKdreamsGroupedLineup(race)) return false;
   const observation = race?.lineupObservation;
-  const observedAt = observation?.fetchedAt ?? "";
+  if (!observation || observation.identityConflict || !lineupRosterMatches(race?.riders, race?.riders)) return false;
+  if (source !== "kdreams" && (!observation.roster || !lineupRosterMatches(observation.roster, race?.riders)
+    || observation.raw !== getPredictionLineupCandidates(race).find(candidate => candidate.source === source)?.raw)) return false;
+  const observedAt = observation.fetchedAt ?? "";
   const observedMs = Date.parse(observedAt);
   const observedJstDate = Number.isFinite(observedMs)
     ? new Date(observedMs + 9 * 60 * 60 * 1000).toISOString().slice(0, 10) : "";
@@ -3258,6 +3261,12 @@ const resolvePredictionLineup = (race?: PredictionRaceItem | null) => {
     leadCarNo: groupedCandidate?.parsed.leadCarNo ?? orderCandidate?.parsed.leadCarNo ?? "",
     hasAnyLineup: Boolean(groupedCandidate || orderCandidate),
   };
+};
+
+// RACES and Prediction/GPT use this same verified group resolution.
+export const buildPredictionVerifiedLineupRaw = (race?: PredictionRaceItem | null, context: { date?: string; venueCode?: string } = {}) => {
+  if ((context.date && race?.date !== context.date) || (context.venueCode && race?.venueCode !== context.venueCode)) return "";
+  return resolvePredictionLineup(race).groupedCandidate?.raw ?? "";
 };
 
 export const buildPredictionLineupDisplay = (race?: PredictionRaceItem | null) => {
@@ -8811,7 +8820,7 @@ function buildPredictionKdreamsLineupExport(race?: PredictionRaceItem | null) {
       : race?.isGirls && parsed.orderLabel
         ? ["- ライン区切り: 周回予想のみ。ライン区切りなし"]
         : parsed.orderLabel
-          ? [`- ライン区切り: 未確認${kdreamsRaw && parsed.groupedGroups.length > 1 ? `。取得済みKDreams rawの区切り候補: ${parsed.groupedGroups.join(" / ")}（取得日時・同一性未照合、公式確定ラインではない）` : ""}`]
+          ? ["- ライン区切り: 未確認（HOLD：未照合の原文をライン・役割の根拠として使用しない）"]
           : []),
     ...(shouldShowRookieNote ? [`- ${rookieNote}`] : []),
   ].join("\n");
