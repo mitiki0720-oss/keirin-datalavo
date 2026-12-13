@@ -113,10 +113,11 @@ async function mutate(expectedRevision:number,plan:(s:Snapshot)=>{decision:Decis
     const p=plan(before);
     if(p.decision!=="saved"||!p.next)return {status:p.decision,revision:before.revision,reason:p.reason};
     if(before.revision>=Number.MAX_SAFE_INTEGER)throw Error("REVISION_EXHAUSTED");
-    const next={...p.next,revision:before.revision+1};
+    // Canonicalize only the snapshot envelope order; retain strict row/map ordering and raw fields.
+    const next:Snapshot={revision:before.revision+1,slots:p.next.slots,results:p.next.results,references:p.next.references};
     await commit(db,before,next,authorize);
     const actual=await read(db);
-    if(!equal(actual,next))throw Error("IDB_READBACK_MISMATCH");
+    if(!equal(actual,next))throw Error("IDB_READBACK_MISMATCH:" + ((["revision","slots","results","references"] as const).filter(k=>!equal(actual[k],next[k])).join(",") || "envelope"));
     // A transaction can finish after a deadline; this prototype never claims formal
     // eligibility in that case. D03 must implement the visibility/settlement gate.
     return authorize()?{status:"saved",revision:actual.revision}:{status:"committed-needs-review",revision:actual.revision,reason:"POST_COMMIT_GUARD_CHANGED"};

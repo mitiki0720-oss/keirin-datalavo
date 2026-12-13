@@ -22,6 +22,8 @@ try{
    const legacy=JSON.stringify(Object.entries(localStorage).sort());
    let out=await a.seedTestRepository({slots:{[key(8)]:{...slot(8),saveState:"pending"},[key(9)]:{...slot(9),predictionText:"",predictionJson:null,predictionClearedAt:new Date().toISOString()}},results:{},references:[ref(7),ref(7)]});
    assert(out.status==="saved"&&out.revision===1,"seed");
+   const seeded=await a.readRepositorySnapshot();
+   assert(eq(Object.keys(seeded),["revision","slots","results","references"])&&eq(seeded.slots[key(8)],{...slot(8),saveState:"pending"})&&seeded.references.length===2,"seed readback and envelope order");
    out=await a.saveRepositoryFormal(input(1,1));assert(out.status==="saved"&&out.revision===2,"pair");
    let s=await a.readRepositorySnapshot();assert(eq(s.slots[key(1)],slot(1))&&eq(s.results[key(1)],result(1)),"readback");
    assert((await a.saveRepositoryFormal(input(1,2))).reason==="REVISION_CONFLICT","stale");
