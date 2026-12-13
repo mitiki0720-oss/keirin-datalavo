@@ -1422,7 +1422,7 @@ export const saveHitNotifications = (items: HitNotificationRecord[]) => {
       if (matches.length) next[matches[0].index]=item; else next.push(item);
     }
     window.localStorage.setItem(HIT_NOTIFICATION_STORAGE_KEY,JSON.stringify(next));
-  }).catch(error=>console.warn("[HitNotificationStorage] save failed",error));
+  },"auxiliary").catch(error=>console.warn("[HitNotificationStorage] save failed",error));
 };
 
 export const loadHitNotificationKeys = (): string[] => {
@@ -1450,7 +1450,7 @@ export const saveHitNotificationKeys = (keys: string[]) => {
     if(!Array.isArray(parsed)) throw new Error("Invalid hit dedupe ledger");
     const added=keys.filter(key=>typeof key==="string" && !parsed.includes(key));
     if(added.length) window.localStorage.setItem(HIT_NOTIFICATION_NOTIFIED_KEYS_STORAGE_KEY,JSON.stringify([...parsed,...new Set(added)]));
-  }).catch(error=>console.warn("[HitNotificationStorage] key save failed",error));
+  },"auxiliary").catch(error=>console.warn("[HitNotificationStorage] key save failed",error));
 };
 
 export const resolvePredictionEffectivePayout = (hitStatus: PredictionResultHitStatus, payout?: number) => {
@@ -4838,7 +4838,7 @@ export const saveCachedFavoriteRiderFeed = (payload: FavoriteRiderFeedFile) => {
       if(index<0) items.push(item);else items[index]=item;
     }
     window.localStorage.setItem(FAVORITE_RIDER_FEED_CACHE_STORAGE_KEY,JSON.stringify({...payload,items,cachedDate:day}));
-  }).catch(()=>{ /* Cache errors do not block official data. */ });
+  },"auxiliary").catch(()=>{ /* Cache errors do not block official data. */ });
 };
 
 export const fetchFavoriteRiderFeedFile = async (): Promise<{
@@ -4942,7 +4942,7 @@ export const saveStoredDailyMetrics = (map: DailyMetricsMap) => {
     const next={...parsed} as DailyMetricsMap,day=getJstOperationalDate();
     for(const [key,value] of Object.entries(map)) if(isDailyWorkDate(key) && value?.date===key && key>=day) next[key]=value;
     window.localStorage.setItem(DAILY_METRICS_STORAGE_KEY,JSON.stringify(next));
-  }).catch(error=>console.warn("[DailyMetricsStorage] save failed",error));
+  },"auxiliary").catch(error=>console.warn("[DailyMetricsStorage] save failed",error));
 };
 
 export const loadStoredFavoriteRiders = (): FavoriteRiderMap => {

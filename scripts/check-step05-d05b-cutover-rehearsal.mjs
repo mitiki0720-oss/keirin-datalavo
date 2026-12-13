@@ -13,6 +13,8 @@ const history={...target,raw,kind:"reference",savedAt:date+"T00:00:00+09:00",rea
 const values={[sk]:"{}",[rk]:"{}",[ref]:JSON.stringify([history])};
 const fixture={date,venues:[{id:venue,venue,slug:"test-only",venueCode:"99",session:"day",raceIds:[raceId],races:[{raceNo:1,time:"23:59",raceOperationStatus:"scheduled",resultStatus:"pending",riders:[]}]}]};
 try{
+ // Freeze the synthetic race at an ordinary hour within its operational day.
+ await page.clock.setFixedTime(new Date(date+"T11:00:00+09:00"));
  await ctx.addInitScript(values=>{for(const [k,v] of Object.entries(values))if(localStorage.getItem(k)===null)localStorage.setItem(k,v);localStorage.setItem("kurari-boat-data-labo-private","sentinel");},values);
  await ctx.route("**/data/races/today.generated.json*",r=>r.fulfill({json:fixture}));
  await ctx.route("**/scripts/debug/today.generated.local.json*",r=>r.fulfill({json:fixture}));
@@ -27,7 +29,12 @@ try{
  page.once("dialog",d=>d.accept());await page.getByRole("button",{name:"確認済み原本をコピー（切替・削除なし）"}).click();
  await page.getByRole("status").filter({hasText:"COPY_VERIFIED"}).waitFor({timeout:30000});
  assert.equal(await page.evaluate(k=>localStorage.getItem(k),fence),null);
+ const navigated=page.waitForEvent("framenavigated",{predicate:f=>f===page.mainFrame(),timeout:60000});
  page.once("dialog",d=>d.accept());await page.getByRole("button",{name:"試験専用：保存先切替"}).click();
+ await navigated;await page.waitForLoadState("domcontentloaded");
+ // Wait for the new document, not the old editor which remains visible until reload.
+ await page.getByText("作業データの日次整理（JST 02:00）",{exact:true}).click();
+ await page.getByRole("status").filter({hasText:"試験接続：IndexedDB稼働中"}).waitFor({timeout:30000});
  await page.getByRole("button",{name:/^1Rの素材をコピー$/}).first().waitFor({timeout:120000});
  await page.waitForFunction(k=>/^[a-f0-9]{64}$/.test(localStorage.getItem(k)??""),fence);
  const read=()=>page.evaluate(async k=>{const api=await import("/src/lib/predictionIndexedDbRepository.ts");return (await api.readActiveProductionRepository(localStorage,localStorage.getItem(k))).snapshot;},fence);
@@ -37,7 +44,7 @@ try{
  const newRaw=[`【${date} ${venue} 1R】`,"date: "+date,"venue: "+venue,"race: 1R","raceSelectGrade: C","purchaseDecision: SKIP","purchasePoints: 0","investmentYen: 0","【出走表】","TEST_ONLY","【並び】","TEST_ONLY","【展開】","■参考分析（購入・正式成績対象外）","参考本線候補: 判定不能","参考別展開候補: 判定不能","【買い目】","なし","【影目】","なし","【設計メモ】","projectRuleVersion: v1.3","analysisStatus: PARTIAL","analysisTimeClass: POST_START_REFERENCE","evaluationEligibility: REFERENCE_ONLY","analysisGrade: C","DB_ACCESS: DB_PARTIAL","oddsQuality: ASOF_UNVERIFIED","weatherApplicability: UNKNOWN","predictionStatus: HOLD","candidateCount: 0","reasonCodes: TEST_ONLY","purchaseFinalizedAt: null"].join("\n");
  const draft=page.getByPlaceholder(/ここにGPTの予想文を貼り付け/);
  await draft.fill(newRaw);await page.getByRole("button",{name:"判定・保存",exact:true}).click();
- await page.getByRole("status").filter({hasText:"Web内に保存しました"}).waitFor({timeout:45000});
+ try{await page.getByRole("status").filter({hasText:"Web内に保存しました"}).waitFor({timeout:45000});}catch(e){console.error("CUTOVER_SAVE_STATUS",await page.getByRole("status").allTextContents());throw e;}
  const after=await read();assert.equal(after.references.length,2);assert.equal(after.references[1].raw,newRaw);
  assert.deepEqual(await page.evaluate(keys=>keys.map(k=>localStorage.getItem(k)),[sk,rk,ref,"kurari-boat-data-labo-private"]),["{}","{}",values[ref],"sentinel"]);
  await page.reload();await page.getByRole("button",{name:/^1Rの素材をコピー$/}).first().waitFor({timeout:120000});

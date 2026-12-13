@@ -78,8 +78,8 @@ export function assertLegacyPredictionBackendWritable(){
   if(typeof window!=="undefined"&&window.localStorage.getItem("kurari-data-labo-prediction-backend-v1")!==null)
     throw Error("LEGACY_BACKEND_FENCED");
 }
-export async function withPredictionWriteLock<T>(action:()=>T|Promise<T>): Promise<T> {
-  const guarded=()=>{assertLegacyPredictionBackendWritable();return action();};
+export async function withPredictionWriteLock<T>(action:()=>T|Promise<T>,scope:"work"|"auxiliary"="work"): Promise<T> {
+  const guarded=()=>{if(scope==="work")assertLegacyPredictionBackendWritable();return action();};
   if (!navigator.locks?.request) {
     if (window.localStorage.getItem(PREDICTION_RETENTION_KEY)!==null || predictionRetentionEnabled(window.localStorage)
       || predictionRetentionBlocked(window.localStorage)) throw Error("Prediction storage lock unavailable");
