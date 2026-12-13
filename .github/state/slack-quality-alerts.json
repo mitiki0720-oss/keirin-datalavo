@@ -1,6 +1,6 @@
 {
   "schema": "quality-alert-ledger-v1",
-  "lastReportAt": "2026-12-13T06:06:09.374Z",
+  "lastReportAt": "2026-12-13T06:34:17.329Z",
   "incidents": {
     "FEED_STALE:system:global": {
       "id": "FEED_STALE:system:global",
@@ -26,21 +26,16 @@
       "family": "SCHEDULE_HEARTBEAT",
       "date": null,
       "scope": "global",
-      "severity": "CRITICAL",
+      "severity": "WARNING",
       "codes": [
-        "SCHEDULE_HEARTBEAT_MISSING",
-        "SCHEDULE_HEARTBEAT_STOPPED",
-        "SCHEDULE_SUCCESS_STALE"
+        "SCHEDULE_HEARTBEAT_MISSING"
       ],
       "label": "global",
-      "detail": [
-        "166"
-      ],
-      "status": "resolved",
-      "firstSeenAt": "2026-12-13T03:36:16.267Z",
-      "lastNoticeAt": "2026-12-13T05:46:05.703Z",
-      "lastSeenAt": "2026-12-13T05:38:56.946Z",
-      "closedAt": "2026-12-13T05:46:05.703Z"
+      "detail": [],
+      "status": "active",
+      "firstSeenAt": "2026-12-13T06:36:46.950Z",
+      "lastNoticeAt": "2026-12-13T06:36:46.950Z",
+      "lastSeenAt": "2026-12-13T06:36:46.950Z"
     },
     "LINEUP_EVIDENCE:2026-12-13:28|1": {
       "id": "LINEUP_EVIDENCE:2026-12-13:28|1",
@@ -56,7 +51,7 @@
       "status": "active",
       "firstSeenAt": "2026-12-13T01:30:29.868Z",
       "lastNoticeAt": "2026-12-13T05:36:43.503Z",
-      "lastSeenAt": "2026-12-13T06:09:46.433Z"
+      "lastSeenAt": "2026-12-13T06:36:46.950Z"
     },
     "PUBLIC_READBACK:system:feed": {
       "id": "PUBLIC_READBACK:system:feed",
@@ -69,11 +64,10 @@
       ],
       "label": "feed",
       "detail": [],
-      "status": "resolved",
-      "firstSeenAt": "2026-12-13T06:07:05.864Z",
-      "lastNoticeAt": "2026-12-13T06:09:46.433Z",
-      "lastSeenAt": "2026-12-13T06:07:05.864Z",
-      "closedAt": "2026-12-13T06:09:46.433Z"
+      "status": "active",
+      "firstSeenAt": "2026-12-13T06:36:46.950Z",
+      "lastNoticeAt": "2026-12-13T06:36:46.950Z",
+      "lastSeenAt": "2026-12-13T06:36:46.950Z"
     },
     "PUBLIC_READBACK:system:entries": {
       "id": "PUBLIC_READBACK:system:entries",
@@ -86,11 +80,10 @@
       ],
       "label": "entries",
       "detail": [],
-      "status": "resolved",
-      "firstSeenAt": "2026-12-13T06:07:05.864Z",
-      "lastNoticeAt": "2026-12-13T06:09:46.433Z",
-      "lastSeenAt": "2026-12-13T06:07:05.864Z",
-      "closedAt": "2026-12-13T06:09:46.433Z"
+      "status": "active",
+      "firstSeenAt": "2026-12-13T06:36:46.950Z",
+      "lastNoticeAt": "2026-12-13T06:36:46.950Z",
+      "lastSeenAt": "2026-12-13T06:36:46.950Z"
     },
     "UPDATER_QUEUE:system:45414870392": {
       "id": "UPDATER_QUEUE:system:45414870392",
@@ -104,13 +97,13 @@
       ],
       "label": "更新Run 45414870392",
       "detail": [
-        "26855分 / queued",
+        "26883分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-13T05:36:43.503Z",
-      "lastSeenAt": "2026-12-13T06:09:46.433Z"
+      "lastSeenAt": "2026-12-13T06:36:46.950Z"
     },
     "UPDATER_QUEUE:system:34748581842": {
       "id": "UPDATER_QUEUE:system:34748581842",
@@ -124,13 +117,13 @@
       ],
       "label": "更新Run 34748581842",
       "detail": [
-        "130875分 / queued",
+        "130903分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-13T05:36:43.503Z",
-      "lastSeenAt": "2026-12-13T06:09:46.433Z"
+      "lastSeenAt": "2026-12-13T06:36:46.950Z"
     }
   },
   "deliveries": {
@@ -1054,6 +1047,49 @@
         }
       ],
       "completedAt": "2026-12-13T06:09:48.628Z"
+    },
+    "49077324924:1": {
+      "id": "49077324924:1",
+      "status": "reserved",
+      "reservedAt": "2026-12-13T06:36:46.950Z",
+      "events": [
+        {
+          "id": "SCHEDULE_HEARTBEAT:system:global",
+          "type": "OPEN",
+          "severity": "WARNING",
+          "codes": [
+            "SCHEDULE_HEARTBEAT_MISSING"
+          ],
+          "label": "global",
+          "date": null,
+          "scope": "global",
+          "detail": []
+        },
+        {
+          "id": "PUBLIC_READBACK:system:feed",
+          "type": "OPEN",
+          "severity": "WARNING",
+          "codes": [
+            "PUBLIC_READBACK_DIFFERENT"
+          ],
+          "label": "feed",
+          "date": null,
+          "scope": "feed",
+          "detail": []
+        },
+        {
+          "id": "PUBLIC_READBACK:system:entries",
+          "type": "OPEN",
+          "severity": "WARNING",
+          "codes": [
+            "PUBLIC_READBACK_DIFFERENT"
+          ],
+          "label": "entries",
+          "date": null,
+          "scope": "entries",
+          "detail": []
+        }
+      ]
     }
   }
 }
