@@ -36,6 +36,14 @@ try{
   assert(s.slots["race:3"].predictionText===raw&&s.slots["race:3"].saveState==="pending"&&s.results["race:3"].investment===100,"pair retained");
   assert(!Object.hasOwn(a.visiblePredictionRecords(s.slots,pairSource),"race:3")&&!Object.hasOwn(a.visiblePredictionResults(s.results,pairSource),"race:3"),"both invisible");
   assert((await a.saveRepositoryPreparedFormal(input(3,8))).status==="blocked","no pair promotion");
+  // A partial automatic settlement must not alter either durable result or revision.
+  const beforePartial=JSON.stringify(s);
+  out=await a.applyRepositoryWorkDelta(8,store=>{
+    const map=JSON.parse(store.getItem(rk));map["race:1"]={...map["race:1"],investmentSource:"auto",autoHitStatus:"hit",hitStatus:"hit",resultOrder:""};
+    store.setItem(rk,JSON.stringify(map));return true;
+  },()=>true);
+  assert(out.status==="blocked"&&out.reason==="AUTO_SETTLEMENT_INCOMPLETE","incomplete settlement blocked");
+  assert(JSON.stringify(await a.readRepositorySnapshot())===beforePartial,"partial settlement unchanged");
   assert(JSON.stringify(Object.entries(localStorage).sort())===legacy,"legacy unchanged");
   return {revision:s.revision,pendingProtected:true,formalPublished:true,deltaAndClear:true};
  });

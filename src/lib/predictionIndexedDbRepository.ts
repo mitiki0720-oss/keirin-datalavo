@@ -240,6 +240,16 @@ export async function applyRepositoryWorkDelta(expectedRevision:number,prepare:(
     const next=a.next();
     if(!equal(next.references,s.references)||Object.keys(s.slots).some(k=>!Object.hasOwn(next.slots,k))
       ||Object.keys(s.results).some(k=>!Object.hasOwn(next.results,k)))return {decision:"blocked",reason:"BULK_DELETE_BLOCKED"};
+    // Guard only changed automatic settlements; existing legacy/unknown
+    // records remain intact. Manual overrides are not reclassified.
+    for(const [key,value] of Object.entries(next.results)){
+      if(equal(value,s.results[key])||!object(value)||value.investmentSource!=="auto"||value.manualHitStatus!==undefined
+        ||!["hit","miss"].includes(String(value.autoHitStatus)))continue;
+      const order=typeof value.resultOrder==="string"?value.resultOrder:"";
+      if(!/^[1-9]-[1-9]-[1-9]$/.test(order)||new Set(order.split("-")).size!==3||value.hitStatus!==value.autoHitStatus)
+        return {decision:"blocked",reason:"AUTO_SETTLEMENT_INCOMPLETE"};
+      if(value.hitStatus==="miss"&&value.payout!==0)return {decision:"blocked",reason:"AUTO_SETTLEMENT_INCOMPLETE"};
+    }
     return equal(s,next)?{decision:"unchanged"}:{decision:"saved",next};
   },authorize,databaseName);
 }

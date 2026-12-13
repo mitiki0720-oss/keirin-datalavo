@@ -10209,7 +10209,14 @@ useEffect(() => {
     missingPredictionTextCount,
   });
 }
-    void (predictionIdbQa?applyPredictionQaDelta(store=>saveStoredPredictionResults(nextMap,savedPredictionResults,store)):withPredictionWriteLock(() => saveStoredPredictionResults(nextMap,savedPredictionResults)))
+    // In IDB mode, compute settlement from the transaction's fresh snapshot,
+    // not a potentially stale React pair. Existing official-result checks and
+    // legacy guarded delta writer are reused; no result field is synthesized.
+    void (predictionIdbQa?applyPredictionQaDelta(store=>{
+      const freshResults=loadStoredPredictionResults(store),freshSlots=loadStoredPredictionSlots(store);
+      const settled=mergeGeneratedResultsIntoSavedPredictionResults(freshResults,predictionFeed,freshSlots);
+      return settled.updatedCount===0||saveStoredPredictionResults(settled.nextMap,freshResults,store);
+    }):withPredictionWriteLock(() => saveStoredPredictionResults(nextMap,savedPredictionResults)))
       .then(saved => { if (saved) setSavedPredictionResults(loadStoredPredictionResults()); })
       .catch(() => { /* Retention recovery can temporarily block writes. */ });
   // eslint-disable-next-line react-hooks/exhaustive-deps

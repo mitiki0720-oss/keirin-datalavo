@@ -21,7 +21,7 @@ const sk="kurari-data-labo-prediction-slots",rk="kurari-data-labo-prediction-res
 
 const oddsTime=date+"T10:30:00+09:00",oddsUrl="https://keirin.kdreams.jp/test/racedetail/"+raceId+"/?pageType=odds&kakeshikiType=3rentan";
 const combos=["1-2-3","1-2-4","1-2-5","1-2-6","1-2-7","1-3-2","1-3-4","1-3-5","1-3-6","1-3-7"];
-const reports=[];
+const reports=[],failures=[];
 try{
  for(const grade of ["A","B"]){
   const ctx=await browser.newContext({viewport:{width:1440,height:900}});
@@ -60,12 +60,26 @@ try{
    assert(Date.parse(s.slots[key].idbQaFinalPairReadbackAt)<Date.parse(s.slots[key].saveEvidence.deadlineJst));
    assert.equal(s.results[key].investment,count*100);assert.equal(s.results[key].hitStatus,"pending");
    settled=true;await page.clock.setFixedTime(new Date(date+"T12:30:00+09:00"));await page.reload();
-   await page.waitForFunction(async({key,want})=>{const r=await import("/src/lib/predictionIndexedDbRepository.ts");return (await r.readRepositorySnapshot()).results[key]?.hitStatus===want;},{key,want:grade==="A"?"hit":"miss"},{timeout:45000});
+   const expectedStatus=grade==="A"?"hit":"miss",expectedPayout=grade==="A"?5000:0;
+   // Await a complete persisted settlement tuple, not a single status field.
+   // The final assertions below still independently check exact original and money.
+   try{await page.waitForFunction(async({key,want,winning,expectedPayout})=>{
+     const r=await import("/src/lib/predictionIndexedDbRepository.ts");
+     const row=(await r.readRepositorySnapshot()).results[key];
+     return row?.hitStatus===want&&row.autoHitStatus===want&&row.resultOrder===winning&&row.payout===expectedPayout;
+   },{key,want:expectedStatus,winning,expectedPayout},{timeout:45000});}
+   catch(e){
+     const observed=(await read()).results[key];
+     console.error("AB_SETTLEMENT_DIAGNOSTIC",JSON.stringify({grade,expectedStatus,winning,expectedPayout,observed:{hitStatus:observed?.hitStatus,autoHitStatus:observed?.autoHitStatus,resultOrder:observed?.resultOrder,payout:observed?.payout,investment:observed?.investment}}));
+     throw e;
+   }
    s=await read();assert.equal(s.slots[key].predictionText,purchaseRaw);assert.equal(s.results[key].investment,count*100);assert.equal(s.results[key].resultOrder,winning);
-   if(grade==="A")assert.equal(s.results[key].payout,5000);
+   assert.equal(s.results[key].payout,expectedPayout);assert.equal(s.results[key].autoHitStatus,expectedStatus);
    assert.deepEqual(await page.evaluate(({sk,rk,ref})=>[localStorage.getItem(sk),localStorage.getItem(rk),localStorage.getItem(ref),localStorage.getItem("kurari-boat-data-labo-private")],{sk,rk,ref}),["{}","{}","[]","sentinel"]);
    assert.deepEqual(errors,[]);reports.push({grade,points:count,settled:s.results[key].hitStatus,originalUnchanged:true});
-  }finally{await ctx.close();}
+  }catch(e){failures.push(e);console.error("AB_UI_CASE_FAILED",grade,String(e));}
+  finally{await ctx.close();}
  }
+ if(failures.length)throw new AggregateError(failures,"A/B UI regression failed; completed cases="+JSON.stringify(reports));
  console.log("STEP05_D05B_AB_UI_PASS",JSON.stringify(reports));
 }finally{await browser.close();}
