@@ -1,4 +1,5 @@
 name: Update today race data
+run-name: Update today race data / ${{ github.event_name }} / ${{ github.event.schedule || inputs.recovery_run_id || 'manual' }}
 
 on:
   schedule:
@@ -33,6 +34,11 @@ on:
         required: false
         default: ""
         type: string
+      recovery_run_id:
+        description: "Recovery controller run ID (audit only)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   actions: read
@@ -45,6 +51,7 @@ concurrency:
 jobs:
   update-race-data:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
 
     steps:
       - name: Check scheduled final/backfill execution window
@@ -96,6 +103,23 @@ jobs:
           ref: main
           persist-credentials: true
 
+      - name: Record execution origin and scheduler evidence
+        if: steps.execution_window.outputs.run_update == 'true'
+        continue-on-error: true
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const {pathToFileURL} = require('node:url');
+            const {schedulerReceipt} = await import(pathToFileURL(path.resolve('scripts/lib/scheduler-recovery.mjs')).href);
+            const {data:run} = await github.rest.actions.getWorkflowRun({...context.repo,run_id:context.runId});
+            const receipt = schedulerReceipt({run,cron:context.payload.schedule||'',recoveryRunId:context.payload.inputs?.recovery_run_id||''});
+            const file = path.join(process.env.RUNNER_TEMP,'scheduler-receipt.json');
+            fs.writeFileSync(file,JSON.stringify(receipt,null,2)+'\n');
+            console.log(JSON.stringify(receipt,null,2));
+            await core.summary.addHeading('Scheduler evidence (not a success certificate)').addRaw(JSON.stringify(receipt,null,2)).write();
+
       - name: Setup Node
         if: steps.execution_window.outputs.run_update == 'true'
         uses: actions/setup-node@v4
@@ -137,6 +161,7 @@ jobs:
           UPDATE_CRON: ${{ github.event.schedule }}
           REQUESTED_PHASE: ${{ github.event.inputs.phase || 'auto' }}
           REQUESTED_TARGET_DATE: ${{ github.event.inputs.target_date || '' }}
+          RECOVERY_RUN_ID: ${{ github.event.inputs.recovery_run_id || '' }}
         run: node scripts/lib/today-update-plan.mjs
 
       - name: Resolve KEIRIN.JP expected entry date
@@ -336,3 +361,12 @@ jobs:
           PUBLISH_OUTCOME: ${{ steps.commit_updated_data.outcome }}
           PUBLISH_CHANGED: ${{ steps.commit_updated_data.outputs.changed }}
         run: node scripts/lib/today-update-plan.mjs --report
+
+      - name: Preserve scheduler evidence
+        if: always() && steps.execution_window.outputs.run_update == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: scheduler-receipt
+          path: ${{ runner.temp }}/scheduler-receipt.json
+          retention-days: 14
+          if-no-files-found: warn

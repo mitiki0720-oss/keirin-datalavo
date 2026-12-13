@@ -38,3 +38,13 @@ test("schedule observation exposes successful run and latest update separately",
 
 test("midnight publication waiting is only a subset of HOLD until 15 JST",()=>{const f={...feed,venues:[{...feed.venues[0],session:"midnight",races:[{...race,time:"20:40"}]}]},e={...entries,venues:[{...entries.venues[0],races:[{...entries.venues[0].races[0],raceMeta:{startTime:"20:40"}}]}]}; const opts={feed:f,entries:e,previousFeed:f,previousEntries:e};const before=inspect({...opts,now:new Date(date+"T14:59:59+09:00")});assert.equal(before.awaitingMidnightPublication,1);assert.equal(before.counts.hold,1);assert.equal(before.counts.pass,0);assert.equal(before.byVenue[0].awaitingMidnightPublication,1);const after=inspect({...opts,now:new Date(date+"T15:00:00+09:00")});assert.equal(after.awaitingMidnightPublication,0);assert.equal(after.counts.hold,1);assert.ok(has(inspect({...opts,now:new Date(date+"T18:41:00+09:00")}),"NEAR_START_LINEUP_HOLD"));});
 test("publication waiting cannot hide evidence conflict or wrong roster",()=>{const f={...feed,venues:[{...feed.venues[0],session:"midnight",races:[{...race,time:"20:40",kdreamsLineupRaw:"1 2"}]}]},e={...entries,venues:[{...entries.venues[0],races:[{...entries.venues[0].races[0],raceMeta:{startTime:"20:40"}}]}]};const opts={feed:f,entries:e,previousFeed:f,previousEntries:e};assert.equal(inspect(opts).awaitingMidnightPublication,0);const wrong={...e,venues:[{...e.venues[0],races:[{...e.venues[0].races[0],entries:[{...rider,registrationNo:"012346"}]}]}]};const r=inspect({...opts,entries:wrong});assert.equal(r.awaitingMidnightPublication,0);assert.ok(has(r,"ROSTER_MISMATCH"));});
+
+test("recorded cron expression does not establish exact occurrence and recovery remains distinct",()=>{
+  const r=inspect({runs:[{...run,display_title:"Update today race data / schedule / 37 0-14 * * *",run_attempt:1},
+    {...run,id:2,event:"workflow_dispatch",display_title:"Update today race data / workflow_dispatch / 999",created_at:"2026-12-13T00:42:00Z"}]});
+  assert.equal(r.scheduleObservation.latestScheduleCronExpression,"37 0-14 * * *");
+  assert.equal(r.scheduleObservation.latestScheduleRunAttempt,1);
+  assert.equal(r.scheduleObservation.exactCronAttribution,false);
+  assert.equal(r.scheduleObservation.latestUpdate.event,"workflow_dispatch");
+  assert.equal(inspect({runs:[{...run,display_title:"Update today race data / schedule / 5 0 * * *"}]}).scheduleObservation.latestScheduleCronExpression,null);
+});
