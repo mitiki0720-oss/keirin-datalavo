@@ -1,7 +1,7 @@
 name: WEB Steps 1-5 prediction and review QA
 on:
   push:
-    branches: [ "web/prediction-material-time-20261210", "web/review-export-navigation-20261210", "fix/slack-node-import-20261210", "fix/slack-three-way-results-20261210", "fix/step09a-material-contract-20261210", "fix/step10-result-completeness-20261210", "fix/prediction-save-roster-metadata-20261211", "fix/prediction-save-no-auto-txt-20261211", "fix/step11-reference-local-archive", "fix/step11-02-result-publication", "fix/step11-03-review-saved-coverage", "fix/step11-04-unified-review-export", "fix/step11-05-review-display", "fix/step11-06-prediction-layout", "fix/step11-07-official-publication-retry", "fix/step11-08-review-race-status", "fix/step11-09-review-reference-match", "fix/step11-10-review-card-coverage", "fix/step11-11-review-conflict-material", "fix/step11-12b-lineup-evidence", "fix/step11-12d02-lineup-acquisition", "fix/step11-12d03a-lineup-entry-retry", "fix/step11-12d03b-lineup-retention", "fix/step11-12d03c-quality-monitor", "fix/step11-12d03d-quality-slack", "fix/step11-12d03e-jst-boundary", "fix/step11-12d03f-lineup-publication-window", "fix/step11-12d03f-official-lineup-priority", "fix/step11-12d04-scheduler-recovery", "fix/step11-12d04c03-stale-queue", "fix/step11-12d04c03b-queue-observation", "fix/step11-12d04c04a-external-watchdog", "fix/ops-workflow-lightweight-20261213", "fix/prediction-save-diagnostics-20261213", "fix/step05-storage-audit-20261213" ]
+    branches: [ "web/prediction-material-time-20261210", "web/review-export-navigation-20261210", "fix/slack-node-import-20261210", "fix/slack-three-way-results-20261210", "fix/step09a-material-contract-20261210", "fix/step10-result-completeness-20261210", "fix/prediction-save-roster-metadata-20261211", "fix/prediction-save-no-auto-txt-20261211", "fix/step11-reference-local-archive", "fix/step11-02-result-publication", "fix/step11-03-review-saved-coverage", "fix/step11-04-unified-review-export", "fix/step11-05-review-display", "fix/step11-06-prediction-layout", "fix/step11-07-official-publication-retry", "fix/step11-08-review-race-status", "fix/step11-09-review-reference-match", "fix/step11-10-review-card-coverage", "fix/step11-11-review-conflict-material", "fix/step11-12b-lineup-evidence", "fix/step11-12d02-lineup-acquisition", "fix/step11-12d03a-lineup-entry-retry", "fix/step11-12d03b-lineup-retention", "fix/step11-12d03c-quality-monitor", "fix/step11-12d03d-quality-slack", "fix/step11-12d03e-jst-boundary", "fix/step11-12d03f-lineup-publication-window", "fix/step11-12d03f-official-lineup-priority", "fix/step11-12d04-scheduler-recovery", "fix/step11-12d04c03-stale-queue", "fix/step11-12d04c03b-queue-observation", "fix/step11-12d04c04a-external-watchdog", "fix/ops-workflow-lightweight-20261213", "fix/prediction-save-diagnostics-20261213", "fix/step05-storage-audit-20261213", "fix/step05-c01-retention-safety-20261213" ]
 permissions:
   contents: read
 jobs:
@@ -25,6 +25,8 @@ jobs:
         run: node --test scripts/test-prediction-storage-diagnostics.mjs
       - name: Read-only prediction storage inventory
         run: node --test scripts/test-prediction-storage-audit.mjs
+      - name: Legacy retention safety and existing save guards
+        run: node --test scripts/check-prediction-retention.mjs scripts/check-prediction-result-retention.mjs scripts/check-prediction-retention-integration.mjs
       - name: Lightweight workflow and publication gate regression
         run: node --test scripts/test-pages-publication-gate.mjs
       - name: Read-only race data watchdog regression
@@ -55,6 +57,7 @@ jobs:
           npm run preview -- --mode github --host 127.0.0.1 --port 4173 --strictPort > /tmp/web-vite.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:4173/keirin-datalavo/ >/dev/null && break; sleep 1; done
           WEB_TEST_SHOTS=web-test-shots node scripts/check-web-step5-browser.mjs
+          node scripts/check-step05-c01-retention-browser.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

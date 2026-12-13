@@ -83,11 +83,11 @@ test("official results remain visible without creating unrelated browser records
   assert.equal(api.resolvePredictionRaceGeneratedResult(day,feed.venues[0],feed.venues[0].races[0],"").resultOrder,"1-2-3");
   const result=api.mergeGeneratedResultsIntoSavedPredictionResults({},feed,{});assert.equal(result.updatedCount,0);assert.deepEqual(result.nextMap,{});
 });
-test("routine panel has one-time consent and no daily backup or file selection gate",async()=>{
+test("routine panel only offers safe stop; startup cannot replay legacy expiry",async()=>{
   const panel=await readFile("src/pages/PredictionRetentionPanel.tsx","utf8");
-  assert(panel.includes("外部保存を忘れた分も対象"));assert(!panel.includes('type="file"'));assert(!panel.includes("confirmPredictionBackup"));
-  assert(!panel.includes("preview.eligible"));assert(panel.includes('useState(false)'));
-  assert(panel.includes("const update=()=>void refresh();update();"));
+  assert(panel.includes("安全停止中"));assert(panel.includes("旧自動整理のON設定を解除"));
+  assert(!panel.includes('type="file"'));assert(!panel.includes("runPredictionRetention"));assert(!panel.includes("日次の自動整理を有効にする"));
   const page=await readFile("src/pages/PageImplementations.tsx","utf8");
-  assert(page.includes("(!predictionRetentionEnabled(window.localStorage) && !predictionRetentionBlocked(window.localStorage))"));
+  assert(page.includes("pauseLegacyPredictionRetention(window.localStorage)"));assert(!page.includes("runPredictionRetention("));
+  assert(!page.includes("pruneExpiredSessionWorkData("));
 });

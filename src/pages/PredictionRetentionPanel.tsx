@@ -1,63 +1,53 @@
 import { useEffect, useState } from "react";
 import { PredictionStorageAuditPanel } from "./PredictionStorageAuditPanel";
 import { predictionRetentionBlocked, predictionRetentionEnabled, previewPredictionRetention,
-  runPredictionRetention, pruneExpiredSessionWorkData, withPredictionWriteLock,
-  PREDICTION_RETENTION_ENABLED, PREDICTION_RETENTION_EVENT } from "../lib/predictionRetention";
+  pauseLegacyPredictionRetention, withPredictionWriteLock, PREDICTION_RETENTION_EVENT } from "../lib/predictionRetention";
 
 type Preview = Awaited<ReturnType<typeof previewPredictionRetention>>;
 export function PredictionRetentionPanel() {
   const [preview,setPreview]=useState<Preview>();
-  const [enabled,setEnabled]=useState(false),[consent,setConsent]=useState(false);
+  const [legacyEnabled,setLegacyEnabled]=useState(false),[journal,setJournal]=useState(false);
   const [working,setWorking]=useState(false),[status,setStatus]=useState("");
-  const supported=typeof navigator.locks?.request==="function" && Boolean(crypto.subtle);
+  const supported=typeof navigator.locks?.request==="function";
   async function refresh() {
-    try { setPreview(await previewPredictionRetention(localStorage));setEnabled(predictionRetentionEnabled(localStorage)); }
-    catch { setPreview(undefined);setStatus("保存状態を確認できません。整理は行いません。"); }
+    try {
+      setLegacyEnabled(predictionRetentionEnabled(localStorage));
+      setJournal(predictionRetentionBlocked(localStorage));
+      setPreview(await previewPredictionRetention(localStorage));
+    } catch { setPreview(undefined);setStatus("保存状態を確認できません。整理は行いません。"); }
   }
   useEffect(()=>{
     const update=()=>void refresh();update();window.addEventListener("storage",update);window.addEventListener(PREDICTION_RETENTION_EVENT,update);
     return ()=>{window.removeEventListener("storage",update);window.removeEventListener(PREDICTION_RETENTION_EVENT,update);};
   },[]);
-  async function toggle() {
+  async function pause() {
     setWorking(true);
     try {
-      const message=await withPredictionWriteLock(async()=>{
-        const blocked=predictionRetentionBlocked(localStorage),currentEnabled=predictionRetentionEnabled(localStorage);
-        if(currentEnabled!==enabled || blocked!==Boolean(preview?.journal)) throw Error("State changed");
-        if(enabled && !blocked) {localStorage.removeItem(PREDICTION_RETENTION_ENABLED);return "自動整理を停止しました。";}
-        if(!blocked) {
-          if(!consent || !preview) throw Error("Consent required");
-          const current=await previewPredictionRetention(localStorage);
-          if(current.activeDay!==preview.activeDay || current.beforeBytes!==preview.beforeBytes
-            || current.afterBytes!==preview.afterBytes || current.selected.length!==preview.selected.length) throw Error("Preview changed");
-          localStorage.setItem(PREDICTION_RETENTION_ENABLED,"true");
-        }
-        const count=await runPredictionRetention(localStorage);
-        pruneExpiredSessionWorkData(sessionStorage);
-        return `日次整理: ${count}件。次回以降は毎日JST 02:00に実行します。`;
-      });
-      setStatus(message);setConsent(false);window.dispatchEvent(new Event(PREDICTION_RETENTION_EVENT));await refresh();
-    } catch {setConsent(false);setStatus("整理を完了できません。保存状態を確認してください。");await refresh();}
+      await withPredictionWriteLock(()=>pauseLegacyPredictionRetention(localStorage));
+      setStatus("旧自動整理のON設定を解除しました。原本・中断記録は変更していません。");
+      window.dispatchEvent(new Event(PREDICTION_RETENTION_EVENT));await refresh();
+    } catch {setStatus("旧設定の解除を確認できません。旧版のタブをすべて閉じてください。");await refresh();}
     finally {setWorking(false);}
   }
   return <details style={{borderTop:"1px solid #e5e7eb",paddingTop:12}}>
     <summary>作業データの日次整理（JST 02:00）</summary>
     <div style={{display:"grid",gap:8,marginTop:10,fontSize:13}}>
       <PredictionStorageAuditPanel />
-      <div>自動整理: {enabled?"ON":"OFF"}</div>
+      <strong>自動整理: 安全停止中（原本を削除しません）</strong>
+      <div>外部保全の確認機能が完成するまで、過去の正式予想・成績・参考原本も保持します。旧版のタブをすべて閉じてください。</div>
+      {legacyEnabled && <div role="alert">旧ON設定が残っています。旧版の自動整理が動作する可能性があります。
+        <button type="button" disabled={!supported||working} onClick={()=>void pause()}>旧自動整理のON設定を解除</button>
+      </div>}
       <button type="button" disabled={working} onClick={()=>void refresh()}>整理件数を確認</button>
       {preview && <div role="status">
-        運用日 {preview.activeDay} ／ 整理対象 {preview.selected.length}件 ／ 保護 {preview.held}件 ／ 当日・未来 {preview.retained}件
-        <br/>予想 {preview.beforeSlots}→{preview.nextSlots}件、結果 {preview.beforeResults}→{preview.nextResults}件
-        <br/>推定保存量 {preview.beforeBytes.toLocaleString()}→{preview.afterBytes.toLocaleString()}バイト（対象5キー、UTF-16換算）
-        {preview.journal && <div>整理の復元待ちです。書込・正式出力を停止しています。</div>}
+        運用日 {preview.activeDay} ／ 削除可能 0件 ／ 保護 {preview.held}件 ／ 当日・未来 {preview.retained}件
+        <br/>旧方式の整理候補（削除不可） {preview.legacyCandidates}件
+        <br/>予想 {preview.beforeSlots}件、結果 {preview.beforeResults}件（変更なし）
+        <br/>推定保存量 {preview.beforeBytes.toLocaleString()}バイト（旧整理対象5キー、UTF-16換算）
+        <br/>参考原本の件数は上の保存容量診断で確認してください。
       </div>}
-      {!enabled && !preview?.journal && <label><input type="checkbox" checked={consent} onChange={e=>setConsent(e.currentTarget.checked)}/>
-        前日以前の作業データは毎日午前2時に失効します。外部保存を忘れた分も対象になることを了承し、旧版のタブを閉じた</label>}
-      <button type="button" disabled={!supported || working || (!enabled && !preview?.journal && (!consent || !preview))} onClick={()=>void toggle()}>
-        {preview?.journal?"安全な復元を再試行":enabled?"自動整理を停止":"日次の自動整理を有効にする"}
-      </button>
-      {!supported && <div>排他制御を利用できないため、整理は行いません。</div>}
+      {journal && <div role="alert">旧整理の中断記録あり。自動再開・記録削除は行いません。既存の正式保存・出力保護を維持し、個別の復旧確認が必要です。</div>}
+      {!supported && <div>排他制御を利用できないため、旧ON設定の自動解除も行いません。旧版タブを閉じてください。</div>}
       {status && <div role="status">{status}</div>}
     </div>
   </details>;
