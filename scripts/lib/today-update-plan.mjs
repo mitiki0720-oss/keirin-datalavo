@@ -167,11 +167,12 @@ export function needsLineupEntryRefresh({ now, today, entries } = {}) {
   });
 }
 
-export function buildTodayUpdatePlan({ now = new Date(), event = "schedule", cron = "", requestedPhase = "auto", today, entries, results, upcoming } = {}) {
+export function buildTodayUpdatePlan({ now = new Date(), event = "schedule", cron = "", requestedPhase = "auto", recoveryRunId = "", today, entries, results, upcoming } = {}) {
   const jst = jstNow(now);
   const scheduledFinal = event === "schedule" && ["47 14 * * *", "53 14 * * *"].includes(cron);
   const phase = event === "schedule" ? scheduledFinal ? cron.startsWith("47 ") ? "final" : "backfill" : "auto" : requestedPhase;
   if (!["auto", "lineup", "odds", "result", "final", "backfill"].includes(phase)) throw new Error("Invalid update phase");
+  const recovery = event === "workflow_dispatch" && /^[1-9]\d*$/.test(recoveryRunId) && phase === "auto";
   const explicit = event !== "schedule";
   const entryRows = entries?.venues?.flatMap((venue) => venue.races ?? []) ?? [];
   const missingEntries = !entryRows.length || entryRows.some((race) => !race.entries?.length || race.entries.some((rider) => !/^\d{5,6}$/.test(String(rider.registrationNo ?? ""))));
@@ -181,11 +182,11 @@ export function buildTodayUpdatePlan({ now = new Date(), event = "schedule", cro
   const upcomingFresh = inspectUpcomingScheduleFreshness(upcoming, now).fresh;
   const lineupEntryRetry = event === "schedule" && phase === "auto" && needsLineupEntryRefresh({ now, today, entries });
   return {
-    date: jst.date, phase, effectivePhase: phase === "auto" ? automaticUpdatePhase(now).phase : phase,
+    date: jst.date, phase, recovery, effectivePhase: phase === "auto" ? automaticUpdatePhase(now).phase : phase,
     entries: phase !== "backfill" && (explicit || missingEntries || snapshotDue(entries, jst.date, entryCheckpoints, now) || lineupEntryRetry),
     lineupEntryRetry,
     results: results?.date !== jst.date || ["final", "backfill"].includes(phase) || ((event === "schedule" || phase === "auto") && (unsettledResultStale || snapshotDue(results, jst.date, resultCheckpoints, now))),
-    upcoming: event === "schedule" && jst.hour >= 6 && !upcomingFresh,
+    upcoming: (event === "schedule" || recovery) && jst.hour >= 6 && !upcomingFresh,
     jst: jst.iso,
   };
 }
@@ -225,7 +226,7 @@ async function main() {
     return;
   }
   const plan = buildTodayUpdatePlan({ event: process.env.UPDATE_EVENT, cron: process.env.UPDATE_CRON,
-    requestedPhase: process.env.REQUESTED_PHASE || "auto", ...snapshots });
+    requestedPhase: process.env.REQUESTED_PHASE || "auto", recoveryRunId: process.env.RECOVERY_RUN_ID || "", ...snapshots });
   if ((process.env.SCHEDULED_TARGET_DATE && process.env.SCHEDULED_TARGET_DATE !== plan.date) || (process.env.REQUESTED_TARGET_DATE && process.env.REQUESTED_TARGET_DATE !== plan.date)) {
     throw new Error("Requested date is not the current JST date; refusing all source updates");
   }
