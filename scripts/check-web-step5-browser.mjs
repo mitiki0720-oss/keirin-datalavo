@@ -9,6 +9,9 @@ const bundle=await build({stdin:{contents:'export * from "./src/lib/numericPredi
 const api=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
 // Synthetic Review fixtures must follow the app's JST 02:00 boundary, not calendar midnight.
 const date=new Date(Date.now()+7*3600000).toISOString().slice(0,10);
+const replayFeed=JSON.parse(await readFile("public/data/races/today.generated.json","utf8"));
+assert.match(replayFeed.date,/^\d{4}-\d{2}-\d{2}$/);
+const replayClock=new Date(replayFeed.date+"T23:59:59+09:00");
 const raceId="99"+date.replaceAll("-","")+"010001";
 const riders=Array.from({length:7},(_,i)=>({carNo:String(i+1),registrationNo:String(i+1).padStart(6,"0"),score:String(80+i),supplementarySource:{name:"kdreams:racedetail",fetchedAt:date+"T00:00:00+09:00",url:"https://keirin.kdreams.jp/test/racedetail/"+raceId+"/"}}));
 const comparison=api.numericFromMaterial({date,start:"23:59",raceId,riders});
@@ -22,6 +25,8 @@ try{
  for(const width of [1920,1440,1024]){
   const ctx=await browser.newContext({viewport:{width,height:900},permissions:["clipboard-read","clipboard-write"]});
   const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+  // Checked-in actual feed replay: keep its real date and source timestamps.
+  await page.clock.setFixedTime(replayClock);
   await page.goto(base+"#prediction-page");
   // The visible copy control is the authoritative output (the old detailed textarea can be hidden).
   const single=page.getByRole("button",{name:/^\d+Rの素材をコピー$/}).first();
@@ -43,8 +48,7 @@ try{
   const targetText=await page.getByText("対象レース",{exact:true}).last().locator("..").innerText();
   const match=targetText.match(/([^\n]+) (\d+)R/);
   assert(match,"selected race label unavailable: "+targetText);
-  const data=JSON.parse(await readFile("public/data/races/today.generated.json","utf8"));
-  const selectedDate=data.date;
+  const selectedDate=replayFeed.date;
   const reference=[`【${selectedDate} ${match[1]} ${match[2]}R】`,`date: ${selectedDate}`,`venue: ${match[1]}`,`race: ${match[2]}R`,"raceSelectGrade: C","purchaseDecision: SKIP","purchasePoints: 0","investmentYen: 0","【出走表】","TEST_ONLY","【並び】","TEST_ONLY","【展開】","■参考分析（購入・正式成績対象外）","参考本線候補: 1-2-3","参考別展開候補: 3-2-1","TEST_ONLY","【買い目】","なし","【影目】","なし","【設計メモ】","projectRuleVersion: v1.3","analysisStatus: PARTIAL","analysisTimeClass: POST_START_REFERENCE","evaluationEligibility: REFERENCE_ONLY","analysisGrade: C","DB_ACCESS: DB_PARTIAL","oddsQuality: ASOF_UNVERIFIED","weatherApplicability: UNKNOWN","predictionStatus: HOLD","candidateCount: 0","reasonCodes: TEST_ONLY","purchaseFinalizedAt: null"].join("\n");
   const longReference=reference+"\n■QA\n"+JSON.stringify({longToken:"X".repeat(12000),numericTop:comparison.top});
   await draft.fill(longReference);

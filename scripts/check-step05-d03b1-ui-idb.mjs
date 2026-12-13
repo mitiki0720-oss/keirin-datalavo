@@ -8,7 +8,10 @@ const sk="kurari-data-labo-prediction-slots",rk="kurari-data-labo-prediction-res
 const ctx=await browser.newContext({viewport:{width:1440,height:900},permissions:["clipboard-read","clipboard-write"],acceptDownloads:true});
 const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
 const data=JSON.parse(await readFile("public/data/races/today.generated.json","utf8"));
+assert.match(data.date,/^\d{4}-\d{2}-\d{2}$/);
+const replayClock=new Date(data.date+"T23:59:59+09:00");
 try{
+ await page.clock.setFixedTime(replayClock);
  await ctx.addInitScript(({sk,rk,ref})=>{localStorage.setItem(sk,"{}");localStorage.setItem(rk,"{}");localStorage.setItem(ref,"[]");localStorage.setItem("kurari-boat-data-labo-private","TEST_ONLY sentinel");},{sk,rk,ref});
  await page.goto(qa+"#prediction-page");
  const draft=page.getByPlaceholder(/ここにGPTの予想文を貼り付け/);await draft.waitFor({timeout:120000});
@@ -48,7 +51,7 @@ try{
  const compare=await browser.newContext({viewport:{width:1440,height:900},permissions:["clipboard-read","clipboard-write"],acceptDownloads:true});
  try{
    await compare.addInitScript(({ref,records})=>localStorage.setItem(ref,JSON.stringify(records)),{ref,records:snapshot.references});
-   const legacyPage=await compare.newPage();const legacyCopy=await exported(legacyPage,legacy);assert.equal(idbCopy,legacyCopy);
+   const legacyPage=await compare.newPage();await legacyPage.clock.setFixedTime(replayClock);const legacyCopy=await exported(legacyPage,legacy);assert.equal(idbCopy,legacyCopy);
  }finally{await compare.close();}
  assert.deepEqual(await legacyState(),["{}","{}","[]","TEST_ONLY sentinel"]);
  assert.deepEqual(await read(),snapshot);assert.deepEqual(errors,[]);
