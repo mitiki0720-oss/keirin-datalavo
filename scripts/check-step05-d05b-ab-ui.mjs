@@ -61,20 +61,23 @@ try{
    assert.equal(s.results[key].investment,count*100);assert.equal(s.results[key].hitStatus,"pending");
    settled=true;await page.clock.setFixedTime(new Date(date+"T12:30:00+09:00"));await page.reload();
    const expectedStatus=grade==="A"?"hit":"miss",expectedPayout=grade==="A"?5000:0;
-   // Await a complete persisted settlement tuple, not a single status field.
-   // The final assertions below still independently check exact original and money.
-   try{await page.waitForFunction(async({key,want,winning,expectedPayout})=>{
-     const r=await import("/src/lib/predictionIndexedDbRepository.ts");
-     const row=(await r.readRepositorySnapshot()).results[key];
-     return row?.hitStatus===want&&row.autoHitStatus===want&&row.resultOrder===winning&&row.payout===expectedPayout;
-   },{key,want:expectedStatus,winning,expectedPayout},{timeout:45000});}
-   catch(e){
-     const observed=(await read()).results[key];
-     console.error("AB_SETTLEMENT_DIAGNOSTIC",JSON.stringify({grade,expectedStatus,winning,expectedPayout,observed:{hitStatus:observed?.hitStatus,autoHitStatus:observed?.autoHitStatus,resultOrder:observed?.resultOrder,payout:observed?.payout,investment:observed?.investment}}));
-     throw e;
+   // Poll in Node, explicitly await each actual IDB snapshot and test a
+   // boolean. Never use an async waitForFunction predicate as a readiness signal.
+   await page.getByRole("button",{name:/^1Rの素材をコピー$/}).first().waitFor({timeout:120000});
+   let observed;
+   const expires=Date.now()+45000;
+   for(;;){
+     observed=(await read()).results[key];
+     if(observed?.hitStatus===expectedStatus&&observed.autoHitStatus===expectedStatus&&
+        observed.resultOrder===winning&&observed.payout===expectedPayout)break;
+     if(Date.now()>=expires){
+       console.error("AB_SETTLEMENT_DIAGNOSTIC",JSON.stringify({grade,expectedStatus,winning,expectedPayout,observed:{hitStatus:observed?.hitStatus,autoHitStatus:observed?.autoHitStatus,resultOrder:observed?.resultOrder,payout:observed?.payout,investment:observed?.investment}}));
+       assert.fail("Complete persisted settlement did not arrive: "+grade);
+     }
+     await new Promise(resolve=>setTimeout(resolve,200));
    }
    s=await read();assert.equal(s.slots[key].predictionText,purchaseRaw);assert.equal(s.results[key].investment,count*100);assert.equal(s.results[key].resultOrder,winning);
-   assert.equal(s.results[key].payout,expectedPayout);assert.equal(s.results[key].autoHitStatus,expectedStatus);
+   assert.equal(s.results[key].payout,expectedPayout);assert.equal(s.results[key].autoHitStatus,expectedStatus);assert.equal(s.results[key].hitStatus,expectedStatus);
    assert.deepEqual(await page.evaluate(({sk,rk,ref})=>[localStorage.getItem(sk),localStorage.getItem(rk),localStorage.getItem(ref),localStorage.getItem("kurari-boat-data-labo-private")],{sk,rk,ref}),["{}","{}","[]","sentinel"]);
    assert.deepEqual(errors,[]);reports.push({grade,points:count,settled:s.results[key].hitStatus,originalUnchanged:true});
   }catch(e){failures.push(e);console.error("AB_UI_CASE_FAILED",grade,String(e));}
