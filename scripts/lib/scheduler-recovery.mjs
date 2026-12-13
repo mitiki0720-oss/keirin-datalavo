@@ -33,6 +33,13 @@ export function schedulerReceipt({run, cron="", recoveryRunId="", observedAt=new
     finalOrBackfill:run?.event==="schedule"&&scheduledFinals.has(cron)};
 }
 
+// A stale queue is a diagnostic, never permission to ignore an active run.
+export function isStaleQueued(run,ms) {
+  const created=runTime(run?.created_at), updated=runTime(run?.updated_at);
+  return run?.status==="queued" && Number.isFinite(created) && Number.isFinite(updated)
+    && updated>=created && ms-updated>=24*60*MINUTE;
+}
+
 // Recovery is bounded, separate from scheduled heartbeat and does not certify data quality.
 // Require a fresh complete run history from the trusted updater API. Never cancel active runs.
 export function planSchedulerRecovery({now=new Date(),feed,entries,results,runs,workflowState,updaterYaml,historyComplete=false}={}) {
@@ -46,8 +53,11 @@ export function planSchedulerRecovery({now=new Date(),feed,entries,results,runs,
     return finish("RUN_HISTORY_UNAVAILABLE_OR_INVALID");
   if(!runs.length&&!historyComplete) return finish("EMPTY_RUN_HISTORY_UNVERIFIED");
   const sorted=runs.slice().sort((a,b)=>runTime(b.created_at)-runTime(a.created_at));
-  const busy=sorted.find(r=>r.status!=="completed");
-  if(busy) return finish("UPDATER_ALREADY_ACTIVE",{activeRunId:busy.id,status:busy.status});
+  const active=sorted.filter(r=>r.status!=="completed");
+  const staleQueued=active.filter(r=>isStaleQueued(r,ms)).map(r=>({id:r.id,status:r.status,createdAt:r.created_at,updatedAt:r.updated_at,ageMinutes:Math.floor((ms-runTime(r.updated_at))/MINUTE)}));
+  const busy=active.find(r=>!isStaleQueued(r,ms));
+  if(busy) return finish("UPDATER_ALREADY_ACTIVE",{activeRunId:busy.id,status:busy.status,staleQueued});
+  if(staleQueued.length) return finish("STALE_QUEUED_RUN_HOLD",{staleQueued});
   const latest=sorted[0];
   if(latest&&ms-runTime(latest.created_at)<30*MINUTE) return finish("RECOVERY_COOLDOWN",{latestRunId:latest.id});
   // Reserve the next regular slot rather than creating a competing pending run.

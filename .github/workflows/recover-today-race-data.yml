@@ -84,7 +84,7 @@ jobs:
               persist();
               await core.summary.addHeading('Bounded updater recovery').addRaw(JSON.stringify(record,null,2)).write();
               console.log(JSON.stringify(record,null,2));
-              if(['RUN_HISTORY_UNAVAILABLE_OR_INVALID','EMPTY_RUN_HISTORY_UNVERIFIED','UPDATER_NOT_ACTIVE','CRON_CONTRACT_UNAVAILABLE','FUTURE_SNAPSHOT_HOLD','FUTURE_TIMESTAMP_HOLD'].includes(record.plan.reason)) core.setFailed(record.plan.reason);
+              if(['RUN_HISTORY_UNAVAILABLE_OR_INVALID','EMPTY_RUN_HISTORY_UNVERIFIED','UPDATER_NOT_ACTIVE','CRON_CONTRACT_UNAVAILABLE','FUTURE_SNAPSHOT_HOLD','FUTURE_TIMESTAMP_HOLD','STALE_QUEUED_RUN_HOLD'].includes(record.plan.reason)) core.setFailed(record.plan.reason);
             } catch(error) {
               if(record.dispatchOutcome==='REQUESTING') record.dispatchOutcome='UNKNOWN_REQUEST_OUTCOME';
               record.error=String(error.message??error); persist(); core.setFailed(record.error);
