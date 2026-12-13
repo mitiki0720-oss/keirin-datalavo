@@ -1,0 +1,157 @@
+import { lineupRosterMatches, verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup } from "../src/lib/verifiedKdreamsLineup.mjs";
+const minute = 60000;
+const offset = 9 * 60 * minute;
+const jstDate = ms => new Date(ms + offset).toISOString().slice(0, 10);
+const timeAt = (date, time) => /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(time ?? "") ? Date.parse(date + "T" + time.padStart(5, "0") + ":00+09:00") : NaN;
+// Current writer uses ja-JP locale on the UTC GitHub runner. Explicit offsets preferred.
+// Accept the legacy writer's exact format, never parse a locale time in host local timezone.
+export function feedTime(value) {
+  if (typeof value !== "string") return NaN;
+  const m = value.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2}) (\d{1,2}):(\d{2}):(\d{2})$/);
+  if (m) {
+    const [,y,mo,d,h,mi,s] = m;
+    const iso = y+"-"+mo.padStart(2,"0")+"-"+d.padStart(2,"0")+"T"+h.padStart(2,"0")+":"+mi+":"+s+"Z";
+    const n = Date.parse(iso);
+    return Number.isFinite(n) && new Date(n).toISOString().slice(0,19) === iso.slice(0,19) ? n : NaN;
+  }
+  return /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? Date.parse(value) : NaN;
+}
+function cronField(field, max) {
+  const values = new Set();
+  for (const part of field.split(",")) {
+    const m = part.match(/^(\d+)(?:-(\d+))?$/);
+    if (!m) throw Error("Unsupported updater cron field: "+field);
+    const a = Number(m[1]), b = Number(m[2] ?? m[1]);
+    if (a > b || b > max) throw Error("Invalid updater cron field: "+field);
+    for (let i=a;i<=b;i++) values.add(i);
+  }
+  return values;
+}
+export function updaterSlots(yaml, date) {
+  const slots = new Set();
+  // Only parse the actual updater's existing simple UTC daily cron expressions.
+  const crons = [...yaml.matchAll(/^\s*-\s*cron:\s*["']([^"']+)["']/gm)].map(m=>m[1]);
+  if (!crons.length || /^\s*timezone:/m.test(yaml)) throw Error("Updater cron contract changed");
+  for (const cron of crons) {
+    const [m,h,...rest] = cron.split(/\s+/);
+    if (rest.join(" ") !== "* * *") throw Error("Unsupported updater cron: "+cron);
+    for (const hh of cronField(h,23)) for (const mm of cronField(m,59)) {
+      const jst = (hh+9)%24;
+      slots.add(timeAt(date,String(jst).padStart(2,"0")+":"+String(mm).padStart(2,"0")));
+    }
+  }
+  return [...slots].sort((a,b)=>a-b);
+}
+const isPass = s => s === "VERIFIED_KDREAMS" || s === "VERIFIED_CROSS_SOURCE";
+const isHold = s => s === "HOLD_EVIDENCE" || s === "HOLD_NOT_ACQUIRED";
+const operations = ["cancelled","postponed","suspended"];
+function rowsFor(feed, entries) {
+  const out = new Map(), issues = [], official = new Map();
+  const feedValid = Array.isArray(feed?.venues) && feed.venues.length > 0;
+  const officialValid = entries?.source?.provider === "KEIRIN.JP" && entries?.date === feed?.date && Array.isArray(entries?.venues) && entries.venues.length > 0;
+  if (!feedValid) issues.push(["CRITICAL","EMPTY_FEED"]);
+  if (!officialValid) issues.push(["CRITICAL","OFFICIAL_SCOPE_UNAVAILABLE"]);
+  const collect = (venues, target, officialSide) => {
+    const seen = new Set();
+    for (const v of venues ?? []) {
+      const code = v.venueCode;
+      if (!/^\d{2}$/.test(code ?? "") || seen.has(code) || (officialSide && v.date !== feed.date)) {
+        issues.push(["CRITICAL","INVALID_OR_DUPLICATE_VENUE",String(code)]); continue;
+      }
+      seen.add(code);
+      if (!Array.isArray(v.races) || !v.races.length) issues.push(["CRITICAL","EMPTY_VENUE",code]);
+      for (const q of v.races ?? []) {
+        const n = officialSide ? q.raceNumber : q.raceNo, key=code+"|"+n;
+        if (!Number.isInteger(n) || n<1 || n>12 || target.has(key)) { issues.push(["CRITICAL","INVALID_OR_DUPLICATE_RACE",key]); continue; }
+        target.set(key,{v,q});
+      }
+    }
+  };
+  if (officialValid) collect(entries.venues,official,true);
+  const actual = new Map();
+  if (feedValid) collect(feed.venues,actual,false);
+  for (const [key,{v,q}] of actual) {
+    const o=official.get(key)?.q, riders=Array.isArray(q.riders)?q.riders:[];
+    const context={date:feed.date,venueCode:v.venueCode};
+    const girls=q.isGirls || /ガールズ|女子|[ＬL]級/u.test(String(q.title??"")) || riders.some(r=>/^L[12]$/iu.test(String(r.grade??r.raceClass??"")));
+    const status=girls?"GIRLS_EXCLUDED":operations.includes(q.raceOperationStatus)?"EXCLUDED_OPERATION":
+      verifiedKdreamsGroupedLineup(q,context)?"VERIFIED_KDREAMS":verifiedCorroboratedLineup(q,context)?"VERIFIED_CROSS_SOURCE":
+      q.kdreamsLineupRaw?"HOLD_EVIDENCE":"HOLD_NOT_ACQUIRED";
+    const identity = Boolean(o && lineupRosterMatches(riders,o.entries));
+    if (!o) issues.push(["CRITICAL","OFFICIAL_RACE_MISSING",key]);
+    else if (!identity) issues.push(["CRITICAL","ROSTER_MISMATCH",key]);
+    const start=timeAt(feed.date,o?.raceMeta?.startTime);
+    if (!Number.isFinite(start) && isHold(status)) issues.push(["WARNING","START_TIME_UNKNOWN",key]);
+    out.set(key,{key,venue:v.venue,session:v.session,raceNo:q.raceNo,status,identity,riderCount:riders.length,
+      officialRiderCount:o?.entries?.length??null,start:Number.isFinite(start)?start:null,
+      operation:o?.operationStatus??null,ended:o?.raceEnded===true||q.resultStatus==="confirmed"||q.raceOperationStatus==="finished"});
+  }
+  for (const key of official.keys()) if (!actual.has(key)) issues.push(["CRITICAL","FEED_RACE_MISSING",key]);
+  if (officialValid && (entries.raceCount!==undefined && entries.raceCount!==official.size ||
+    entries.totalEntryCount!==undefined && entries.totalEntryCount!==[...official.values()].reduce((n,x)=>n+(x.q.entries?.length??0),0))) issues.push(["CRITICAL","OFFICIAL_TOTAL_MISMATCH"]);
+  return {rows:out,issues,officialCount:official.size};
+}
+export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntries,updaterYaml,runs,workflowState,publicReadback=null}) {
+  const ms=now.getTime(), date=jstDate(ms), audit=rowsFor(feed,entries);
+  const issues=audit.issues.slice();
+  const add=(severity,code,key=null,detail=null)=>issues.push([severity,code,key,detail]);
+  const slots=updaterSlots(updaterYaml,date), due=slots.filter(t=>t+15*minute<=ms).at(-1);
+  const first=slots[0];
+  const active=ms>=first+15*minute;
+  if (active && feed?.date!==date) add("CRITICAL","FEED_DATE_MISMATCH",null,feed?.date??null);
+  if (active && entries?.date!==date) add("CRITICAL","ENTRIES_DATE_MISMATCH",null,entries?.date??null);
+  const generated=feedTime(feed?.generatedAt), entryTime=feedTime(entries?.source?.fetchCompletedAt??entries?.generatedAt);
+  for (const [name,t] of [["FEED",generated],["ENTRIES",entryTime]]) {
+    if (!Number.isFinite(t)||t>ms) add("CRITICAL",name+"_TIMESTAMP_INVALID");
+  }
+  if (active && Number.isFinite(generated) && (jstDate(generated)!==date || generated<due-5*minute))
+    add("WARNING","FEED_STALE",null,new Date(generated).toISOString());
+  const entryDue=["06:17","08:13","10:13","12:17","14:13","15:17","17:13","18:17","20:13","21:17","23:47"].map(t=>timeAt(date,t)).filter(t=>t+25*minute<=ms).at(-1);
+  if (entryDue!==undefined && Number.isFinite(entryTime)&&entryTime<entryDue) add("WARNING","ENTRIES_STALE");
+  if (workflowState!=="active") add("CRITICAL","UPDATER_NOT_ACTIVE",null,workflowState??"unknown");
+  let scheduleObservation=null;
+  if (!Array.isArray(runs)) add("CRITICAL","RUN_HISTORY_UNAVAILABLE");
+  else if (active) {
+    // GitHub run list does not expose the originating cron. These are time-window
+    // heartbeat observations, not proof of an exact scheduled slot.
+    const valid=runs.filter(r=>r.event==="schedule"&&Number.isFinite(Date.parse(r.created_at))&&Date.parse(r.created_at)<=ms).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+    const latest=valid[0];
+    const recent=valid.find(r=>Date.parse(r.created_at)>=due);
+    scheduleObservation={due:new Date(due).toISOString(),latestScheduleId:latest?.id??null,latestScheduleCreatedAt:latest?.created_at??null,matchingWindowRunId:recent?.id??null,exactCronAttribution:false};
+    if (!recent) add(ms-due>=45*minute?"CRITICAL":"WARNING","SCHEDULE_HEARTBEAT_MISSING");
+    const latestSuccess=valid.find(r=>r.status==="completed"&&r.conclusion==="success");
+    if (!latestSuccess || Date.parse(latestSuccess.created_at)<due-60*minute) add("WARNING","SCHEDULE_SUCCESS_STALE");
+    if (latest) {
+      if (latest.status==="completed" && latest.conclusion!=="success") add("CRITICAL","SCHEDULE_FAILED",String(latest.id),latest.conclusion);
+      if (latest.status!=="completed" && ms-Date.parse(latest.created_at)>=20*minute) add("CRITICAL","SCHEDULE_STALLED",String(latest.id),latest.status);
+      if (Date.parse(latest.run_started_at)-Date.parse(latest.created_at)>=15*minute) add("WARNING","RUNNER_START_DELAY",String(latest.id));
+    }
+  }
+  const rows=[...audit.rows.values()];
+  const sameDate=previousFeed?.date===date&&previousEntries?.date===date&&feed?.date===date;
+  let previousAudit=sameDate?rowsFor(previousFeed,previousEntries):null;
+  if (!previousAudit || previousAudit.issues.length) {
+    add("WARNING","BASELINE_UNAVAILABLE_OR_INCOMPLETE");
+    previousAudit=null;
+  }
+  const transitions=[];
+  for (const row of rows) {
+    if (isHold(row.status)) {
+      if (row.ended || (row.start!==null&&row.start<=ms)) add("WARNING","PAST_START_EVIDENCE_HOLD",row.key);
+      else if (row.start!==null&&row.start-ms<=120*minute) add(row.start-ms<=30*minute?"CRITICAL":"WARNING","NEAR_START_LINEUP_HOLD",row.key,Math.ceil((row.start-ms)/minute));
+    }
+    const prev=previousAudit?.rows.get(row.key);
+    if (prev && isPass(prev.status)&&isHold(row.status)) {add("CRITICAL","LINEUP_QUALITY_REGRESSION",row.key);transitions.push({key:row.key,from:prev.status,to:row.status});}
+    if (prev && isHold(prev.status)&&isPass(row.status)) transitions.push({key:row.key,from:prev.status,to:row.status});
+  }
+  if (previousAudit) for (const key of previousAudit.rows.keys()) if (!audit.rows.has(key)) add("CRITICAL","PREVIOUS_RACE_DISAPPEARED",key);
+  const byVenue=[...new Set(rows.map(r=>r.venue))].map(venue=>{
+    const v=rows.filter(r=>r.venue===venue),pass=v.filter(r=>isPass(r.status)).length,hold=v.filter(r=>isHold(r.status)).length;
+    return {venue,session:v[0].session,total:v.length,pass,hold,excluded:v.length-pass-hold,holdRate:pass+hold?hold/(pass+hold):null};
+  });
+  if (publicReadback && publicReadback.status!=="MATCH") add("WARNING","PUBLIC_READBACK_"+publicReadback.status);
+  return {schema:"race-watchdog-v1",observedAt:now.toISOString(),date,feedDate:feed?.date??null,generatedAt:feed?.generatedAt??null,entryFetchedAt:entries?.source?.fetchCompletedAt??null,
+    state:issues.some(x=>x[0]==="CRITICAL")?"CRITICAL":issues.length?"WARNING":"NORMAL",
+    scheduleObservation,officialCount:audit.officialCount,counts:{races:rows.length,riders:rows.reduce((n,r)=>n+r.riderCount,0),matchedRiders:rows.filter(r=>r.identity).reduce((n,r)=>n+r.riderCount,0),pass:rows.filter(r=>isPass(r.status)).length,hold:rows.filter(r=>isHold(r.status)).length,excluded:rows.filter(r=>!isHold(r.status)&&!isPass(r.status)).length},
+    byVenue,rows,transitions,baselineCompared:Boolean(previousAudit),publicReadback,issues};
+}
