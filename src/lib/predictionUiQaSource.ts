@@ -1,5 +1,6 @@
-// D03b1: localhost-only Vite dev QA connection. Never active in a production build.
-// Legacy remains authoritative everywhere else. No URL switch, no user migration.
+// Daily IDB remains disabled unless the release is explicitly built with the
+// release flag AND this browser completes its verified one-time activation.
+// DEV QA is separate; no query parameter or automatic source switch.
 import type {PredictionReferenceRecord} from "./predictionReferenceArchive";
 import {createPredictionSnapshotSource,type PredictionReadSource} from "./predictionReadProjection";
 import {PREDICTION_SLOT_STORAGE_KEY,PREDICTION_RESULT_STORAGE_KEY} from "./predictionRetention";
@@ -7,6 +8,8 @@ import {PREDICTION_REFERENCE_ARCHIVE_KEY} from "./predictionReferenceArchive";
 import {getJstOperationalDate,PREDICTION_RETENTION_ENABLED,PREDICTION_RETENTION_JOURNAL} from "./predictionRetention";
 const loopback=typeof window!=="undefined"&&["127.0.0.1","localhost"].includes(window.location.hostname);
 export const predictionReleaseRehearsal=Boolean(import.meta.env?.DEV&&import.meta.env?.MODE==="idb-release-qa"&&loopback);
+export const predictionProductionRelease=Boolean(import.meta.env?.PROD&&import.meta.env?.VITE_PREDICTION_IDB_RELEASE==="1");
+export const predictionActivationEnabled=predictionReleaseRehearsal||predictionProductionRelease;
 export let predictionIdbQa=Boolean(import.meta.env?.DEV&&import.meta.env?.MODE==="idb-qa"&&loopback);
 const fenceKey="kurari-data-labo-prediction-backend-v1";
 let activeHash:string|null=null,activeRaw:(string|null)[]|null=null,activeDatabase:string|undefined;
@@ -14,10 +17,10 @@ let fault=false;
 export async function initializePredictionBackend(){
   const marker=window.localStorage.getItem(fenceKey);
   if(marker!==null){
-    if(!predictionReleaseRehearsal)throw Error("ACTIVATION_FENCE_PRESENT_RELEASE_DISABLED");
+    if(!predictionActivationEnabled)throw Error("ACTIVATION_FENCE_PRESENT_RELEASE_DISABLED");
     activeHash=marker;predictionIdbQa=true;
     const api=await import("./predictionIndexedDbRepository");activeDatabase=api.PRODUCTION_CANDIDATE_DB;
-  }else if(predictionReleaseRehearsal){
+  }else if(predictionActivationEnabled){
     const api=await import("./predictionIndexedDbRepository");if(await api.candidateHasActivation())throw Error("ACTIVATION_FENCE_MISSING");
   }
   if(predictionIdbQa)await refreshPredictionQa();
@@ -119,12 +122,24 @@ export const getPredictionQaRevision=qaRevision;
 
 export function predictionBackendIsActive(){return activeHash!==null&&!fault;}
 
-// Explicit rehearsal-only recovery: a fence without a receipt may be resumed
+// Explicit release-gated recovery: a fence without a receipt may be resumed
 // only by the same fully verified revision-1 candidate. No rollback, no reset.
 export async function recoverInterruptedPredictionActivation(confirmed:boolean){
-  if(!predictionReleaseRehearsal||!confirmed)throw Error("RECOVERY_NOT_AUTHORIZED");
+  if(!predictionActivationEnabled||!confirmed)throw Error("RECOVERY_NOT_AUTHORIZED");
   const marker=window.localStorage.getItem(fenceKey);
   if(marker===null)throw Error("RECOVERY_FENCE_MISSING");
   const api=await import("./predictionIndexedDbRepository");
   return api.activateProductionCandidateForRehearsal(window.localStorage,marker,true,true);
+}
+
+export function readActivePredictionSummary(){
+  if(!predictionBackendIsActive()||!cache)throw Error("ACTIVE_REPOSITORY_NOT_READY");
+  const source=predictionWorkReadSource();
+  const keys=[PREDICTION_SLOT_STORAGE_KEY,PREDICTION_RESULT_STORAGE_KEY,PREDICTION_REFERENCE_ARCHIVE_KEY];
+  const raw=keys.map(k=>source.getItem(k));
+  const [slots,results,refs]=raw.map(s=>JSON.parse(s??"null"));
+  if(!slots||typeof slots!=="object"||Array.isArray(slots)||!results||typeof results!=="object"||Array.isArray(results)||!Array.isArray(refs))throw Error("INVALID_ACTIVE_SUMMARY");
+  return {revision:cache.revision,day:getJstOperationalDate(),slots:Object.keys(slots).length,results:Object.keys(results).length,references:refs.length,
+    pending:Object.values(slots).filter(v=>v&&typeof v==="object"&&"saveState" in v&&v.saveState==="pending").length,
+    sourceValueBytes:raw.reduce((n,s)=>n+2*(s?.length??0),0)};
 }

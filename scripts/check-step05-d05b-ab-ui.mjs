@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import {chromium} from "playwright";
 import {build} from "esbuild";
-const qa=process.env.IDB_QA_ROOT??"http://127.0.0.1:4174/";
+const built=process.env.IDB_BUILT_RELEASE_ROOT;
+const qa=built??process.env.IDB_QA_ROOT??"http://127.0.0.1:4174/";
 const browser=await chromium.launch({headless:true});
 const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 const venue="TEST_ONLY",raceId="99"+date.replaceAll("-","")+"010001",venueCode="99";
@@ -42,7 +43,22 @@ try{
   const finish=[...winning.split("-"),...riders.map(r=>r.carNo).filter(c=>!winning.split("-").includes(c))].map((c,i)=>({rank:String(i+1),carNo:c,name:"TEST "+c,registrationNo:riders.find(r=>r.carNo===c).registrationNo,status:""}));
   const completedRace={...race,raceOperationStatus:"finished",resultStatus:"confirmed",officialResultSource:"KEIRIN.JP",sourceType:"OFFICIAL",result:{status:"confirmed",reviewSettlementEligible:true,finishOrder:finish,payout3tan:{betType:"3連単",combination:winning,payout:"5000"},officialResultSource:"KEIRIN.JP",sourceType:"OFFICIAL"}};
   const current=()=>settled?{...localFeed,venues:[{...localFeed.venues[0],races:[completedRace]}]}:localFeed;
-  const read=()=>page.evaluate(async()=>{const r=await import("/src/lib/predictionIndexedDbRepository.ts");return r.readRepositorySnapshot();});
+  const read=()=>page.evaluate(async built=>{
+    if(!built){const r=await import("/src/lib/predictionIndexedDbRepository.ts");return r.readRepositorySnapshot();}
+    // Actual production bundle: use native read-only IDB inspection, not dev module imports.
+    const name="kurari-keirin-prediction-v1";
+    if(!(await indexedDB.databases()).some(x=>x.name===name))throw Error("ACTIVE_DB_MISSING");
+    const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(name,1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>r.transaction.abort();});
+    try{return await new Promise((resolve,reject)=>{
+      const tx=db.transaction(["meta","formalSlots","results","referenceHistory"],"readonly");
+      const revision=tx.objectStore("meta").get("revision"),activation=tx.objectStore("meta").get("activation"),slots=tx.objectStore("formalSlots").getAll(),results=tx.objectStore("results").getAll(),refs=tx.objectStore("referenceHistory").getAll();
+      tx.onabort=()=>reject(tx.error);tx.oncomplete=()=>{
+        if(activation.result?.state!=="ACTIVE"||activation.result.sha256!==localStorage.getItem("kurari-data-labo-prediction-backend-v1")){reject(Error("ACTIVE_RECEIPT_MISMATCH"));return;}
+        const ordered=rows=>rows.sort((a,b)=>a.ordinal-b.ordinal);
+        resolve({revision:revision.result,slots:Object.fromEntries(ordered(slots.result).map(r=>[r.id,r.value])),results:Object.fromEntries(ordered(results.result).map(r=>[r.id,r.value])),references:ordered(refs.result).map(r=>r.value)});
+      };
+    });}finally{db.close();}
+  },Boolean(built));
   try{
    await page.clock.setFixedTime(new Date(date+"T11:00:00+09:00"));
    await page.route("**/data/races/today.generated.json*",r=>r.fulfill({json:current()}));
@@ -51,6 +67,20 @@ try{
    await page.route("**/data/races/keirin-jp-results.generated.json*",r=>r.fulfill({json:{date,source:{provider:"KEIRIN.JP"},venues:[]}}));
    await ctx.addInitScript(({sk,rk,ref})=>{localStorage.setItem(sk,"{}");localStorage.setItem(rk,"{}");localStorage.setItem(ref,"[]");localStorage.setItem("kurari-boat-data-labo-private","sentinel");},{sk,rk,ref});
    await page.goto(qa+"#prediction-page");await page.getByRole("button",{name:/^1Rの素材をコピー$/}).first().waitFor({timeout:120000});
+   if(built){
+     await page.getByText("作業データの日次整理（JST 02:00）",{exact:true}).click();
+     await page.getByText("IndexedDB移行準備（初回のみ・切替なし）",{exact:true}).click();
+     await page.getByRole("button",{name:"移行前の件数・容量を確認"}).click();
+     await page.getByText("正式 0件 ／ 成績 0件 ／ 参考履歴 0件",{exact:true}).waitFor();
+     await page.getByLabel(/他の競輪タブを閉じ/).check();page.once("dialog",d=>d.accept());
+     await page.getByRole("button",{name:"確認済み原本をコピー（切替・削除なし）"}).click();
+     await page.getByRole("status").filter({hasText:"COPY_VERIFIED"}).waitFor({timeout:30000});
+     assert.equal(await page.evaluate(()=>localStorage.getItem("kurari-data-labo-prediction-backend-v1")),null);
+     const navigated=page.waitForEvent("framenavigated",{predicate:f=>f===page.mainFrame(),timeout:60000});page.once("dialog",d=>d.accept());
+     await page.getByRole("button",{name:"初回のみ：保存先切替"}).click();await navigated;await page.waitForLoadState("domcontentloaded");
+     await page.getByRole("button",{name:/^1Rの素材をコピー$/}).first().waitFor({timeout:120000});
+     assert.equal((await read()).revision,1);
+   }
    await page.getByPlaceholder(/ここにGPTの予想文を貼り付け/).fill(purchaseRaw);
    await page.getByRole("button",{name:"判定・保存",exact:true}).click();
    await page.getByRole("status").filter({hasText:"事前予定原本を保存しました"}).waitFor({timeout:45000});
@@ -84,5 +114,5 @@ try{
   finally{await ctx.close();}
  }
  if(failures.length)throw new AggregateError(failures,"A/B UI regression failed; completed cases="+JSON.stringify(reports));
- console.log("STEP05_D05B_AB_UI_PASS",JSON.stringify(reports));
+ console.log(built?"STEP05_E_BUILT_RELEASE_AB_PASS":"STEP05_D05B_AB_UI_PASS",JSON.stringify(reports));
 }finally{await browser.close();}

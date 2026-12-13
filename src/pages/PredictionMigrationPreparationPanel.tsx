@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {predictionReleaseRehearsal,predictionBackendIsActive} from "../lib/predictionUiQaSource";
+import {predictionReleaseRehearsal,predictionActivationEnabled,predictionBackendIsActive} from "../lib/predictionUiQaSource";
 import type {previewProductionCandidate} from "../lib/predictionIndexedDbRepository";
 type Preview=Awaited<ReturnType<typeof previewProductionCandidate>>;
 // D05a candidate copy only. This panel does not enable IDB for daily work.
@@ -44,14 +44,14 @@ export function PredictionMigrationPreparationPanel(){
     finally{busy.current=false;setWorking(false);setPreview(null);}
   }
   async function activate(){
-    if(!predictionReleaseRehearsal||!copiedHash||busy.current)return;
-    if(!window.confirm("試験専用：コピー済み候補へ保存先を切り替えます。元原本は削除しません。"))return;
+    if(!predictionActivationEnabled||!copiedHash||busy.current)return;
+    if(!window.confirm((predictionReleaseRehearsal?"試験専用：":"初回のみ：")+"コピー済み候補へ保存先を切り替えます。元原本は削除しません。"))return;
     busy.current=true;setWorking(true);
     try{const api=await import("../lib/predictionIndexedDbRepository");await api.activateProductionCandidateForRehearsal(window.localStorage,copiedHash,true);window.location.reload();}
     catch(e){setStatus("切替未確認・保存停止: "+(e instanceof Error?e.message:"UNKNOWN"));if(window.localStorage.getItem("kurari-data-labo-prediction-backend-v1")!==null)window.location.reload();}
     finally{busy.current=false;setWorking(false);}
   }
-  if(predictionBackendIsActive())return <div role="status">試験接続：IndexedDB稼働中（元原本は保持）</div>;
+  if(predictionBackendIsActive())return <div role="status">{predictionReleaseRehearsal?"試験接続：":""}IndexedDB稼働中（元原本は保持）</div>;
   return <details style={{borderTop:"1px solid #e5e7eb",paddingTop:8}}>
     <summary>IndexedDB移行準備（初回のみ・切替なし）</summary>
     <p>日常操作では不要です。移行準備時だけ使用します。競輪の保存済み正式・成績・参考履歴の3領域をコピーします。未保存の貼付原文や他タブのドラフトは移行対象外です。</p>
@@ -65,7 +65,7 @@ export function PredictionMigrationPreparationPanel(){
       <label style={{display:"block"}}><input type="checkbox" checked={confirmed} disabled={working} onChange={e=>setConfirmed(e.target.checked)}/> 他の競輪タブを閉じ、未保存原文を確認し、日常作業を停止したことを確認しました（自動検知ではありません）</label>
       <button type="button" disabled={working||!confirmed} onClick={()=>void copy()}>確認済み原本をコピー（切替・削除なし）</button>
     </section>}
-    {predictionReleaseRehearsal&&copiedHash&&<button type="button" disabled={working} onClick={()=>void activate()}>試験専用：保存先切替</button>}
+    {predictionActivationEnabled&&copiedHash&&<button type="button" disabled={working} onClick={()=>void activate()}>{predictionReleaseRehearsal?"試験専用：保存先切替":"初回のみ：保存先切替"}</button>}
     {status&&<div role="status">{status}</div>}
   </details>;
 }
