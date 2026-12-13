@@ -15,3 +15,9 @@ export type LineupCorroboration = {
 export function officialPositionGroups(positions: unknown, officialOrder: unknown, riders: unknown): string;
 export function verifiedCorroboratedLineup(race: unknown, context?: { date?: string; venueCode?: string }): string;
 export function createLineupCorroboration(race: unknown, officialRace: unknown, context?: { date?: string; venueCode?: string; checkedAt?: string }): LineupCorroboration | null;
+
+export type OfficialLineupReference = Omit<LineupCorroboration, "kdreamsRaw" | "kdreamsSourceUrl" | "kdreamsFetchedAt"> & { startTime: string };
+export function officialLineupReferenceRaw(race: unknown, context?: { date?: string; venueCode?: string }): string;
+export function createOfficialLineupReference(race: unknown, officialRace: unknown, context?: { date?: string; venueCode?: string; checkedAt?: string }): OfficialLineupReference | null;
+export function officialLineupComparison(race: unknown, context?: { date?: string; venueCode?: string }): string;
+export function officialPreferredVerifiedLineup(race: unknown, context?: { date?: string; venueCode?: string }): string;

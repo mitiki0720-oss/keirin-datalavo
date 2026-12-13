@@ -70,6 +70,8 @@ export function verifiedKdreamsGroupedLineup(race, context = {}) {
     || (o.version === 2 && o.sourceUrl !== url)
     || !riders.every(r => r.supplementarySource?.name === "kdreams:racedetail"
       && r.supplementarySource?.url === url && r.supplementarySource?.fetchedAt === o.fetchedAt)) return "";
+  const official = officialLineupReferenceRaw(race, context);
+  if (official && groupKey(raw) !== groupKey(official)) return "";
   return raw;
 }
 
@@ -148,6 +150,8 @@ export function verifiedCorroboratedLineup(race, context = {}) {
   // Compare boundaries and order within each line; whole-line display order
   // may differ. Use the independently observed official display order.
   if (!official || groupKey(raw) !== groupKey(official) || c.officialGroupedRaw !== official) return "";
+  const reference = officialLineupReferenceRaw(race, context);
+  if (reference && groupKey(reference) !== groupKey(official)) return "";
   return official;
 }
 
@@ -172,4 +176,62 @@ export function createLineupCorroboration(race, officialRace, context = {}) {
     officialGroupedRaw: officialPositionGroups(x.positions, x.lineup, officialRace.entries),
   };
   return verifiedCorroboratedLineup({ ...race, lineupCorroboration: candidate }, context) ? candidate : null;
+}
+
+ // Official first for display/reference; this is NOT independent corroboration.
+export function officialLineupReferenceRaw(race, context = {}) {
+  const r = race?.officialLineupReference, riders = race?.riders;
+  if (!r || r.version !== 1 || r.provider !== "KEIRIN.JP:JSJ005+JSJ006" ||
+      race.isGirls || /ガールズ|女子|[ＬL]級/u.test(String(race.title ?? "")) ||
+      !Array.isArray(riders) || riders.some(x => /^L[12]$/iu.test(String(x?.grade ?? x?.raceClass ?? "")))) return "";
+  if (r.date !== race.date || r.venueCode !== race.venueCode || r.raceNo !== race.raceNo ||
+      !/^\d{2}$/u.test(r.venueCode ?? "") || !Number.isInteger(r.raceNo) || r.raceNo < 1 || r.raceNo > 12 ||
+      (context.date && r.date !== context.date) || (context.venueCode && r.venueCode !== String(context.venueCode)) ||
+      r.startTime !== race.time || !lineupRosterMatches(r.officialRoster, riders) ||
+      !officialRaceUrlsMatch(r.entryUrl, r.lineupUrl)) return "";
+  const start = raceStart(race), e = isoMillis(r.entryFetchedAt), l = isoMillis(r.lineupFetchedAt), c = isoMillis(r.checkedAt);
+  if (![start,e,l,c].every(Number.isFinite) || [e,l,c].some(t => jstDate(t) !== r.date || t >= start) || e > l || l > c) return "";
+  const raw = officialPositionGroups(r.positions,r.officialOrder,r.officialRoster);
+  return raw && raw === r.officialGroupedRaw ? raw : "";
+}
+
+export function createOfficialLineupReference(race, officialRace, context = {}) {
+  const x = officialRace?.officialLineup, e = x?.evidence;
+  if (!e || officialRace.entryStatus !== "available" || officialRace.raceEnded ||
+      officialRace.operationStatus !== "scheduled" || x.source !== "KEIRIN.JP:JSJ005:narabiyoso" ||
+      context.date !== race?.date || String(context.venueCode ?? "") !== race?.venueCode ||
+      e.date !== race.date || e.venueCode !== race.venueCode || e.raceNo !== race.raceNo ||
+      Number(officialRace.raceNumber) !== race.raceNo || String(officialRace.official?.bKeirinjyoCd ?? "") !== race.venueCode ||
+      String(officialRace.raceMeta?.startTime ?? "").trim() !== race.time) return null;
+  const ref = { version:1, provider:"KEIRIN.JP:JSJ005+JSJ006", date:race.date, venueCode:race.venueCode,
+    raceNo:race.raceNo,startTime:race.time,checkedAt:context.checkedAt,entryUrl:e.entryUrl,entryFetchedAt:e.entryFetchedAt,
+    lineupUrl:e.lineupUrl,lineupFetchedAt:e.lineupFetchedAt,positions:Array.isArray(x.positions)?x.positions.map(p=>({...p})):[],
+    officialOrder:x.lineup,officialRoster:lineupRosterSnapshot(officialRace.entries),
+    officialGroupedRaw:officialPositionGroups(x.positions,x.lineup,officialRace.entries) };
+  return officialLineupReferenceRaw({...race,officialLineupReference:ref},context) ? ref : null;
+}
+
+// Never treat different whole-line display order as a different formation.
+export function officialLineupComparison(race, context = {}) {
+  const official = officialLineupReferenceRaw(race,context);
+  if (!official) return "OFFICIAL_REFERENCE_UNAVAILABLE";
+  const raw = String(race.kdreamsLineupRaw ?? "").trim(), o = race.lineupObservation;
+  if (!raw) return "SUPPLEMENT_UNAVAILABLE";
+  const start = raceStart(race), t = isoMillis(o?.fetchedAt);
+  const roster = race.officialLineupReference.officialRoster;
+  const id = typeof o?.sourceUrl === "string" && o.sourceUrl.match(/^https:\/\/keirin\.kdreams\.jp\/[^/]+\/racedetail\/(\d{16})\/?$/u)?.[1];
+  if (!o || o.version !== 2 || o.provider !== "kdreams" || o.raw !== raw ||
+      o.date !== race.date || o.venueCode !== race.venueCode || o.raceNo !== race.raceNo ||
+      !kdreamsRaceIdMatches(id,race.date,race.venueCode,race.raceNo) || !Number.isFinite(t) || t >= start || jstDate(t) !== race.date ||
+      !(lineupRosterMatches(o.roster,roster) || incompleteOriginalRosterMatches(o.roster,roster)) ||
+      !/^[1-9]+(?: [1-9]+)+$/u.test(raw) || !raw.split(" ").some(g=>g.length>1) ||
+      raw.replace(/ /g,"").length !== roster.length || new Set(raw.replace(/ /g,"")).size !== roster.length ||
+      !roster.every(x=>raw.replace(/ /g,"").includes(car(x)))) return "SUPPLEMENT_UNVERIFIED";
+  return groupKey(raw) === groupKey(official) ? "MATCH" : "DIFFERENT";
+}
+
+export function officialPreferredVerifiedLineup(race,context={}) {
+  const raw = officialLineupReferenceRaw(race,context);
+  const verified = verifiedCorroboratedLineup(race,context) || verifiedKdreamsGroupedLineup(race,context);
+  return raw && verified && groupKey(raw) === groupKey(verified) ? raw : "";
 }

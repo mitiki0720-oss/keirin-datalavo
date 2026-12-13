@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup } from "../src/lib/verifiedKdreamsLineup.mjs";
+import { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup, officialLineupReferenceRaw, officialLineupComparison } from "../src/lib/verifiedKdreamsLineup.mjs";
 
 const path = process.argv[2] ?? "public/data/races/today.generated.json";
 const payload = JSON.parse(fs.readFileSync(path, "utf8"));
@@ -17,7 +17,7 @@ for (const venue of payload.venues) {
       verifiedCorroboratedLineup(race, context) ? "VERIFIED_CROSS_SOURCE" :
       race.kdreamsLineupRaw ? "HOLD_EVIDENCE" : "HOLD_NOT_ACQUIRED";
     rows.push({ venue: venue.venue, venueCode: venue.venueCode, raceNo: race.raceNo,
-      session: venue.session, status, originalIdentityConflict: Boolean(race.lineupObservation?.identityConflict),
+      session: venue.session, status, officialReference: officialLineupReferenceRaw(race,context) || null, sourceComparison: officialLineupComparison(race,context), originalIdentityConflict: Boolean(race.lineupObservation?.identityConflict),
       originalMissingIds: race.lineupObservation?.roster?.filter(r => !/^\d{6}$/u.test(String(r.registrationNo ?? ""))).length ?? null,
       checkedAt: race.lineupCorroboration?.checkedAt ?? null });
   }

@@ -23,7 +23,7 @@ import type { ReactNode } from "react";
 import { raceScheduleData } from "../data/raceScheduleData";
 import type { RaceScheduleItem } from "../types/raceSchedule";
 import { getRaceEventDayLabel } from "../utils/raceEventDay";
-import { sameLineupRiderIdentity, lineupRosterMatches } from "../lib/verifiedKdreamsLineup.mjs";
+import { sameLineupRiderIdentity, lineupRosterMatches, officialLineupReferenceRaw, officialLineupComparison } from "../lib/verifiedKdreamsLineup.mjs";
 const PAGE_MAX_WIDTH = "2040px";
 const OPEN_METEO_GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search";
 const OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
@@ -591,6 +591,7 @@ type LiveRaceOperationStatus = LiveVenueOperationStatus | "finished";
 type LiveRaceDetail = {
   lineupObservation?: PredictionRaceItem["lineupObservation"];
   lineupCorroboration?: PredictionRaceItem["lineupCorroboration"];
+  officialLineupReference?: PredictionRaceItem["officialLineupReference"];
   isGirls?: boolean;
   raceNo: number;
   time: string;
@@ -2832,21 +2833,24 @@ const selectedRaceResultCards = [
   const verifiedRaceLineup = buildPredictionVerifiedLineupRaw(selectedRace as PredictionRaceItem | undefined, { date: generatedDate, venueCode: selectedVenue?.venueCode });
   // Unverified raw data may be displayed as car order only, never as groups or rider roles.
   const unverifiedOrder = buildPredictionLineupOrderRaw(selectedRace as PredictionRaceItem | undefined, { date: generatedDate, venueCode: selectedVenue?.venueCode });
+  const officialReference = officialLineupReferenceRaw(selectedRace, { date: generatedDate, venueCode: selectedVenue?.venueCode });
+  const officialReferenceLabel = officialReference && !verifiedRaceLineup
+    ? `KEIRIN.JP公式並び（参考・HOLD${officialLineupComparison(selectedRace) === "DIFFERENT" ? "／サイト間相違" : ""}）: ${officialReference.replace(/ /g," / ")}` : "";
   const displayedRaceLineup = verifiedRaceLineup || unverifiedOrder;
   const hasRawRaceLineup = Boolean(displayedRaceLineup?.trim());
   const raceHasGirls = Boolean(selectedRace?.isGirls) || /ガールズ|[ＬL]級/u.test(String(selectedRace?.title ?? "")) || Boolean(selectedRace?.riders?.some(rider => /^L[12]$/iu.test(String(rider.grade ?? "").trim())));
   const parsedRaceLineup = raceHasGirls ? null : parseRacesPageLineup(verifiedRaceLineup);
-  const raceLineupLabel = displayedRaceLineup?.trim()
+  const raceLineupLabel = officialReferenceLabel || (displayedRaceLineup?.trim()
     ? parsedRaceLineup?.display ?? `車番順（ライン未確認）: ${normalizeRacesPageLineupRaw(displayedRaceLineup)}`
-    : "並び予想未登録";
+    : "並び予想未登録");
   const raceLineupFixedLabel = !hasRawRaceLineup
     ? "並び予想未登録"
-    : parsedRaceLineup?.display ?? "並び要確認";
+    : parsedRaceLineup?.display ?? (officialReferenceLabel || "並び要確認");
   const raceLineupFixedCaption = !hasRawRaceLineup
     ? "ライン: 未登録"
     : parsedRaceLineup
       ? `ライン: ${parsedRaceLineup.display}`
-      : "ライン: 未確認（車番順のみ）";
+      : officialReferenceLabel || "ライン: 未確認（車番順のみ）";
   const WEEKDAY_JA = ["日", "月", "火", "水", "木", "金", "土"] as const;
   const hasPastRaceFeed = generatedTodayRaces.length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(generatedDate) && generatedDate !== TODAY;
   const raceFeedDate = /^\d{4}-\d{2}-\d{2}$/.test(generatedDate) ? new Date(`${generatedDate}T00:00:00`) : todayDate;
