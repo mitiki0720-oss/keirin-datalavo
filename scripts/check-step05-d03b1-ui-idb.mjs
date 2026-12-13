@@ -12,7 +12,11 @@ try{
  await ctx.addInitScript(({sk,rk,ref})=>{localStorage.setItem(sk,"{}");localStorage.setItem(rk,"{}");localStorage.setItem(ref,"[]");localStorage.setItem("kurari-boat-data-labo-private","TEST_ONLY sentinel");},{sk,rk,ref});
  await page.goto(qa+"#prediction-page");
  const draft=page.getByPlaceholder(/ここにGPTの予想文を貼り付け/);await draft.waitFor({timeout:120000});
- const targetText=await page.getByText("対象レース",{exact:true}).last().locator("..").innerText();
+ // The editor mounts before async race feed/selection resolves. Wait for the actual material control.
+ await page.getByRole("button",{name:/^\d+Rの素材をコピー$/}).first().waitFor({timeout:120000});
+ const targetLabel=page.getByText("対象レース",{exact:true}).last().locator("..");
+ await targetLabel.getByText(/.+ \d+R/).first().waitFor({timeout:30000});
+ const targetText=await targetLabel.innerText();
  const match=targetText.match(/([^\n]+) (\d+)R/);assert(match,targetText);
  const venue=match[1],n=Number(match[2]),date=data.date;
  const raw=[`【${date} ${venue} ${n}R】`,`date: ${date}`,`venue: ${venue}`,`race: ${n}R`,"raceSelectGrade: C","purchaseDecision: SKIP","purchasePoints: 0","investmentYen: 0","【出走表】","TEST_ONLY","【並び】","TEST_ONLY","【展開】","■参考分析（購入・正式成績対象外）","参考本線候補: 1-2-3","参考別展開候補: 3-2-1","TEST_ONLY","【買い目】","なし","【影目】","なし","【設計メモ】","projectRuleVersion: v1.3","analysisStatus: PARTIAL","analysisTimeClass: POST_START_REFERENCE","evaluationEligibility: REFERENCE_ONLY","analysisGrade: C","DB_ACCESS: DB_PARTIAL","oddsQuality: ASOF_UNVERIFIED","weatherApplicability: UNKNOWN","predictionStatus: HOLD","candidateCount: 0","reasonCodes: TEST_ONLY","purchaseFinalizedAt: null"].join("\n");
