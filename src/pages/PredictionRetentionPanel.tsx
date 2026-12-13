@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PredictionMigrationPreparationPanel } from "./PredictionMigrationPreparationPanel";
 import { PredictionStorageAuditPanel } from "./PredictionStorageAuditPanel";
 import { predictionRetentionBlocked, predictionRetentionEnabled,
   pauseLegacyPredictionRetention, withPredictionWriteLock, PREDICTION_RETENTION_EVENT } from "../lib/predictionRetention";
@@ -35,6 +36,7 @@ export function PredictionRetentionPanel() {
     <summary>作業データの日次整理（JST 02:00）</summary>
     <div style={{display:"grid",gap:8,marginTop:10,fontSize:13}}>
       <PredictionStorageAuditPanel />
+      <PredictionMigrationPreparationPanel />
       <strong>自動整理: 安全停止中（原本を削除しません）</strong>
       <div>外部保全の確認機能が完成するまで、過去の正式予想・成績・参考原本も保持します。旧版のタブをすべて閉じてください。</div>
       {legacyEnabled && <div role="alert">旧ON設定が残っています。旧版の自動整理が動作する可能性があります。

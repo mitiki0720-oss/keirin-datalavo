@@ -33,9 +33,9 @@ function done(tx:IDBTransaction){
   return new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error??Error("TRANSACTION_ABORTED"));tx.onerror=()=>{};});
 }
 function req<T>(r:IDBRequest<T>){return new Promise<T>((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error??Error("REQUEST_FAILED"));});}
-function open(){
+function open(databaseName=REPOSITORY_TEST_DB){
   return new Promise<IDBDatabase>((resolve,reject)=>{
-    const r=indexedDB.open(REPOSITORY_TEST_DB,1);let blocked=false;
+    const r=indexedDB.open(databaseName,1);let blocked=false;
     r.onblocked=()=>{blocked=true;reject(Error("IDB_OPEN_BLOCKED"));};
     r.onerror=()=>reject(r.error??Error("IDB_OPEN_FAILED"));
     r.onupgradeneeded=()=>{
@@ -81,9 +81,9 @@ function adapter(s:Snapshot){
     next:():Snapshot=>({revision:s.revision,slots:JSON.parse(m.get(PREDICTION_SLOT_STORAGE_KEY)??"{}"),
       results:JSON.parse(m.get(PREDICTION_RESULT_STORAGE_KEY)??"{}"),references:JSON.parse(m.get(PREDICTION_REFERENCE_ARCHIVE_KEY)??"[]")})};
 }
-async function locked<T>(action:(db:IDBDatabase)=>Promise<T>){
+async function locked<T>(action:(db:IDBDatabase)=>Promise<T>,databaseName=REPOSITORY_TEST_DB){
   if(typeof navigator.locks?.request!=="function")throw Error("WEB_LOCK_REQUIRED");
-  return navigator.locks.request(LOCK,{mode:"exclusive"},async()=>{const db=await open();try{return await action(db);}finally{db.close();}});
+  return navigator.locks.request(LOCK,{mode:"exclusive"},async()=>{const db=await open(databaseName);try{return await action(db);}finally{db.close();}});
 }
 export async function readRepositorySnapshot(){return locked(read);}
 async function commit(db:IDBDatabase,before:Snapshot,next:Snapshot,authorize:()=>boolean,migration?:MigrationSnapshot){
@@ -264,12 +264,13 @@ async function migrationMeta(db:IDBDatabase){
     await completion;return value;
   }catch(error){await completion.catch(()=>{});throw error;}
 }
-export async function copyLegacyIntoQaRepository(source:LegacyReader){
+async function copyLegacyRepository(source:LegacyReader,databaseName:string,expectedHash?:string){
   return locked(async db=>{
     const raw=legacySnapshot(source),parsed=parseLegacy(raw);
     const current=()=>legacyAllowed(source)&&legacyKeys.every((k,i)=>source.getItem(k)===raw[i]);
     const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(raw)));
     const sha256=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
+    if(expectedHash!==undefined&&sha256!==expectedHash)throw Error("PREVIEW_CHANGED");
     const meta:MigrationSnapshot={version:1,state:"SNAPSHOT_COPIED",sha256,raw,
       counts:[Object.keys(parsed.slots).length,Object.keys(parsed.results).length,parsed.references.length]};
     const before=await read(db),previous=await migrationMeta(db),next:Snapshot={revision:1,...parsed};
@@ -285,5 +286,29 @@ export async function copyLegacyIntoQaRepository(source:LegacyReader){
     if(!current())throw Error("SOURCE_CHANGED");
     return {status:"COPY_VERIFIED" as const,revision:1,sha256,counts:meta.counts,
       reused:previous!==undefined,sourceValueBytes:raw.reduce((n,s)=>n+2*(s?.length??0),0),deletableCount:0 as const};
-  });
+  },databaseName);
 }
+export async function copyLegacyIntoQaRepository(source:LegacyReader){
+  return copyLegacyRepository(source,REPOSITORY_TEST_DB);
+}
+// Production candidate is intentionally separate from test databases. No live
+// loader or writer selects it in D05a. Copy is one-shot, not an activation.
+export const PRODUCTION_CANDIDATE_DB="kurari-keirin-prediction-v1";
+export async function previewProductionCandidate(source:LegacyReader){
+  const raw=legacySnapshot(source),parsed=parseLegacy(raw);
+  const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(raw)));
+  if(!legacyAllowed(source)||legacyKeys.some((k,i)=>source.getItem(k)!==raw[i]))throw Error("SOURCE_CHANGED");
+  const sha256=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
+  const pending=Object.values(parsed.slots).filter(v=>object(v)&&v.saveState==="pending").length;
+  return {sha256,counts:[Object.keys(parsed.slots).length,Object.keys(parsed.results).length,parsed.references.length],
+    pending,sourceValueBytes:raw.reduce((n,s)=>n+2*(s?.length??0),0),deletableCount:0 as const,activationAllowed:false as const};
+}
+export async function copyLegacyIntoProductionCandidate(source:LegacyReader,expectedHash:string,confirmed:boolean){
+  if(!confirmed||!/^[a-f0-9]{64}$/.test(expectedHash))throw Error("EXPLICIT_PREVIEW_CONFIRMATION_REQUIRED");
+  // Recheck before opening/creating the candidate DB. The locked copy checks
+  // the preview hash again and verifies the unchanged source after readback.
+  const preview=await previewProductionCandidate(source);
+  if(preview.sha256!==expectedHash)throw Error("PREVIEW_CHANGED");
+  return copyLegacyRepository(source,PRODUCTION_CANDIDATE_DB,expectedHash);
+}
+
