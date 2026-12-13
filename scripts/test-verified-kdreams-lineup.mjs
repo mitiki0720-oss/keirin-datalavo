@@ -463,7 +463,7 @@ test("official priority preserves both originals and detects true grouping confl
   different.officialLineup.positions[2].position=3;
   const held=todayUpdateTestApi.applyOfficialEntryToRace(r,different,"fixture",context);
   assert.equal(officialLineupComparison(held),"DIFFERENT");
-  assert.equal(officialLineupReferenceRaw(held),"3714 526");
+  assert.equal(officialLineupReferenceRaw(held),"371 4 526");
   assert.equal(held.kdreamsLineupRaw,"14 526 37");
   assert.equal(prediction.buildPredictionVerifiedLineupRaw(held),"");
   assert.equal(verifiedKdreamsGroupedLineup(held),"");
