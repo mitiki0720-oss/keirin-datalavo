@@ -1,6 +1,6 @@
 {
   "schema": "quality-alert-ledger-v1",
-  "lastReportAt": "2026-12-13T01:28:13.902Z",
+  "lastReportAt": "2026-12-13T01:34:15.191Z",
   "incidents": {
     "FEED_STALE:system:global": {
       "id": "FEED_STALE:system:global",
@@ -15,27 +15,31 @@
       "detail": [
         "2026-12-13T01:03:42.000Z"
       ],
-      "status": "active",
+      "status": "resolved",
       "firstSeenAt": "2026-12-13T01:30:29.868Z",
-      "lastNoticeAt": "2026-12-13T01:30:29.868Z",
-      "lastSeenAt": "2026-12-13T01:30:29.868Z"
+      "lastNoticeAt": "2026-12-13T01:36:47.027Z",
+      "lastSeenAt": "2026-12-13T01:30:29.868Z",
+      "closedAt": "2026-12-13T01:36:47.027Z"
     },
     "SCHEDULE_HEARTBEAT:system:global": {
       "id": "SCHEDULE_HEARTBEAT:system:global",
       "family": "SCHEDULE_HEARTBEAT",
       "date": null,
       "scope": "global",
-      "severity": "WARNING",
+      "severity": "CRITICAL",
       "codes": [
         "SCHEDULE_HEARTBEAT_MISSING",
+        "SCHEDULE_HEARTBEAT_STOPPED",
         "SCHEDULE_SUCCESS_STALE"
       ],
       "label": "global",
-      "detail": [],
+      "detail": [
+        "94"
+      ],
       "status": "active",
       "firstSeenAt": "2026-12-13T01:30:29.868Z",
-      "lastNoticeAt": "2026-12-13T01:30:29.868Z",
-      "lastSeenAt": "2026-12-13T01:30:29.868Z"
+      "lastNoticeAt": "2026-12-13T01:36:47.027Z",
+      "lastSeenAt": "2026-12-13T01:36:47.027Z"
     },
     "LINEUP_EVIDENCE:2026-12-13:28|1": {
       "id": "LINEUP_EVIDENCE:2026-12-13:28|1",
@@ -51,7 +55,39 @@
       "status": "active",
       "firstSeenAt": "2026-12-13T01:30:29.868Z",
       "lastNoticeAt": "2026-12-13T01:30:29.868Z",
-      "lastSeenAt": "2026-12-13T01:30:29.868Z"
+      "lastSeenAt": "2026-12-13T01:36:47.027Z"
+    },
+    "PUBLIC_READBACK:system:feed": {
+      "id": "PUBLIC_READBACK:system:feed",
+      "family": "PUBLIC_READBACK",
+      "date": null,
+      "scope": "feed",
+      "severity": "WARNING",
+      "codes": [
+        "PUBLIC_READBACK_DIFFERENT"
+      ],
+      "label": "feed",
+      "detail": [],
+      "status": "active",
+      "firstSeenAt": "2026-12-13T01:36:47.027Z",
+      "lastNoticeAt": "2026-12-13T01:36:47.027Z",
+      "lastSeenAt": "2026-12-13T01:36:47.027Z"
+    },
+    "PUBLIC_READBACK:system:entries": {
+      "id": "PUBLIC_READBACK:system:entries",
+      "family": "PUBLIC_READBACK",
+      "date": null,
+      "scope": "entries",
+      "severity": "WARNING",
+      "codes": [
+        "PUBLIC_READBACK_DIFFERENT"
+      ],
+      "label": "entries",
+      "detail": [],
+      "status": "active",
+      "firstSeenAt": "2026-12-13T01:36:47.027Z",
+      "lastNoticeAt": "2026-12-13T01:36:47.027Z",
+      "lastSeenAt": "2026-12-13T01:36:47.027Z"
     }
   },
   "deliveries": {
@@ -101,6 +137,67 @@
         }
       ],
       "completedAt": "2026-12-13T01:30:32.000Z"
+    },
+    "49051797140:1": {
+      "id": "49051797140:1",
+      "status": "reserved",
+      "reservedAt": "2026-12-13T01:36:47.027Z",
+      "events": [
+        {
+          "id": "SCHEDULE_HEARTBEAT:system:global",
+          "type": "ESCALATED",
+          "severity": "CRITICAL",
+          "codes": [
+            "SCHEDULE_HEARTBEAT_MISSING",
+            "SCHEDULE_HEARTBEAT_STOPPED",
+            "SCHEDULE_SUCCESS_STALE"
+          ],
+          "label": "global",
+          "date": null,
+          "scope": "global",
+          "detail": [
+            "94"
+          ]
+        },
+        {
+          "id": "PUBLIC_READBACK:system:feed",
+          "type": "OPEN",
+          "severity": "WARNING",
+          "codes": [
+            "PUBLIC_READBACK_DIFFERENT"
+          ],
+          "label": "feed",
+          "date": null,
+          "scope": "feed",
+          "detail": []
+        },
+        {
+          "id": "PUBLIC_READBACK:system:entries",
+          "type": "OPEN",
+          "severity": "WARNING",
+          "codes": [
+            "PUBLIC_READBACK_DIFFERENT"
+          ],
+          "label": "entries",
+          "date": null,
+          "scope": "entries",
+          "detail": []
+        },
+        {
+          "id": "FEED_STALE:system:global",
+          "type": "RECOVERED",
+          "severity": "WARNING",
+          "codes": [
+            "FEED_STALE"
+          ],
+          "label": "global",
+          "date": null,
+          "scope": "global",
+          "detail": [
+            "2026-12-13T01:03:42.000Z"
+          ]
+        }
+      ]
     }
   }
 }
