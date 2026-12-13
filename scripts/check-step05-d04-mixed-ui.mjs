@@ -7,7 +7,8 @@ const qa=process.env.IDB_QA_ROOT??"http://127.0.0.1:4174/";
 const browser=await chromium.launch({headless:true});
 const bundle=await build({stdin:{contents:'export * from "./src/lib/numericPrediction";',resolveDir:process.cwd(),loader:"ts"},bundle:true,platform:"node",format:"esm",write:false});
 const api=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
-const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+// Synthetic Review fixtures must follow the app's JST 02:00 boundary, not calendar midnight.
+const date=new Date(Date.now()+7*3600000).toISOString().slice(0,10);
 const raceId="99"+date.replaceAll("-","")+"010001";
 const riders=Array.from({length:7},(_,i)=>({carNo:String(i+1),registrationNo:String(i+1).padStart(6,"0"),score:String(80+i),supplementarySource:{name:"kdreams:racedetail",fetchedAt:date+"T00:00:00+09:00",url:"https://keirin.kdreams.jp/test/racedetail/"+raceId+"/"}}));
 const comparison=api.numericFromMaterial({date,start:"23:59",raceId,riders});
@@ -36,6 +37,7 @@ const source={[sk]:JSON.stringify(normalRecords),[rk]:"{}",[ref]:JSON.stringify(
 async function check(root,idb){
  const ctx=await browser.newContext({viewport:{width:1440,height:900},permissions:["clipboard-read","clipboard-write"],acceptDownloads:true});
  const mixPage=await ctx.newPage(),errors=[];mixPage.on("pageerror",e=>errors.push(e.message));
+ await mixPage.clock.setFixedTime(new Date(date+"T23:59:59+09:00"));
  try{
   await ctx.addInitScript(source=>{for(const [key,value] of Object.entries(source))localStorage.setItem(key,value);localStorage.setItem("kurari-boat-data-labo-private","TEST_ONLY");},source);
     await mixPage.route("**/data/races/today.generated.json*",r=>r.fulfill({json:{date,venues:[{venue:mixedVenue,slug:"test-mixed",venueCode:"99",races:Array.from({length:7},(_,i)=>({raceNo:i+1,time:"23:59",raceOperationStatus:"finished",resultStatus:"confirmed",result,officialResultSource:"KEIRIN.JP",sourceType:"OFFICIAL"}))},{venue:otherVenue,slug:"test-other",venueCode:"98",races:Array.from({length:12},(_,i)=>({raceNo:i+1,time:"23:59",raceOperationStatus:i===2?"scheduled":"finished",resultStatus:i===2?"pending":"confirmed",result:i===2?{status:"pending"}:result,officialResultSource:"KEIRIN.JP",sourceType:"OFFICIAL"}))}]}}));

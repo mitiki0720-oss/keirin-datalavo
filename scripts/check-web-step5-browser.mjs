@@ -7,7 +7,8 @@ const origin=new URL(base).origin;
 const browser=await chromium.launch({headless:true});
 const bundle=await build({stdin:{contents:'export * from "./src/lib/numericPrediction";',resolveDir:process.cwd(),loader:"ts"},bundle:true,platform:"node",format:"esm",write:false});
 const api=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
-const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+// Synthetic Review fixtures must follow the app's JST 02:00 boundary, not calendar midnight.
+const date=new Date(Date.now()+7*3600000).toISOString().slice(0,10);
 const raceId="99"+date.replaceAll("-","")+"010001";
 const riders=Array.from({length:7},(_,i)=>({carNo:String(i+1),registrationNo:String(i+1).padStart(6,"0"),score:String(80+i),supplementarySource:{name:"kdreams:racedetail",fetchedAt:date+"T00:00:00+09:00",url:"https://keirin.kdreams.jp/test/racedetail/"+raceId+"/"}}));
 const comparison=api.numericFromMaterial({date,start:"23:59",raceId,riders});
@@ -117,6 +118,7 @@ try{
  // Synthetic high-money fixture: browser-only routing and storage, no production writes.
  const ctx=await browser.newContext({viewport:{width:1024,height:900},locale:"ja-JP"});
  const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+ await page.clock.setFixedTime(new Date(date+"T23:59:59+09:00"));
  const key="prediction-slot:"+date+":TEST_ONLY:1";
  const record={raceKey:key,raceId,venue:"TEST_ONLY",date,raceNumber:1,savedAt:new Date().toISOString(),saveState:"validated",predictionText:raw,predictionJson:{tickets:[{index:"01",betType:"3連単",combination:combo},{index:"02",betType:"3連単",combination:"1-2-3"}],betPlan:{status:"structured",purchaseTicketIndices:["01"],shadowTicketIndices:["02"],purchaseDecision:"BUY",declaredPurchasePoints:1,declaredInvestmentYen:100,unitStakeYen:100},numericComparison:{...comparison,sourceStatus:"MATERIAL_MATCHED"}}};
  const result={status:"confirmed",reviewSettlementEligible:true,finishOrder:finish,payout3tan:{betType:"3連単",combination:combo,payout:"1234567"},officialResultSource:"KEIRIN.JP",sourceType:"OFFICIAL"};
@@ -143,6 +145,7 @@ try{
  {
   const mixCtx=await browser.newContext({viewport:{width:1440,height:900},permissions:["clipboard-read","clipboard-write"],acceptDownloads:true});
   const mixPage=await mixCtx.newPage(),mixErrors=[];mixPage.on("pageerror",e=>mixErrors.push(e.message));
+  await mixPage.clock.setFixedTime(new Date(date+"T23:59:59+09:00"));
   const mixedVenue="TEST_MIXED";
   const normalRecords=Object.fromEntries([5,6,7].map(n=>{
    const k="prediction-slot:"+date+":"+mixedVenue+":"+n;
