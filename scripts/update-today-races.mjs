@@ -2495,7 +2495,18 @@ function extractKdreamsLineupFromForecast(html, raceNo, isGirls = false) {
   ])).normalize("NFKC");
 
   if (!forecastRaw) {
-    return { lineup: "", rawText: "", reason: "forecast missing" };
+    // Diagnostics only: do not infer grouping from unrecognized markup.
+    const $ = load(html);
+    const labels = $("dt").filter((_, element) =>
+      cleanCellText($(element).text()).normalize("NFKC") === "並び予想");
+    const containers = labels.next("dd").find(".line_position");
+    const tokens = containers.find(".icon_p").length;
+    const layout = !labels.length
+      ? ($("body").text().includes("並び予想") ? "label-outside-dt" : "label-absent")
+      : !containers.length ? "container-absent"
+      : !tokens ? "tokens-absent" : "unparsed-structure";
+    return { lineup: "", rawText: "", reason: "forecast missing; layout=" + layout +
+      "; labels=" + labels.length + "; containers=" + containers.length + "; tokens=" + tokens };
   }
 
   const compactForecast = forecastRaw
@@ -3281,10 +3292,37 @@ function mergeRaceDetailWithFallback(primary, fallback) {
   const fallbackStart = /^\d{4}-\d{2}-\d{2}$/u.test(safeFallback.date ?? "") &&
     /^(?:[01]?\d|2[0-3]):[0-5]\d$/u.test(safeFallback.time ?? "")
     ? Date.parse(safeFallback.date + "T" + safeFallback.time.padStart(5, "0") + ":00+09:00") : NaN;
-  const keepPreStartLineup = Boolean(verifiedCorroboratedLineup(safeFallback)) &&
-    Date.parse(safePrimary.lineupObservation?.fetchedAt ?? "") >= fallbackStart;
+  const priorObservation = safeFallback.lineupObservation;
+  const nextObservation = safePrimary.lineupObservation;
+  const priorVerified = Boolean(verifiedCorroboratedLineup(safeFallback));
+  const nextFetchedAt = Date.parse(nextObservation?.fetchedAt ?? "");
+  const sameScope = safePrimary.date === safeFallback.date &&
+    safePrimary.venueCode === safeFallback.venueCode && safePrimary.raceNo === safeFallback.raceNo;
+  // An unchanged pre-start observation must not discard the prior evidence bundle
+  // if the next official response is incomplete. Never advance its evidence time.
+  const samePreStartObservation = priorVerified && sameScope &&
+    !safePrimary.isGirls && !nextObservation?.identityConflict &&
+    nextObservation?.version === 2 && nextObservation.provider === "kdreams" &&
+    nextObservation.date === priorObservation.date && nextObservation.venueCode === priorObservation.venueCode &&
+    nextObservation.raceNo === priorObservation.raceNo && safePrimary.time === safeFallback.time &&
+    typeof nextObservation.fetchedAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.test(nextObservation.fetchedAt) &&
+    Number.isFinite(nextFetchedAt) && nextFetchedAt >= Date.parse(priorObservation.fetchedAt) && nextFetchedAt < fallbackStart &&
+    new Date(nextFetchedAt + 9 * 3600000).toISOString().slice(0, 10) === safeFallback.date &&
+    nextObservation.raw === priorObservation.raw && safePrimary.kdreamsLineupRaw === safeFallback.kdreamsLineupRaw &&
+    nextObservation.sourceUrl === priorObservation.sourceUrl &&
+    JSON.stringify(nextObservation.roster) === JSON.stringify(priorObservation.roster) &&
+    JSON.stringify(lineupRosterSnapshot(safePrimary.riders)) === JSON.stringify(nextObservation.roster) &&
+    !verifiedCorroboratedLineup(safePrimary) && !verifiedKdreamsGroupedLineup(safePrimary);
+  const keepPreStartLineup = priorVerified && sameScope &&
+    (nextFetchedAt >= fallbackStart || samePreStartObservation);
   const kdreamsLineupOwner = keepPreStartLineup ? safeFallback : safePrimary.kdreamsLineupRaw ? safePrimary : safeFallback;
 
+  const preferredRiders = preferBetterRiders(safePrimary.riders, safeFallback.riders);
+  // The fresh original may omit registration numbers. Do not lose the fully
+  // identified official roster while retaining its unchanged corroboration.
+  const mergedRiders = samePreStartObservation &&
+    !lineupRosterMatches(preferredRiders, safeFallback.lineupCorroboration?.officialRoster)
+    ? safeFallback.riders : preferredRiders;
   const merged = {
     raceNo: safePrimary.raceNo ?? safeFallback.raceNo,
     time: safePrimary.time || safeFallback.time,
@@ -3337,7 +3375,7 @@ function mergeRaceDetailWithFallback(primary, fallback) {
         ? safePrimary.payouts
         : safeFallback.payouts,
     result: hasMeaningfulRaceResult(safePrimary) ? safePrimary.result : safeFallback.result,
-    riders: preferBetterRiders(safePrimary.riders, safeFallback.riders),
+    riders: mergedRiders,
   };
 
   const fallbackFields = [];
@@ -3366,6 +3404,7 @@ function mergeRaceDetailWithFallback(primary, fallback) {
     merged.sourceNote = safePrimary.sourceNote;
   }
 
+  if (samePreStartObservation) merged.sourceNote = appendUniqueNote(merged.sourceNote, "lineupEvidence: unchanged pre-start observation; prior verified evidence retained; reobservedAt=" + nextObservation.fetchedAt);
   return merged;
 }
 
@@ -4951,7 +4990,7 @@ async function main() {
 
 const entrypoint = debugKdreamsOdds ? runKdreamsOddsDebug : main;
 
-export const todayUpdateTestApi = { resolveUpdatePhase, shouldFetchLineupForRace, shouldFetchRiderDetailForRace, shouldFetchOddsForRace, shouldFetchResultForRace, applyOfficialResultToRace, applyOfficialEntryToRace, mergeRaceDetailWithFallback, buildOfficialAllRefundRaceMap, applyOfficialAllRefundResults };
+export const todayUpdateTestApi = { resolveUpdatePhase, shouldFetchLineupForRace, shouldFetchRiderDetailForRace, shouldFetchOddsForRace, shouldFetchResultForRace, applyOfficialResultToRace, applyOfficialEntryToRace, mergeRaceDetailWithFallback, extractKdreamsLineupFromForecast, buildOfficialAllRefundRaceMap, applyOfficialAllRefundResults };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) entrypoint().catch((error) => {
   console.error(error);
