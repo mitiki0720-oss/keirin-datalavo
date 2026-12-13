@@ -3,6 +3,7 @@ name: Update today race data
 on:
   schedule:
     - cron: "17 21 * * *"  # 06:17 JST initial lineup / upcoming schedule
+    - cron: "13 22 * * *"  # 07:13 JST pre-morning evidence retry
     - cron: "13 23 * * *"  # 08:13 JST lineup / morning odds
     - cron: "13 1 * * *"   # 10:13 JST day odds
     - cron: "13 5 * * *"   # 14:13 JST night odds
@@ -10,7 +11,7 @@ on:
     - cron: "13 11 * * *"  # 20:13 JST midnight odds
     - cron: "37 0-14 * * *" # 09:37-23:37 JST result refresh
     - cron: "13 0,2,4,7,10,13-14 * * *" # Other hourly refreshes, no duplicate cron matches
-    - cron: "17 3,6,9,12 * * *" # 12:17 / 15:17 / 18:17 / 21:17 JST official checkpoints
+    - cron: "17 3,6,9,12 * * *" # 12:17 / 15:17 midnight publication retry / 18:17 / 21:17 JST
     - cron: "47 14 * * *"  # 23:47 JST final result pickup
     - cron: "53 14 * * *"  # 23:53 JST backfill pickup
   workflow_dispatch:
