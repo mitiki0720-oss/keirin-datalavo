@@ -1,6 +1,105 @@
 {
   "schema": "quality-alert-ledger-v1",
-  "lastReportAt": null,
-  "incidents": {},
-  "deliveries": {}
+  "lastReportAt": "2026-12-13T01:28:13.902Z",
+  "incidents": {
+    "FEED_STALE:system:global": {
+      "id": "FEED_STALE:system:global",
+      "family": "FEED_STALE",
+      "date": null,
+      "scope": "global",
+      "severity": "WARNING",
+      "codes": [
+        "FEED_STALE"
+      ],
+      "label": "global",
+      "detail": [
+        "2026-12-13T01:03:42.000Z"
+      ],
+      "status": "active",
+      "firstSeenAt": "2026-12-13T01:30:29.868Z",
+      "lastNoticeAt": "2026-12-13T01:30:29.868Z",
+      "lastSeenAt": "2026-12-13T01:30:29.868Z"
+    },
+    "SCHEDULE_HEARTBEAT:system:global": {
+      "id": "SCHEDULE_HEARTBEAT:system:global",
+      "family": "SCHEDULE_HEARTBEAT",
+      "date": null,
+      "scope": "global",
+      "severity": "WARNING",
+      "codes": [
+        "SCHEDULE_HEARTBEAT_MISSING",
+        "SCHEDULE_SUCCESS_STALE"
+      ],
+      "label": "global",
+      "detail": [],
+      "status": "active",
+      "firstSeenAt": "2026-12-13T01:30:29.868Z",
+      "lastNoticeAt": "2026-12-13T01:30:29.868Z",
+      "lastSeenAt": "2026-12-13T01:30:29.868Z"
+    },
+    "LINEUP_EVIDENCE:2026-12-13:28|1": {
+      "id": "LINEUP_EVIDENCE:2026-12-13:28|1",
+      "family": "LINEUP_EVIDENCE",
+      "date": "2026-12-13",
+      "scope": "28|1",
+      "severity": "WARNING",
+      "codes": [
+        "PAST_START_EVIDENCE_HOLD"
+      ],
+      "label": "立川 1R",
+      "detail": [],
+      "status": "active",
+      "firstSeenAt": "2026-12-13T01:30:29.868Z",
+      "lastNoticeAt": "2026-12-13T01:30:29.868Z",
+      "lastSeenAt": "2026-12-13T01:30:29.868Z"
+    }
+  },
+  "deliveries": {
+    "49051249216:1": {
+      "id": "49051249216:1",
+      "status": "reserved",
+      "reservedAt": "2026-12-13T01:30:29.868Z",
+      "events": [
+        {
+          "id": "FEED_STALE:system:global",
+          "type": "OPEN",
+          "severity": "WARNING",
+          "codes": [
+            "FEED_STALE"
+          ],
+          "label": "global",
+          "date": null,
+          "scope": "global",
+          "detail": [
+            "2026-12-13T01:03:42.000Z"
+          ]
+        },
+        {
+          "id": "SCHEDULE_HEARTBEAT:system:global",
+          "type": "OPEN",
+          "severity": "WARNING",
+          "codes": [
+            "SCHEDULE_HEARTBEAT_MISSING",
+            "SCHEDULE_SUCCESS_STALE"
+          ],
+          "label": "global",
+          "date": null,
+          "scope": "global",
+          "detail": []
+        },
+        {
+          "id": "LINEUP_EVIDENCE:2026-12-13:28|1",
+          "type": "OPEN",
+          "severity": "WARNING",
+          "codes": [
+            "PAST_START_EVIDENCE_HOLD"
+          ],
+          "label": "立川 1R",
+          "date": "2026-12-13",
+          "scope": "28|1",
+          "detail": []
+        }
+      ]
+    }
+  }
 }
