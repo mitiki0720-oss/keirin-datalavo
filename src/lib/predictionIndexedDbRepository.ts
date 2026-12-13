@@ -1,0 +1,175 @@
+// D02 repository prototype. Test-only database, no live route import or source retirement.
+// Existing synchronous save guards run against an isolated in-memory projection.
+// Native IndexedDB writes only changed rows in an atomic, revision-checked transaction.
+import {getJstOperationalDate,isDailyWorkDate,PREDICTION_SLOT_STORAGE_KEY,PREDICTION_RESULT_STORAGE_KEY} from "./predictionRetention";
+import {writePredictionSlotAndResult,clearSavedPredictionRace,readPredictionSaveGuards,isPredictionSlotCleared} from "./predictionSlotSave";
+import {appendPredictionReferenceArchive,PREDICTION_REFERENCE_ARCHIVE_KEY,type PredictionReferenceRecord} from "./predictionReferenceArchive";
+
+export const REPOSITORY_TEST_DB="kurari-keirin-prediction-repository-test-v1";
+const LOCK="kurari-data-labo-prediction-writes";
+const names=["formalSlots","results","referenceHistory"] as const;
+const stores=[...names,"meta"] as const;
+type Name=typeof names[number];
+type Dict=Record<string,unknown>;
+type Slot=Parameters<typeof writePredictionSlotAndResult>[2]&{raceKey:string;date:string;venue:string;raceNumber:number};
+type Result=Dict&{raceKey:string;date:string;venue:string;raceNumber:number};
+type Target=Parameters<typeof clearSavedPredictionRace>[1];
+type Row={id:string;ordinal:number;value:unknown};
+type Snapshot={revision:number;slots:Dict;results:Dict;references:unknown[]};
+type Decision="saved"|"unchanged"|"blocked";
+type Outcome={status:Decision|"committed-needs-review";revision:number;reason?:string};
+const equal=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
+const object=(v:unknown):v is Dict=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+const venue=(v:string)=>v.normalize("NFKC").replace(/競輪場|競輪|\s/gu,"");
+function identity(a:unknown,b:unknown){
+  return object(a)&&object(b)&&typeof a.venue==="string"&&typeof b.venue==="string"&&
+    a.date===b.date&&venue(a.venue)===venue(b.venue)&&a.raceNumber===b.raceNumber;
+}
+function validTarget(v:unknown,key:string):v is Result{
+  return object(v)&&v.raceKey===key&&isDailyWorkDate(v.date)&&typeof v.venue==="string"&&!!venue(v.venue)&&
+    typeof v.raceNumber==="number"&&Number.isInteger(v.raceNumber)&&v.raceNumber>=1&&v.raceNumber<=12;
+}
+function done(tx:IDBTransaction){
+  return new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error??Error("TRANSACTION_ABORTED"));tx.onerror=()=>{};});
+}
+function req<T>(r:IDBRequest<T>){return new Promise<T>((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error??Error("REQUEST_FAILED"));});}
+function open(){
+  return new Promise<IDBDatabase>((resolve,reject)=>{
+    const r=indexedDB.open(REPOSITORY_TEST_DB,1);let blocked=false;
+    r.onblocked=()=>{blocked=true;reject(Error("IDB_OPEN_BLOCKED"));};
+    r.onerror=()=>reject(r.error??Error("IDB_OPEN_FAILED"));
+    r.onupgradeneeded=()=>{
+      if(blocked){r.transaction?.abort();return;}
+      for(const name of names)r.result.createObjectStore(name,{keyPath:"id"});
+      r.result.createObjectStore("meta");
+      r.transaction!.objectStore("meta").add(0,"revision");
+    };
+    r.onsuccess=()=>{const db=r.result;db.onversionchange=()=>db.close();
+      if(blocked){db.close();return;}
+      if(db.objectStoreNames.length!==stores.length||stores.some(n=>!db.objectStoreNames.contains(n))){db.close();reject(Error("IDB_SCHEMA_MISMATCH"));return;}
+      resolve(db);
+    };
+  });
+}
+function toRows(s:Snapshot):Record<Name,Row[]>{
+  return {formalSlots:Object.entries(s.slots).map(([id,value],ordinal)=>({id,ordinal,value})),
+    results:Object.entries(s.results).map(([id,value],ordinal)=>({id,ordinal,value})),
+    referenceHistory:s.references.map((value,ordinal)=>({id:String(ordinal),ordinal,value}))};
+}
+function fromRows(rows:Row[],array=false){
+  const ordered=rows.sort((a,b)=>a.ordinal-b.ordinal);
+  if(ordered.some((r,i)=>r.ordinal!==i||typeof r.id!=="string"||(array&&r.id!==String(i))))throw Error("INVALID_ROW_ORDER");
+  return ordered;
+}
+async function read(db:IDBDatabase):Promise<Snapshot>{
+  const tx=db.transaction([...stores],"readonly"),completion=done(tx);
+  try{
+    const [rev,slots,results,refs]=await Promise.all([req(tx.objectStore("meta").get("revision")) as Promise<unknown>,
+      ...names.map(n=>req(tx.objectStore(n).getAll()) as Promise<Row[]>)]);
+    await completion;
+    if(typeof rev!=="number"||!Number.isSafeInteger(rev)||rev<0)throw Error("INVALID_REVISION");
+    return {revision:rev,slots:Object.fromEntries(fromRows(slots as Row[]).map(r=>[r.id,r.value])),
+      results:Object.fromEntries(fromRows(results as Row[]).map(r=>[r.id,r.value])),
+      references:fromRows(refs as Row[],true).map(r=>r.value)};
+  }catch(error){await completion.catch(()=>{});throw error;}
+}
+function adapter(s:Snapshot){
+  const m=new Map([[PREDICTION_SLOT_STORAGE_KEY,JSON.stringify(s.slots)],[PREDICTION_RESULT_STORAGE_KEY,JSON.stringify(s.results)],
+    [PREDICTION_REFERENCE_ARCHIVE_KEY,JSON.stringify(s.references)]]);
+  return {getItem:(k:string)=>m.get(k)??null,setItem:(k:string,v:string)=>{if(!m.has(k))throw Error("UNEXPECTED_KEY");m.set(k,v);},
+    removeItem:(k:string)=>{if(!m.has(k))throw Error("UNEXPECTED_KEY");m.delete(k);},
+    next:():Snapshot=>({revision:s.revision,slots:JSON.parse(m.get(PREDICTION_SLOT_STORAGE_KEY)??"{}"),
+      results:JSON.parse(m.get(PREDICTION_RESULT_STORAGE_KEY)??"{}"),references:JSON.parse(m.get(PREDICTION_REFERENCE_ARCHIVE_KEY)??"[]")})};
+}
+async function locked<T>(action:(db:IDBDatabase)=>Promise<T>){
+  if(typeof navigator.locks?.request!=="function")throw Error("WEB_LOCK_REQUIRED");
+  return navigator.locks.request(LOCK,{mode:"exclusive"},async()=>{const db=await open();try{return await action(db);}finally{db.close();}});
+}
+export async function readRepositorySnapshot(){return locked(read);}
+async function commit(db:IDBDatabase,before:Snapshot,next:Snapshot,authorize:()=>boolean){
+  // CAS is inside the native transaction, not merely an earlier snapshot check.
+  const old=toRows(before),rows=toRows(next),tx=db.transaction([...stores],"readwrite"),completion=done(tx);
+  let reason="TRANSACTION_ABORTED";
+  const get=tx.objectStore("meta").get("revision");
+  get.onsuccess=()=>{
+    try{
+      if(get.result!==before.revision){reason="REVISION_CONFLICT";tx.abort();return;}
+      if(!authorize()){reason="COMMIT_GUARD_BLOCKED";tx.abort();return;}
+      for(const name of names){
+        const store=tx.objectStore(name),previous=new Map(old[name].map(row=>[row.id,row])),following=new Map(rows[name].map(row=>[row.id,row]));
+        for(const id of previous.keys())if(!following.has(id))store.delete(id);
+        for(const row of rows[name])if(!equal(previous.get(row.id),row))store.put(row);
+      }
+      tx.objectStore("meta").put(next.revision,"revision");
+    }catch(error){reason=error instanceof Error?error.name:"WRITE_FAILED";try{tx.abort();}catch{/* already aborted */}}
+  };
+  try{await completion;}catch(error){throw Error(reason,{cause:error});}
+}
+async function mutate(expectedRevision:number,plan:(s:Snapshot)=>{decision:Decision;next?:Snapshot;reason?:string},authorize:()=>boolean=()=>true):Promise<Outcome>{
+  return locked(async db=>{
+    const before=await read(db);
+    if(before.revision!==expectedRevision)return {status:"blocked",revision:before.revision,reason:"REVISION_CONFLICT"};
+    if(!authorize())return {status:"blocked",revision:before.revision,reason:"COMMIT_GUARD_BLOCKED"};
+    const p=plan(before);
+    if(p.decision!=="saved"||!p.next)return {status:p.decision,revision:before.revision,reason:p.reason};
+    if(before.revision>=Number.MAX_SAFE_INTEGER)throw Error("REVISION_EXHAUSTED");
+    const next={...p.next,revision:before.revision+1};
+    await commit(db,before,next,authorize);
+    const actual=await read(db);
+    if(!equal(actual,next))throw Error("IDB_READBACK_MISMATCH");
+    // A transaction can finish after a deadline; this prototype never claims formal
+    // eligibility in that case. D03 must implement the visibility/settlement gate.
+    return authorize()?{status:"saved",revision:actual.revision}:{status:"committed-needs-review",revision:actual.revision,reason:"POST_COMMIT_GUARD_CHANGED"};
+  });
+}
+// Synthetic seed only: no localStorage access and no merge into a populated store.
+export async function seedTestRepository(seed:Omit<Snapshot,"revision">){
+  return mutate(0,s=>{
+    if(Object.keys(s.slots).length||Object.keys(s.results).length||s.references.length)return {decision:"blocked"};
+    return {decision:"saved",next:{...structuredClone(seed),revision:s.revision}};
+  });
+}
+export async function saveRepositoryFormal(input:{expectedRevision:number;slot:Slot;result?:Result;deadlineMs:number;authorize:()=>boolean}){
+  // Caller must supply independent time/roster/odds/NC1 validation in D03.
+  // This function is not a formal qualification engine and is test-only.
+  const {expectedRevision,deadlineMs,authorize}=input,slot=structuredClone(input.slot),result=structuredClone(input.result);
+  const gate=()=>Number.isFinite(deadlineMs)&&Date.now()<deadlineMs&&getJstOperationalDate()===slot.date&&authorize();
+  return mutate(expectedRevision,s=>{
+    if(!validTarget(slot,slot.raceKey)||!slot.predictionText?.trim()||(result&&(!validTarget(result,slot.raceKey)||!identity(slot,result))))return {decision:"blocked",reason:"INVALID_IDENTITY"};
+    const existing=Object.entries(s.slots).filter(([k,v])=>k===slot.raceKey||identity(v,slot));
+    if(existing.some(([,v])=>!object(v)||!identity(v,slot)||v.saveState==="pending"||isPredictionSlotCleared(v)))return {decision:"blocked",reason:"EXISTING_SLOT_PROTECTED"};
+    if(existing.length)return {decision:existing.length===1&&object(existing[0][1])&&existing[0][1].predictionText===slot.predictionText?"unchanged":"blocked",reason:"EXISTING_ORIGINAL_PROTECTED"};
+    const a=adapter(s),out=writePredictionSlotAndResult(a,slot.raceKey,slot,current=>result??current);
+    return out==="saved"?{decision:"saved",next:a.next()}:{decision:"blocked",reason:out};
+  },gate);
+}
+export async function appendRepositoryReference(expectedRevision:number,record:PredictionReferenceRecord){
+  const value=structuredClone(record);
+  return mutate(expectedRevision,s=>{
+    if(!isDailyWorkDate(value.date))return {decision:"blocked",reason:"INVALID_DATE"};
+    const a=adapter(s),out=appendPredictionReferenceArchive(a,value);
+    return out==="saved"?{decision:"saved",next:a.next()}:{decision:out};
+  });
+}
+export async function saveRepositoryResult(expectedRevision:number,key:string,value:Result){
+  const next=structuredClone(value);
+  return mutate(expectedRevision,s=>{
+    if(!validTarget(next,key)||next.date!==getJstOperationalDate()||!validTarget(s.slots[key],key)||!identity(s.slots[key],next)
+      ||isPredictionSlotCleared(s.slots[key]))return {decision:"blocked",reason:"RESULT_IDENTITY_OR_DATE"};
+    const a=adapter(s),guard=readPredictionSaveGuards(a);
+    if(guard.isBlocked(key,next)||guard.isSuperseded(key,next)||guard.isHeld(key,next))return {decision:"blocked",reason:"RESULT_GUARD"};
+    const existing=s.results[key];
+    if(existing!==undefined&&(!validTarget(existing,key)||!identity(existing,next)))return {decision:"blocked",reason:"RESULT_CONFLICT"};
+    if(Object.entries(s.results).some(([k,v])=>k!==key&&identity(v,next)))return {decision:"blocked",reason:"RESULT_ALIAS_CONFLICT"};
+    if(equal(existing,next))return {decision:"unchanged"};
+    return {decision:"saved",next:{...s,results:{...s.results,[key]:next}}};
+  });
+}
+export async function clearRepositorySlot(expectedRevision:number,target:Target,confirmed:boolean){
+  const value=structuredClone(target);
+  return mutate(expectedRevision,s=>{
+    if(!confirmed)return {decision:"blocked",reason:"CONFIRMATION_REQUIRED"};
+    const a=adapter(s),out=clearSavedPredictionRace(a,value,s.slots as Parameters<typeof clearSavedPredictionRace>[2]);
+    return out==="saved"?{decision:"saved",next:a.next()}:{decision:"blocked",reason:"CLEAR_GUARD"};
+  },()=>confirmed&&value.date===getJstOperationalDate());
+}
