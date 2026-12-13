@@ -1,6 +1,6 @@
 {
   "schema": "quality-alert-ledger-v1",
-  "lastReportAt": "2026-12-13T02:51:53.583Z",
+  "lastReportAt": "2026-12-13T02:53:33.719Z",
   "incidents": {
     "FEED_STALE:system:global": {
       "id": "FEED_STALE:system:global",
@@ -56,7 +56,7 @@
       "status": "active",
       "firstSeenAt": "2026-12-13T01:30:29.868Z",
       "lastNoticeAt": "2026-12-13T01:30:29.868Z",
-      "lastSeenAt": "2026-12-13T02:54:05.884Z"
+      "lastSeenAt": "2026-12-13T02:56:36.727Z"
     },
     "PUBLIC_READBACK:system:feed": {
       "id": "PUBLIC_READBACK:system:feed",
@@ -69,10 +69,11 @@
       ],
       "label": "feed",
       "detail": [],
-      "status": "active",
+      "status": "resolved",
       "firstSeenAt": "2026-12-13T02:54:05.884Z",
-      "lastNoticeAt": "2026-12-13T02:54:05.884Z",
-      "lastSeenAt": "2026-12-13T02:54:05.884Z"
+      "lastNoticeAt": "2026-12-13T02:56:36.727Z",
+      "lastSeenAt": "2026-12-13T02:54:05.884Z",
+      "closedAt": "2026-12-13T02:56:36.727Z"
     },
     "PUBLIC_READBACK:system:entries": {
       "id": "PUBLIC_READBACK:system:entries",
@@ -397,6 +398,25 @@
         }
       ],
       "completedAt": "2026-12-13T02:54:08.552Z"
+    },
+    "49058694733:1": {
+      "id": "49058694733:1",
+      "status": "reserved",
+      "reservedAt": "2026-12-13T02:56:36.727Z",
+      "events": [
+        {
+          "id": "PUBLIC_READBACK:system:feed",
+          "type": "RECOVERED",
+          "severity": "WARNING",
+          "codes": [
+            "PUBLIC_READBACK_DIFFERENT"
+          ],
+          "label": "feed",
+          "date": null,
+          "scope": "feed",
+          "detail": []
+        }
+      ]
     }
   }
 }
