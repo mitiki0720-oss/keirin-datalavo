@@ -73,7 +73,12 @@ function canRecover(x,r) {
   if(x.family==="PUBLIC_READBACK")return r.publicReadback.some(p=>p.key===x.scope&&p.status==="MATCH"&&p.date===r.date);
   if(x.family==="BASELINE_UNAVAILABLE_OR_INCOMPLETE")return r.baselineCompared===true&&trustworthyData(r);
   if(x.family==="RUN_HISTORY_UNAVAILABLE"||x.family==="UPDATER_NOT_ACTIVE")return !!r.scheduleObservation&&!r.issues.some(i=>["RUN_HISTORY_UNAVAILABLE","UPDATER_NOT_ACTIVE"].includes(i[1]));
-  if(x.family.startsWith("SCHEDULE_")||x.family==="UPDATE_RUN")return !!r.scheduleObservation?.matchingWindowRunId&&!r.issues.some(i=>/^(SCHEDULE_|RUNNER_START_DELAY|RUN_HISTORY_UNAVAILABLE|UPDATER_NOT_ACTIVE|UPDATE_RUN_)/.test(i[1]));
+  if(x.family==="UPDATE_RUN")return r.scheduleObservation?.latestUpdate?.status==="completed"&&r.scheduleObservation.latestUpdate.conclusion==="success"&&!r.issues.some(i=>/^(RUN_HISTORY_UNAVAILABLE|UPDATER_NOT_ACTIVE|UPDATE_RUN_)/.test(i[1]));
+  if(x.family.startsWith("SCHEDULE_")) {
+    const o=r.scheduleObservation;
+    return !!o?.matchingWindowRunId&&!!o.latestSuccessfulScheduleId&&Number.isFinite(Date.parse(o.due))&&
+      Date.parse(o.latestSuccessfulScheduleCreatedAt)>=Date.parse(o.due)&&!r.issues.some(i=>/^(SCHEDULE_|RUNNER_START_DELAY|RUN_HISTORY_UNAVAILABLE|UPDATER_NOT_ACTIVE)/.test(i[1]));
+  }
   if(!trustworthyData(r))return false;
   if(x.date!==null&&x.date!==r.date)return false;
   if(x.family==="LINEUP_EVIDENCE") {
@@ -99,7 +104,16 @@ export function planQualityAlerts({ledger,report,meta,now,owner}) {
   const fresh=valid&&ms-finiteTime(report.observedAt)<=75*minute&&report.date===today;
   const newer=fresh&&(!next.lastReportAt||finiteTime(report.observedAt)>finiteTime(next.lastReportAt));
   let current=new Map(), trusted=false;
-  if(newer){current=collect(report);trusted=true;next.lastReportAt=report.observedAt;}
+  if(newer){
+    current=collect(report);trusted=true;next.lastReportAt=report.observedAt;
+    // A transition-only regression may disappear from the next audit while the R stays HOLD.
+    // Keep the existing incident active, including continuation timing, until the same R passes.
+    if(trustworthyData(report))for(const x of Object.values(next.incidents)) {
+      if(x.status!=="active"||x.family!=="LINEUP_EVIDENCE"||x.date!==report.date||current.has(x.id))continue;
+      const row=report.rows.find(q=>q.key===x.scope);
+      if(row?.identity&&isHold(row.status))current.set(x.id,{id:x.id,family:x.family,date:x.date,scope:x.scope,severity:x.severity,codes:x.codes,label:x.label,detail:[]});
+    }
+  }
   else if(active&&!fresh) {
     const code=!valid?"MONITOR_REPORT_UNAVAILABLE":"MONITOR_REPORT_STALE";
     const x=monitorIssue(code);current.set(x.id,x);
@@ -141,7 +155,7 @@ export function completeDelivery(ledger,owner,ok,now) {
 export function buildQualityMessage(events,{report,meta,now}) {
   const names={OPEN:"異常発生",ESCALATED:"重大化",CONTINUING:"異常継続",RECOVERED:"復旧確認"};
   const text=["【KURARI DATA LAVO｜運用品質通知】","取得・監視・公開状態のみ。的中通知・予想評価ではありません。",
-    "観測: "+now.toISOString(),...(report?.counts?["参考監視集計: "+report.counts.races+"R / PASS "+report.counts.pass+" / HOLD "+report.counts.hold]:[]),
+    "通知時刻: "+new Date(now.getTime()+9*hour).toISOString().replace("Z","+09:00")+" (JST)",...(report?.counts?["監視時刻: "+new Date(finiteTime(report.observedAt)+9*hour).toISOString().replace("Z","+09:00")+" (JST)","参考監視集計: "+report.counts.races+"R / PASS "+report.counts.pass+" / HOLD "+report.counts.hold]:[]),
     ...events.map(e=>"["+names[e.type]+"] "+e.severity+" "+clean(e.label)+" "+e.codes.join(",")+(e.date?" / "+e.date:"")),
     ...(meta?.id?["監視ログ: https://github.com/mitiki0720-oss/keirin-datalavo/actions/runs/"+Number(meta.id)]:[]),
     "復旧は該当監視項目に限定。未解決HOLDの解除を意味しません。"].join("\n");
