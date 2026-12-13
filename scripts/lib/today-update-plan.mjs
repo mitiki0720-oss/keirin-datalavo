@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { SOURCE_URL as OFFICIAL_SCHEDULE_URL, VENUES, buildRange } from "../update-keirin-upcoming-schedule.mjs";
-import { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup } from "../../src/lib/verifiedKdreamsLineup.mjs";
+import { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup, lineupRosterMatches } from "../../src/lib/verifiedKdreamsLineup.mjs";
 
 export function jstNow(now = new Date()) {
   const local = new Date(now.getTime() + 9 * 60 * 60 * 1000).toISOString();
@@ -138,9 +138,21 @@ export function needsLineupEntryRefresh({ now, today, entries } = {}) {
     if (!/^\d{2}$/u.test(venueCode)) return false;
     const officialVenue = entries.venues.find(v => v.venueCode === venueCode && v.date === date);
     return (venue.races ?? []).some(race => {
-      if (race.date !== date || race.venueCode !== venueCode || race.resultStatus === "confirmed" ||
+      if (race.resultStatus === "confirmed" ||
           ["cancelled", "postponed", "suspended", "finished"].includes(race.raceOperationStatus)) return false;
       const official = officialVenue?.races?.find(r => r.raceNumber === race.raceNo);
+      const scoped = race.date === date && race.venueCode === venueCode;
+      // Missing lineup observations have blank inner scope in the generated feed.
+      // The outer current-day venue plus independently matching full official roster
+      // may authorize a fetch, never a lineup or retrospective evidence rewrite.
+      const missingScope = (race.date == null || race.date === "") &&
+        (race.venueCode == null || race.venueCode === "") &&
+        !race.lineupObservation && !race.lineupCorroboration && !String(race.kdreamsLineupRaw ?? "").trim() &&
+        Number.isInteger(race.raceNo) && race.raceNo >= 1 && race.raceNo <= 12 &&
+        (venue.races ?? []).filter(r => r.raceNo === race.raceNo).length === 1 &&
+        (officialVenue?.races ?? []).filter(r => r.raceNumber === race.raceNo).length === 1 &&
+        lineupRosterMatches(race.riders, official?.entries);
+      if (!scoped && !missingScope) return false;
       if (!official || official.entryStatus !== "available" || official.operationStatus !== "scheduled" || official.raceEnded ||
           race.isGirls || /ガールズ|女子|[ＬL]級/u.test(String(race.title ?? "")) ||
           (race.riders ?? []).some(r => /^L[12]$/iu.test(String(r.grade ?? r.raceClass ?? ""))) ||

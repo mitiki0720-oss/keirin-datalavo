@@ -412,3 +412,32 @@ test("missing forecast layout diagnostics never promote unrecognized HTML", () =
     assert.ok(result.reason.includes("layout=" + layout), result.reason);
   }
 });
+
+test("unacquired lineup with blank inner scope is eligible for retry only with full official identity", () => {
+  const fixture = () => {
+    const f = retryFixture();
+    const race = f.today.venues[0].races[0];
+    Object.assign(race, { date: "", venueCode: "", kdreamsLineupRaw: "", lineupObservation: null, lineupCorroboration: null });
+    return f;
+  };
+  const f = fixture();
+  const before = JSON.stringify(f);
+  assert.equal(needsLineupEntryRefresh(f), true);
+  assert.equal(buildTodayUpdatePlan(f).lineupEntryRetry, true);
+  assert.equal(JSON.stringify(f), before);
+  assert.equal(verifiedCorroboratedLineup(f.today.venues[0].races[0]), "");
+  for (const mutate of [
+    x => x.today.venues[0].races[0].date = "2026-12-11",
+    x => x.today.venues[0].races[0].venueCode = "31",
+    x => x.today.venues[0].races[0].riders[0].registrationNo = "999999",
+    x => x.today.venues[0].races[0].riders.pop(),
+    x => x.today.venues[0].races[0].lineupObservation = {},
+    x => x.today.venues[0].races[0].kdreamsLineupRaw = "14 526 37",
+    x => x.entries.venues[0].races.push(structuredClone(x.entries.venues[0].races[0])),
+    x => x.today.venues[0].races.push(structuredClone(x.today.venues[0].races[0])),
+  ]) {
+    const x = fixture();
+    mutate(x);
+    assert.equal(needsLineupEntryRefresh(x), false, String(mutate));
+  }
+});
