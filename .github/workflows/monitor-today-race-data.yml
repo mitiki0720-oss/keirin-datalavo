@@ -2,7 +2,7 @@ name: Monitor today race data quality
 on:
   schedule:
     - cron: "42 21 * * *" # 06:42 JST early check
-    - cron: "29,59 23,0-14 * * *" # 08:29-23:59 JST
+    - cron: "29,59 22-23,0-14 * * *" # 07:29-23:59 JST
   workflow_dispatch:
   workflow_run:
     workflows: ["Update today race data"]

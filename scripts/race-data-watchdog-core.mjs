@@ -74,6 +74,9 @@ function rowsFor(feed, entries) {
     const o=official.get(key)?.q, riders=Array.isArray(q.riders)?q.riders:[];
     const context={date:feed.date,venueCode:v.venueCode};
     const girls=q.isGirls || /ガールズ|女子|[ＬL]級/u.test(String(q.title??"")) || riders.some(r=>/^L[12]$/iu.test(String(r.grade??r.raceClass??"")));
+    const officialGirls=(o?.entries??[]).some(r=>/^L[12]$/iu.test(String(r.raceClass??r.grade??"")));
+    const officialGradesKnown=Boolean(o?.entries?.length && o.entries.every(r=>/^[ASL][123]$/iu.test(String(r.raceClass??r.grade??""))));
+    if (officialGradesKnown && girls!==officialGirls) issues.push(["CRITICAL","GIRLS_CLASS_MISMATCH",key]);
     const status=girls?"GIRLS_EXCLUDED":operations.includes(q.raceOperationStatus)?"EXCLUDED_OPERATION":
       verifiedKdreamsGroupedLineup(q,context)?"VERIFIED_KDREAMS":verifiedCorroboratedLineup(q,context)?"VERIFIED_CROSS_SOURCE":
       q.kdreamsLineupRaw?"HOLD_EVIDENCE":"HOLD_NOT_ACQUIRED";
@@ -81,6 +84,8 @@ function rowsFor(feed, entries) {
     if (!o) issues.push(["CRITICAL","OFFICIAL_RACE_MISSING",key]);
     else if (!identity) issues.push(["CRITICAL","ROSTER_MISMATCH",key]);
     const start=timeAt(feed.date,o?.raceMeta?.startTime);
+    const feedStart=timeAt(feed.date,q.time);
+    if (Number.isFinite(start)&&Number.isFinite(feedStart)&&start!==feedStart) issues.push(["WARNING","START_TIME_MISMATCH",key]);
     if (!Number.isFinite(start) && isHold(status)) issues.push(["WARNING","START_TIME_UNKNOWN",key]);
     out.set(key,{key,venue:v.venue,session:v.session,raceNo:q.raceNo,status,identity,riderCount:riders.length,
       officialRiderCount:o?.entries?.length??null,start:Number.isFinite(start)?start:null,
@@ -119,8 +124,14 @@ export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntri
     const recent=valid.find(r=>Date.parse(r.created_at)>=due);
     scheduleObservation={due:new Date(due).toISOString(),latestScheduleId:latest?.id??null,latestScheduleCreatedAt:latest?.created_at??null,matchingWindowRunId:recent?.id??null,exactCronAttribution:false};
     if (!recent) add(ms-due>=45*minute?"CRITICAL":"WARNING","SCHEDULE_HEARTBEAT_MISSING");
+    // A moving expected slot must not hide a prolonged absence of scheduled runs.
+    const lastToday=latest && jstDate(Date.parse(latest.created_at))===date ? Date.parse(latest.created_at) : first;
+    if (ms-lastToday>=90*minute) add("CRITICAL","SCHEDULE_HEARTBEAT_STOPPED",null,Math.floor((ms-lastToday)/minute));
     const latestSuccess=valid.find(r=>r.status==="completed"&&r.conclusion==="success");
     if (!latestSuccess || Date.parse(latestSuccess.created_at)<due-60*minute) add("WARNING","SCHEDULE_SUCCESS_STALE");
+    const latestUpdate=runs.filter(r=>["schedule","workflow_dispatch"].includes(r.event)&&Number.isFinite(Date.parse(r.created_at))&&Date.parse(r.created_at)<=ms).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))[0];
+    if (latestUpdate?.status==="completed"&&latestUpdate.conclusion!=="success") add("CRITICAL","UPDATE_RUN_FAILED",String(latestUpdate.id),latestUpdate.conclusion);
+    if (latestUpdate&&latestUpdate.status!=="completed"&&ms-Date.parse(latestUpdate.created_at)>=20*minute) add("CRITICAL","UPDATE_RUN_STALLED",String(latestUpdate.id),latestUpdate.status);
     if (latest) {
       if (latest.status==="completed" && latest.conclusion!=="success") add("CRITICAL","SCHEDULE_FAILED",String(latest.id),latest.conclusion);
       if (latest.status!=="completed" && ms-Date.parse(latest.created_at)>=20*minute) add("CRITICAL","SCHEDULE_STALLED",String(latest.id),latest.status);
@@ -130,7 +141,7 @@ export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntri
   const rows=[...audit.rows.values()];
   const sameDate=previousFeed?.date===date&&previousEntries?.date===date&&feed?.date===date;
   let previousAudit=sameDate?rowsFor(previousFeed,previousEntries):null;
-  if (!previousAudit || previousAudit.issues.length) {
+  if (!previousAudit || previousAudit.issues.some(x=>x[0]==="CRITICAL")) {
     add("WARNING","BASELINE_UNAVAILABLE_OR_INCOMPLETE");
     previousAudit=null;
   }
