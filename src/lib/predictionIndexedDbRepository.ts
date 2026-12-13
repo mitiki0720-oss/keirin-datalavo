@@ -1,7 +1,7 @@
 // D02 repository prototype. Test-only database, no live route import or source retirement.
 // Existing synchronous save guards run against an isolated in-memory projection.
 // Native IndexedDB writes only changed rows in an atomic, revision-checked transaction.
-import {getJstOperationalDate,isDailyWorkDate,PREDICTION_SLOT_STORAGE_KEY,PREDICTION_RESULT_STORAGE_KEY} from "./predictionRetention";
+import {getJstOperationalDate,isDailyWorkDate,PREDICTION_SLOT_STORAGE_KEY,PREDICTION_RESULT_STORAGE_KEY,PREDICTION_RETENTION_ENABLED,PREDICTION_RETENTION_JOURNAL} from "./predictionRetention";
 import {writePredictionSlotAndResult,clearSavedPredictionRace,readPredictionSaveGuards,isPredictionSlotCleared} from "./predictionSlotSave";
 import {appendPredictionReferenceArchive,PREDICTION_REFERENCE_ARCHIVE_KEY,type PredictionReferenceRecord} from "./predictionReferenceArchive";
 
@@ -86,7 +86,7 @@ async function locked<T>(action:(db:IDBDatabase)=>Promise<T>){
   return navigator.locks.request(LOCK,{mode:"exclusive"},async()=>{const db=await open();try{return await action(db);}finally{db.close();}});
 }
 export async function readRepositorySnapshot(){return locked(read);}
-async function commit(db:IDBDatabase,before:Snapshot,next:Snapshot,authorize:()=>boolean){
+async function commit(db:IDBDatabase,before:Snapshot,next:Snapshot,authorize:()=>boolean,migration?:MigrationSnapshot){
   // CAS is inside the native transaction, not merely an earlier snapshot check.
   const old=toRows(before),rows=toRows(next),tx=db.transaction([...stores],"readwrite"),completion=done(tx);
   let reason="TRANSACTION_ABORTED";
@@ -100,6 +100,7 @@ async function commit(db:IDBDatabase,before:Snapshot,next:Snapshot,authorize:()=
         for(const id of previous.keys())if(!following.has(id))store.delete(id);
         for(const row of rows[name])if(!equal(previous.get(row.id),row))store.put(row);
       }
+      if(migration)tx.objectStore("meta").add(migration,"legacy-copy");
       tx.objectStore("meta").put(next.revision,"revision");
     }catch(error){reason=error instanceof Error?error.name:"WRITE_FAILED";try{tx.abort();}catch{/* already aborted */}}
   };
@@ -231,4 +232,58 @@ export async function applyRepositoryWorkDelta(expectedRevision:number,prepare:(
       ||Object.keys(s.results).some(k=>!Object.hasOwn(next.results,k)))return {decision:"blocked",reason:"BULK_DELETE_BLOCKED"};
     return equal(s,next)?{decision:"unchanged"}:{decision:"saved",next};
   },authorize);
+}
+
+// D04: copy-only bridge into the same TEST repository read by the actual QA UI.
+// Exact source strings are retained separately (including absence, whitespace,
+// duplicates in the raw JSON, and unknown fields). No source mutation.
+type MigrationSnapshot={version:1;state:"SNAPSHOT_COPIED";sha256:string;raw:(string|null)[];counts:number[]};
+const legacyKeys=[PREDICTION_SLOT_STORAGE_KEY,PREDICTION_RESULT_STORAGE_KEY,PREDICTION_REFERENCE_ARCHIVE_KEY] as const;
+type LegacyReader=Pick<Storage,"getItem">;
+function legacyAllowed(source:LegacyReader){
+  return source.getItem(PREDICTION_RETENTION_ENABLED)===null&&source.getItem(PREDICTION_RETENTION_JOURNAL)===null;
+}
+function legacySnapshot(source:LegacyReader){
+  if(!legacyAllowed(source))throw Error("LEGACY_RETENTION_OR_JOURNAL_BLOCKED");
+  return legacyKeys.map(k=>source.getItem(k));
+}
+function parseLegacy(raw:(string|null)[]):Omit<Snapshot,"revision">{
+  const parse=(s:string|null,empty:unknown):unknown=>s===null?empty:JSON.parse(s,(_k,v)=>{
+    if(typeof v==="number"&&!Number.isFinite(v))throw Error("NONFINITE_LEGACY_VALUE");
+    return v;
+  });
+  const slots=parse(raw[0],{}),results=parse(raw[1],{}),references=parse(raw[2],[]);
+  if(!object(slots)||!object(results)||!Array.isArray(references))throw Error("INVALID_LEGACY_SHAPE");
+  // Preserve individual unknown/malformed records; only the root shapes are required.
+  return {slots,results,references};
+}
+async function migrationMeta(db:IDBDatabase){
+  const tx=db.transaction("meta","readonly"),completion=done(tx);
+  try{
+    const value=await req(tx.objectStore("meta").get("legacy-copy")) as MigrationSnapshot|undefined;
+    await completion;return value;
+  }catch(error){await completion.catch(()=>{});throw error;}
+}
+export async function copyLegacyIntoQaRepository(source:LegacyReader){
+  return locked(async db=>{
+    const raw=legacySnapshot(source),parsed=parseLegacy(raw);
+    const current=()=>legacyAllowed(source)&&legacyKeys.every((k,i)=>source.getItem(k)===raw[i]);
+    const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(raw)));
+    const sha256=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
+    const meta:MigrationSnapshot={version:1,state:"SNAPSHOT_COPIED",sha256,raw,
+      counts:[Object.keys(parsed.slots).length,Object.keys(parsed.results).length,parsed.references.length]};
+    const before=await read(db),previous=await migrationMeta(db),next:Snapshot={revision:1,...parsed};
+    if(!current())throw Error("SOURCE_CHANGED");
+    if(previous!==undefined){
+      if(!equal(previous,meta)||!equal(before,next))throw Error("MIGRATION_CONFLICT");
+    }else{
+      if(before.revision!==0||Object.keys(before.slots).length||Object.keys(before.results).length||before.references.length)
+        throw Error("REPOSITORY_NOT_EMPTY");
+      await commit(db,before,next,current,meta);
+    }
+    if(!equal(await migrationMeta(db),meta)||!equal(await read(db),next))throw Error("MIGRATION_READBACK_MISMATCH");
+    if(!current())throw Error("SOURCE_CHANGED");
+    return {status:"COPY_VERIFIED" as const,revision:1,sha256,counts:meta.counts,
+      reused:previous!==undefined,sourceValueBytes:raw.reduce((n,s)=>n+2*(s?.length??0),0),deletableCount:0 as const};
+  });
 }
