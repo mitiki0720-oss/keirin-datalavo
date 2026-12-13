@@ -1152,15 +1152,16 @@ export const prunePredictionResultsMap = (map: PredictionResultMap) => {
   return { records, changed };
 };
 
-export const loadStoredPredictionSlots = (): PredictionSlotMap => {
-  if (typeof window === "undefined") return {};
+export const loadStoredPredictionSlots = (readSource?: Pick<Storage,"getItem">): PredictionSlotMap => {
+  if (!readSource && typeof window === "undefined") return {};
 
   try {
-    const raw = window.localStorage.getItem(PREDICTION_SLOT_STORAGE_KEY);
+    const source=readSource??window.localStorage;
+    const raw = source.getItem(PREDICTION_SLOT_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return Object.fromEntries(Object.entries(visiblePredictionRecords(parsed as PredictionSlotMap, window.localStorage))
+    return Object.fromEntries(Object.entries(visiblePredictionRecords(parsed as PredictionSlotMap, source))
       .filter(([,record]) => !isPredictionSlotCleared(record)));
   } catch {
     return {};
@@ -1275,11 +1276,12 @@ export const normalizePredictionResultRecord = (record: PredictionResultRecord):
   };
 };
 
-export const loadStoredPredictionResults = (): PredictionResultMap => {
-  if (typeof window === "undefined") return {};
+export const loadStoredPredictionResults = (readSource?: Pick<Storage,"getItem">): PredictionResultMap => {
+  if (!readSource && typeof window === "undefined") return {};
 
   try {
-    const raw = window.localStorage.getItem(PREDICTION_RESULT_STORAGE_KEY);
+    const source=readSource??window.localStorage;
+    const raw = source.getItem(PREDICTION_RESULT_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return {};
@@ -1324,7 +1326,7 @@ if (missingInvestmentCount > 0 || missingPayoutCount > 0) {
   }
 }
 
-    return visiblePredictionResults(normalized, window.localStorage);
+    return visiblePredictionResults(normalized, source);
   } catch {
     return {};
   }

@@ -799,11 +799,12 @@ function normalizeReviewPredictionResultRecord(record: Partial<PredictionResultR
   };
 }
 
-function loadPredictionSlots() {
-  if (typeof window === "undefined") return {} as Record<string, PredictionSlotRecord>;
-  const parsed = safeJsonParse<Record<string, Partial<PredictionSlotRecord>>>(window.localStorage.getItem(PREDICTION_SLOT_STORAGE_KEY), {});
+export function loadPredictionSlots(readSource?: Pick<Storage,"getItem">) {
+  if (!readSource && typeof window === "undefined") return {} as Record<string, PredictionSlotRecord>;
+  const source=readSource??window.localStorage;
+  const parsed = safeJsonParse<Record<string, Partial<PredictionSlotRecord>>>(source.getItem(PREDICTION_SLOT_STORAGE_KEY), {});
   const normalized = Object.fromEntries(
-    Object.entries(visiblePredictionRecords(parsed, window.localStorage)).map(([key, value]) => [
+    Object.entries(visiblePredictionRecords(parsed, source)).map(([key, value]) => [
       key,
       normalizeReviewPredictionSlotRecord(value),
     ]),
@@ -811,11 +812,12 @@ function loadPredictionSlots() {
   return normalized;
 }
 
-function loadPredictionResults() {
-  if (typeof window === "undefined") return {} as Record<string, PredictionResultRecord>;
-  const parsed = safeJsonParse<Record<string, Partial<PredictionResultRecord>>>(window.localStorage.getItem(PREDICTION_RESULT_STORAGE_KEY), {});
+export function loadPredictionResults(readSource?: Pick<Storage,"getItem">) {
+  if (!readSource && typeof window === "undefined") return {} as Record<string, PredictionResultRecord>;
+  const source=readSource??window.localStorage;
+  const parsed = safeJsonParse<Record<string, Partial<PredictionResultRecord>>>(source.getItem(PREDICTION_RESULT_STORAGE_KEY), {});
   const normalized = Object.fromEntries(
-    Object.entries(visiblePredictionRecords(parsed, window.localStorage)).map(([key, value]) => [key, normalizeReviewPredictionResultRecord(value)]),
+    Object.entries(visiblePredictionRecords(parsed, source)).map(([key, value]) => [key, normalizeReviewPredictionResultRecord(value)]),
   ) as Record<string, PredictionResultRecord>;
   return normalized;
 }
