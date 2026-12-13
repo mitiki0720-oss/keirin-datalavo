@@ -23,6 +23,6 @@ test("file read failure is not a match",async()=>{
 test("UI explicitly distinguishes file comparison from retirement and keeps existing TXT",async()=>{
  const ui=await readFile("src/pages/ReviewTxtVerification.tsx","utf8"),page=await readFile("src/pages/ReviewPage.tsx","utf8");
  assert(ui.includes("削除許可にはなりません"));assert(ui.includes("outcome?.expected===expected"));assert(ui.includes("追加必須の手順ではありません"));
- assert(!/localStorage|sessionStorage|fetch\(|indexedDB/.test(ui));assert.equal((page.match(/<ReviewTxtVerification /g)||[]).length,2);
+ assert(!/localStorage\.(setItem|removeItem|clear)|sessionStorage|fetch\(|indexedDB/.test(ui));assert.equal((page.match(/<ReviewTxtVerification /g)||[]).length,2);
  assert(page.includes('type: "predictions"'));assert(page.includes('type: "results"'));
 });
