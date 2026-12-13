@@ -5,7 +5,7 @@ on:
     types: [completed]
     branches: [main]
   schedule:
-    - cron: "12 22-23,0-14 * * *" # 07:12-23:12 JST monitor heartbeat
+    - cron: "12 22,3,9,14 * * *" # 07:12,12:12,18:12,23:12 JST fallback heartbeat
   workflow_dispatch:
 permissions:
   contents: write

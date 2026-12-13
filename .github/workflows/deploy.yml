@@ -4,11 +4,14 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - '.github/state/**'
   workflow_run:
     workflows:
       - Update today race data
     types:
       - completed
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -23,9 +26,9 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository))
     outputs:
-      run_followup: ${{ steps.upstream_update.outputs.run_followup }}
+      run_followup: ${{ steps.publication_gate.outputs.run_followup }}
     runs-on: ubuntu-latest
 
     steps:
@@ -57,6 +60,9 @@ jobs:
       - name: Checkout
         if: steps.upstream_update.outputs.run_followup == 'true'
         uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
 
       - name: Setup Node
         if: steps.upstream_update.outputs.run_followup == 'true'
@@ -65,16 +71,27 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install dependencies
+      - name: Decide if the current main revision needs publication
+        id: publication_gate
         if: steps.upstream_update.outputs.run_followup == 'true'
+        env:
+          PUBLICATION_EVENT: ${{ github.event_name }}
+        run: node scripts/lib/pages-publication-gate.mjs check
+
+      - name: Install dependencies
+        if: steps.publication_gate.outputs.run_followup == 'true'
         run: npm ci
 
       - name: Build for GitHub Pages
-        if: steps.upstream_update.outputs.run_followup == 'true'
+        if: steps.publication_gate.outputs.run_followup == 'true'
         run: npm run build:github
 
+      - name: Write publication revision into built artifact
+        if: steps.publication_gate.outputs.run_followup == 'true'
+        run: node scripts/lib/pages-publication-gate.mjs write
+
       - name: Upload GitHub Pages artifact
-        if: steps.upstream_update.outputs.run_followup == 'true'
+        if: steps.publication_gate.outputs.run_followup == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist

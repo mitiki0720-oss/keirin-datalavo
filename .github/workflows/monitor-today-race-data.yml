@@ -2,10 +2,10 @@ name: Monitor today race data quality
 on:
   schedule:
     - cron: "42 21 * * *" # 06:42 JST early check
-    - cron: "29,59 22-23,0-14 * * *" # 07:29-23:59 JST
+    - cron: "59 22-23,0-14 * * *" # 07:59-23:59 JST independent hourly fallback
   workflow_dispatch:
   workflow_run:
-    workflows: ["Update today race data", "Deploy KURARI DATA LAVO to GitHub Pages"]
+    workflows: ["Deploy KURARI DATA LAVO to GitHub Pages"]
     types: [completed]
     branches: [main]
 permissions:
@@ -16,6 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   inspect:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:

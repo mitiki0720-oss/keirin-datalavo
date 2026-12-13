@@ -2,10 +2,7 @@ name: Recover today race data when stale
 on:
   schedule:
     - cron: "43 21-23,0-13 * * *" # 06:43 through 22:43 JST, separate from updater and monitor
-  workflow_run:
-    workflows: ["Monitor today race data quality"]
-    types: [completed]
-    branches: [main]
+  # Independent hourly recovery; do not repeat recovery on each audit completion.
   workflow_dispatch:
     inputs:
       dry_run:
@@ -26,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   recover:
-    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
