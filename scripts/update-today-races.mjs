@@ -3317,6 +3317,12 @@ function mergeRaceDetailWithFallback(primary, fallback) {
     (nextFetchedAt >= fallbackStart || samePreStartObservation);
   const kdreamsLineupOwner = keepPreStartLineup ? safeFallback : safePrimary.kdreamsLineupRaw ? safePrimary : safeFallback;
 
+  const preferredRiders = preferBetterRiders(safePrimary.riders, safeFallback.riders);
+  // The fresh original may omit registration numbers. Do not lose the fully
+  // identified official roster while retaining its unchanged corroboration.
+  const mergedRiders = samePreStartObservation &&
+    !lineupRosterMatches(preferredRiders, safeFallback.lineupCorroboration?.officialRoster)
+    ? safeFallback.riders : preferredRiders;
   const merged = {
     raceNo: safePrimary.raceNo ?? safeFallback.raceNo,
     time: safePrimary.time || safeFallback.time,
@@ -3369,7 +3375,7 @@ function mergeRaceDetailWithFallback(primary, fallback) {
         ? safePrimary.payouts
         : safeFallback.payouts,
     result: hasMeaningfulRaceResult(safePrimary) ? safePrimary.result : safeFallback.result,
-    riders: preferBetterRiders(safePrimary.riders, safeFallback.riders),
+    riders: mergedRiders,
   };
 
   const fallbackFields = [];
