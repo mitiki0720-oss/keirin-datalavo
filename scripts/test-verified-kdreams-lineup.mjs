@@ -353,3 +353,62 @@ test("retry planning is read-only and does not promote HOLD or rewrite evidence"
   assert.equal(JSON.stringify(f), before);
   assert.equal(verifiedCorroboratedLineup(f.today.venues[0].races[0]), "");
 });
+
+test("identical pre-start reobservation preserves verified original through missing official positions", () => {
+  const { r, official, context } = crossSourceFixture();
+  const prior = todayUpdateTestApi.applyOfficialEntryToRace(r, official, "fixture", context);
+  const snapshot = structuredClone(prior);
+  const fresh = structuredClone(r);
+  fresh.lineupObservation.fetchedAt = "2026-12-12T00:20:00Z";
+  const merged = todayUpdateTestApi.mergeRaceDetailWithFallback(fresh, prior);
+  assert.deepEqual(merged.lineupObservation, prior.lineupObservation);
+  assert.deepEqual(merged.lineupCorroboration, prior.lineupCorroboration);
+  assert.equal(verifiedCorroboratedLineup(merged), "37 14 526");
+  assert.match(merged.sourceNote, /reobservedAt=2026-12-12T00:20:00Z/);
+  const missing = { ...official, lineup: "", officialLineup: { ...official.officialLineup, lineup: "", positions: [] } };
+  const checked = { ...context, checkedAt: "2026-12-12T00:21:00Z" };
+  const refreshed = todayUpdateTestApi.applyOfficialEntryToRace(merged, missing, "fixture", checked);
+  assert.equal(verifiedCorroboratedLineup(refreshed), "37 14 526");
+  assert.deepEqual(refreshed.lineupCorroboration, prior.lineupCorroboration);
+  const conflicting = structuredClone(official);
+  conflicting.officialLineup.positions[2].position = 3;
+  const rejected = todayUpdateTestApi.applyOfficialEntryToRace(merged, conflicting, "fixture", checked);
+  assert.equal(verifiedCorroboratedLineup(rejected), "");
+  assert.deepEqual(prior, snapshot);
+});
+
+test("changed source, roster, grouping or scope cannot reuse previous corroboration", () => {
+  for (const mutate of [
+    x => { x.kdreamsLineupRaw = "14 52 637"; x.lineupObservation.raw = x.kdreamsLineupRaw; },
+    x => { x.riders[0].name = "changed"; x.lineupObservation.roster[0].name = "changed"; },
+    x => { x.lineupObservation.sourceUrl += "?changed=1"; },
+    x => { x.raceNo = 6; },
+    x => { x.date = "2026-12-13"; },
+    x => { x.time = "22:01"; },
+    x => { x.lineupObservation.fetchedAt = "2026-12-12T00:00:00"; },
+  ]) {
+    const { r, official, context } = crossSourceFixture();
+    const prior = todayUpdateTestApi.applyOfficialEntryToRace(r, official, "fixture", context);
+    const fresh = structuredClone(r);
+    fresh.lineupObservation.fetchedAt = "2026-12-12T00:20:00Z";
+    mutate(fresh);
+    const merged = todayUpdateTestApi.mergeRaceDetailWithFallback(fresh, prior);
+    assert.equal(verifiedCorroboratedLineup(merged), "", String(mutate));
+  }
+});
+
+test("missing forecast layout diagnostics never promote unrecognized HTML", () => {
+  const fixtures = [
+    ["<p>nothing</p>", "label-absent"],
+    ["<p>並び予想</p>", "label-outside-dt"],
+    ["<dl><dt>並び予想</dt><dd>未掲載</dd></dl>", "container-absent"],
+    ['<dl><dt>並び予想</dt><dd><div class="line_position"></div></dd></dl>', "tokens-absent"],
+    ['<dl><dt class="forecast">並び予想</dt><dd><div class="line_position" data-test="fixture"><i class="icon_p"><span>1</span></i></div></dd></dl>', "unparsed-structure"],
+  ];
+  for (const [html, layout] of fixtures) {
+    const result = todayUpdateTestApi.extractKdreamsLineupFromForecast(html, 5);
+    assert.equal(result.lineup, "");
+    assert.equal(result.rawText, "");
+    assert.ok(result.reason.includes("layout=" + layout), result.reason);
+  }
+});
