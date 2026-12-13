@@ -1,0 +1,50 @@
+name: Monitor today race data quality
+on:
+  schedule:
+    - cron: "42 21 * * *" # 06:42 JST early check
+    - cron: "29,59 22-23,0-14 * * *" # 07:29-23:59 JST
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Update today race data", "Deploy KURARI DATA LAVO to GitHub Pages"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: race-data-quality-watchdog
+  cancel-in-progress: false
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 50
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Read updater state and actual run history
+        uses: actions/github-script@v7
+        continue-on-error: true
+        with:
+          script: |
+            const fs = require('node:fs');
+            const workflow_id = 'update-today-race-data.yml';
+            const {data: workflow} = await github.rest.actions.getWorkflow({...context.repo, workflow_id});
+            const created = '>=' + new Date(Date.now() - 26 * 3600000).toISOString();
+            const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {...context.repo, workflow_id, branch:'main', created, per_page:100});
+            fs.mkdirSync('.tmp',{recursive:true});
+            fs.writeFileSync('.tmp/race-watchdog-runs.json', JSON.stringify({state:workflow.state,runs:runs.map(r=>({id:r.id,event:r.event,status:r.status,conclusion:r.conclusion,created_at:r.created_at,run_started_at:r.run_started_at,updated_at:r.updated_at}))}));
+      - name: Audit current data, previous evidence and public readback
+        run: node scripts/check-race-data-watchdog.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: race-data-watchdog-report
+          path: .tmp/race-watchdog-report.json
+          retention-days: 14
+          if-no-files-found: error
