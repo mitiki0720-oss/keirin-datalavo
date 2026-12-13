@@ -4,6 +4,7 @@ import { numericFromMaterial, numericMemoLines, parseNumericComparison, matchNum
 import { buildLocalPaperPlanSidecar, downloadLocalPaperPlanSidecar } from "../lib/localPaperPlanSidecar";
 import { buildPhysicalBankLines, resolvePhysicalBank, type BankWeatherApplicability } from "../lib/physicalBankMaster";
 import { makePredictionArchive, isNonformalV12Text, type PredictionArchiveKind } from "../lib/predictionArchiveRouting";
+import { formatPredictionStorageIssue, predictionStorageErrorCode, type PredictionStorageIssue, type PredictionStorageReporter } from "../lib/predictionStorageDiagnostics";
 import { appendPredictionReferenceArchive, readPredictionReferenceArchive, parsePredictionReferenceCandidates } from "../lib/predictionReferenceArchive";
 import { resolveOfficialSaveTiming, verifyPredictionRoster, verifyLocalPlanMetadata, verifyLocalPlanOdds, commitOfficialPaperPlan, type LocalPaperSaveEvidence, type OfficialTimingFeed } from "../lib/officialPredictionSaveTiming";
 import { isOfficialResultOnHold } from "../lib/officialResultConflict.mjs";
@@ -2280,6 +2281,7 @@ export function saveValidatedPredictionSlot(
   storage: Storage,
   input: Omit<PredictionSlotRecord, "predictionJson" | "saveState">,
   matchedNumeric?: NumericComparison,
+  report?: PredictionStorageReporter,
 ) {
   const parsed = validateKeirinPredictionSave(input.predictionText, input);
   if (!parsed.isValid) return { status: "invalid" as const, errors: parsed.errors };
@@ -2311,7 +2313,7 @@ export function saveValidatedPredictionSlot(
         investment,
         investmentSource: "auto",
       });
-    },
+    }, report,
   );
   return { status, errors: [] };
 }
@@ -11255,6 +11257,8 @@ selectedWeatherFallbackText
     const raw = predictionSlotDraft;
     const target = {date:predictionFeed.date,venue:selectedVenue.venue,raceNumber:selectedRace.raceNo};
     const raceKey = selectedPredictionSlotRaceKey;
+    let storageIssue: PredictionStorageIssue | undefined;
+    const reportStorageIssue: PredictionStorageReporter = issue => { storageIssue = issue; };
     try {
       const outcome = await withPredictionWriteLock(async () => {
         const fetchFresh = async <T,>(url:string):Promise<T|null> => {
@@ -11275,7 +11279,7 @@ selectedWeatherFallbackText
           const readMap = (key: string): Record<string, unknown> => {
             const data = window.localStorage.getItem(key);
             const value: unknown = data === null ? {} : JSON.parse(data);
-            if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("invalid storage");
+            if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Invalid saved map");
             return value as Record<string, unknown>;
           };
           const matches = (key:string, value:unknown) => {
@@ -11293,8 +11297,8 @@ selectedWeatherFallbackText
             const row = v as Partial<PredictionResultRecord> | null;
             return Boolean(row?.resultOrder?.trim() || row?.manualHitStatus || (row?.hitStatus && row.hitStatus !== "pending"));
           });
-          if (readPredictionSaveGuards(window.localStorage).pending.has(raceKey)) storageReadable=false;
-        } catch { storageReadable=false; }
+          if (readPredictionSaveGuards(window.localStorage).pending.has(raceKey)) { storageReadable=false; reportStorageIssue({code:"PENDING_SLOT",stage:"formal-guard"}); }
+        } catch (error) { storageReadable=false; reportStorageIssue({code:predictionStorageErrorCode(error),stage:"formal-guard"}); }
         const known=(race?:PredictionRaceItem|null)=>Boolean(race&&(race.resultStatus==="confirmed"||race.result?.status==="confirmed"||race.resultTop3?.length||race.raceOperationStatus==="finished"));
         const cancelled=Boolean((currentRace?.raceOperationStatus==="cancelled"&&currentRace.raceOperationSource==="KEIRIN.JP:JSJ012")||(currentVenue?.venueOperationStatus==="cancelled"&&currentVenue.venueOperationSource?.startsWith("KEIRIN.JP:")));
         const blocked=!currentRace||!currentVenue||!currentRaceId||currentRaceId!==selectedRaceId||
@@ -11321,9 +11325,9 @@ selectedWeatherFallbackText
           selectedMatch?.status==="AVAILABLE"&&expectedNumeric.status==="AVAILABLE"&&numericFacts(selectedMatch)===numericFacts(expectedNumeric)?selectedMatch:freshNumeric;
         const plan=commitOfficialPaperPlan({raw,target,timing,guard:{storageReadable,existingOriginal,exactOriginal},rosterMatched,metadataMatched,oddsMatched,
           getWriteClock:()=>({savedAt:new Date().toISOString(),operationalDate:getJstOperationalDate()}),
-          write:(savedAt,saveEvidence)=>saveValidatedPredictionSlot(window.localStorage,{...target,raceKey,raceId:currentRaceId,predictionText:raw,savedAt,saveEvidence},matchedNumeric)});
+          write:(savedAt,saveEvidence)=>saveValidatedPredictionSlot(window.localStorage,{...target,raceKey,raceId:currentRaceId,predictionText:raw,savedAt,saveEvidence},matchedNumeric,reportStorageIssue)});
         if(plan.action==="archive") {
-          const archiveStatus=appendPredictionReferenceArchive(window.localStorage,{...target,raceKey,raw,kind:plan.kind,savedAt:new Date().toISOString(),reasons:plan.reasons});
+          const archiveStatus=appendPredictionReferenceArchive(window.localStorage,{...target,raceKey,raw,kind:plan.kind,savedAt:new Date().toISOString(),reasons:plan.reasons},reportStorageIssue);
           return {...plan,archiveStatus};
         }
         return plan;
@@ -11334,7 +11338,7 @@ selectedWeatherFallbackText
         if(outcome.result.status==="saved") {
           if(draftStateRef.current.raceKey===raceKey&&draftStateRef.current.text===raw)discardPredictionDraftBackup();
           setPredictionSlotStatus("事前予定原本を保存しました（紙上評価用・実投票／独立封印ではありません）");
-        } else setPredictionSlotStatus("正式保存未完了："+outcome.result.status+"。貼付原文は保持しています");
+        } else setPredictionSlotStatus("正式保存未完了："+outcome.result.status+"。貼付原文は保持しています"+formatPredictionStorageIssue(storageIssue));
       } else if (outcome.action === "archive") {
         // Archive-only writes never touch the formal slots, results or automatic downloads.
         setReferenceArchiveRevision(v=>v+1);
@@ -11342,16 +11346,16 @@ selectedWeatherFallbackText
           if(draftStateRef.current.raceKey===raceKey&&draftStateRef.current.text===raw)discardPredictionDraftBackup();
           setPredictionSlotStatus("参考・未検証原本をWeb内に"+(outcome.archiveStatus==="saved"?"保存しました":"保持しています")+"（正式成績対象外）："+outcome.reasons.join(" / "));
         } else {
-          setPredictionSlotStatus("参考保存に失敗しました。正式保存していません："+outcome.reasons.join(" / ")+"。貼付原文は保持しています");
+          setPredictionSlotStatus("参考保存に失敗しました。正式保存していません："+outcome.reasons.join(" / ")+"。貼付原文は保持しています"+formatPredictionStorageIssue(storageIssue));
         }
       } else if (outcome.action === "unchanged") {
         setPredictionSlotStatus("同一原本を保持しています。変更していません");
       } else {
-        setPredictionSlotStatus("正式保存していません："+outcome.reasons.join(" / ")+"。貼付原文は保持しています");
+        setPredictionSlotStatus("正式保存していません："+outcome.reasons.join(" / ")+"。貼付原文は保持しています"+formatPredictionStorageIssue(storageIssue));
       }
     } catch (error) {
       console.error("[PredictionPage] guarded save failed", error);
-      setPredictionSlotStatus("判定・保存に失敗しました。貼付原文を保持しています");
+      setPredictionSlotStatus("判定・保存に失敗しました。貼付原文を保持しています"+formatPredictionStorageIssue(storageIssue??{code:predictionStorageErrorCode(error),stage:"save-lock-or-gate"}));
     }
   };
 

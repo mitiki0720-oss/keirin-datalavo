@@ -1,3 +1,4 @@
+import { predictionStorageErrorCode, reportPredictionStorageIssue, type PredictionStorageReporter } from "./predictionStorageDiagnostics";
 import { parseKeirinCanonicalPredictionBlock } from "./keirinPredictionCanonicalFormat";
 import type { PredictionArchiveKind } from "./predictionArchiveRouting";
 import type { PredictionSaveTarget } from "./predictionSaveRouting";
@@ -30,17 +31,20 @@ function decode(raw:string|null):PredictionReferenceRecord[] {
 export function readPredictionReferenceArchive(storage:ReadStorage):PredictionReferenceRecord[] {
   return decode(storage.getItem(PREDICTION_REFERENCE_ARCHIVE_KEY));
 }
-export function appendPredictionReferenceArchive(storage:WriteStorage, record:PredictionReferenceRecord):"saved"|"unchanged"|"blocked" {
+export function appendPredictionReferenceArchive(storage:WriteStorage, record:PredictionReferenceRecord, report?:PredictionStorageReporter):"saved"|"unchanged"|"blocked" {
+  let stage = "reference-read";
+  const fail = (code:string) => { reportPredictionStorageIssue(report,code,stage); return "blocked" as const; };
   try {
-    if (!isRecord(record) || record.kind === "raw-draft") return "blocked";
+    if (!isRecord(record) || record.kind === "raw-draft") return fail("INVALID_REFERENCE_RECORD");
     const previous=storage.getItem(PREDICTION_REFERENCE_ARCHIVE_KEY);
     const records=decode(previous);
     if (records.some(r=>r.raceKey===record.raceKey && r.date===record.date && r.venue===record.venue && r.raceNumber===record.raceNumber && r.raw===record.raw && r.kind===record.kind)) return "unchanged";
     const next=JSON.stringify([...records,record]);
-    if (storage.getItem(PREDICTION_REFERENCE_ARCHIVE_KEY)!==previous) return "blocked";
+    if (storage.getItem(PREDICTION_REFERENCE_ARCHIVE_KEY)!==previous) return fail("CONCURRENT_CHANGE");
+    stage = "reference-write";
     storage.setItem(PREDICTION_REFERENCE_ARCHIVE_KEY,next);
-    return storage.getItem(PREDICTION_REFERENCE_ARCHIVE_KEY)===next?"saved":"blocked";
-  } catch { return "blocked"; }
+    return storage.getItem(PREDICTION_REFERENCE_ARCHIVE_KEY)===next?"saved":fail("READBACK_MISMATCH");
+  } catch (error) { return fail(predictionStorageErrorCode(error)); }
 }
 // Explicit non-ticket lists inside the reference prose. Do not infer combinations
 // from commentary, NC1 JSON or result text. The raw text is always preserved.
