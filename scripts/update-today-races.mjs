@@ -9,7 +9,7 @@ import { fetchWithRetry } from "./lib/fetch-with-retry.mjs";
 import { classifyOddsPage, classifyRacecardFailure, createOddsAcquisition, hasConflictingTrifectaPrices, retainPreRaceOddsSnapshot, reusableVerifiedOdds, validateKdreamsRaceLink, validateTrifectaOdds } from "./lib/odds-acquisition.mjs";
 import { assertCurrentDayWriteDate, attachKdreamsDetailLinks, buildOfficialTodayVenues, indexOfficialTodayRaces, indexOfficialTodayResults, isFreshOfficialResultSnapshot, mergeOfficialTodayRiders, officialResultToTodayRace, validateOfficialTodayEntries } from "./lib/official-today-source.mjs";
 import { isOfficialResultOnHold, withOfficialResultHold } from "../src/lib/officialResultConflict.mjs";
-import { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup, createLineupCorroboration, kdreamsRaceIdMatches, lineupRosterSnapshot, lineupRosterMatches } from "../src/lib/verifiedKdreamsLineup.mjs";
+import { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup, officialLineupReferenceRaw, createOfficialLineupReference, officialPreferredVerifiedLineup, createLineupCorroboration, kdreamsRaceIdMatches, lineupRosterSnapshot, lineupRosterMatches } from "../src/lib/verifiedKdreamsLineup.mjs";
 import { probeVenueOfficialSite } from "./lib/venue-official-sources.mjs";
 
 const KDREAMS_RACECARD_URL = "https://keirin.kdreams.jp/racecard/";
@@ -3339,6 +3339,8 @@ function mergeRaceDetailWithFallback(primary, fallback) {
     venueCode: kdreamsLineupOwner.venueCode || "",
     lineupObservation: kdreamsLineupOwner.lineupObservation ?? null,
     lineupCorroboration: kdreamsLineupOwner.lineupCorroboration ?? null,
+    // Retain original reference metadata, never advance its observation time.
+    officialLineupReference: safePrimary.officialLineupReference ?? safeFallback.officialLineupReference ?? null,
     sourceName: safePrimary.sourceName || safeFallback.sourceName || "",
     sourceType: safePrimary.sourceType || safeFallback.sourceType || "unknown",
     sourceFetchedAt: safePrimary.sourceFetchedAt || safeFallback.sourceFetchedAt || "",
@@ -4355,8 +4357,17 @@ function applyOfficialEntryToRace(race, officialRace, venueName, context = {}) {
   const lineupObservation = race.lineupObservation && !lineupRosterMatches(race.riders, officialRace.entries)
     ? { ...race.lineupObservation, identityConflict: true }
     : race.lineupObservation;
-  const mergedLineupRace = { ...race, riders, lineupObservation, time: startTime || race.time };
   const checkedAt = context.checkedAt ?? new Date().toISOString();
+  const scoped = { ...race, riders, lineupObservation, time: startTime || race.time,
+    date: race.date || (!race.lineupObservation ? context.date : race.date),
+    venueCode: race.venueCode || (!race.lineupObservation ? context.venueCode : race.venueCode) };
+  const newOfficialReference = createOfficialLineupReference(scoped, officialRace, { ...context, checkedAt });
+  const referenceStart = Date.parse(scoped.date + "T" + String(scoped.time ?? "").padStart(5,"0") + ":00+09:00");
+  const retainOfficial = (Date.parse(checkedAt) >= referenceStart || !officialRace.officialLineup?.positions?.length)
+    && officialLineupReferenceRaw(scoped,context);
+  const officialLineupReference = newOfficialReference ?? (retainOfficial ? race.officialLineupReference : null);
+  const mergedLineupRace = { ...race, riders, lineupObservation, time: startTime || race.time,
+    ...(officialLineupReference ? { date:scoped.date, venueCode:scoped.venueCode } : {}), officialLineupReference };
   const newCorroboration = createLineupCorroboration(mergedLineupRace, officialRace, { ...context, checkedAt });
   const start = /^\d{4}-\d{2}-\d{2}$/u.test(race.date ?? "") &&
     /^(?:[01]?\d|2[0-3]):[0-5]\d$/u.test(mergedLineupRace.time ?? "")
@@ -4374,7 +4385,10 @@ function applyOfficialEntryToRace(race, officialRace, venueName, context = {}) {
     // JSJ005 flat strings alone are not grouping evidence.
     lineupObservation,
     lineupCorroboration,
-    lineup: verifiedKdreamsGroupedLineup(mergedLineupRace) || verifiedCross || officialRace.lineup || race.lineup,
+    ...(officialLineupReference ? { date:mergedLineupRace.date, venueCode:mergedLineupRace.venueCode } : {}),
+    officialLineupReference,
+    lineup: officialPreferredVerifiedLineup({ ...mergedLineupRace, lineupCorroboration }, context) ||
+      verifiedCross || verifiedKdreamsGroupedLineup(mergedLineupRace) || officialRace.lineup || race.lineup,
     isGirls: Boolean(race.isGirls || (officialRace.entries.length > 0
       && officialRace.entries.every((entry) => /^L[12]$/iu.test(String(entry.raceClass ?? "").trim())))),
     riders,
