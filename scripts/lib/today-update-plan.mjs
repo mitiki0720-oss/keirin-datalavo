@@ -15,14 +15,14 @@ export function automaticUpdatePhase(now = new Date()) {
   let session = "all";
   if (jst.hour === 23 && jst.minute >= 40) phase = jst.minute >= 53 ? "backfill" : "final";
   else if (jst.hour >= 19 && jst.hour < 21) { phase = "odds"; session = "midnight"; }
-  else if (jst.hour >= 16 && jst.hour < 18) { phase = "lineup"; session = "midnight"; }
+  else if (jst.hour >= 15 && jst.hour < 18) { phase = "lineup"; session = "midnight"; }
   else if (jst.hour >= 13 && jst.hour < 15) { phase = "odds"; session = "night"; }
   else if (jst.hour >= 9 && jst.hour < 11) { phase = "odds"; session = "day"; }
   else if (jst.hour >= 6 && jst.hour < 9) { phase = "lineup"; session = "day"; }
   return { phase, session, jst: jst.iso, explicit: false, catchUp: true };
 }
 
-const entryCheckpoints = ["06:17", "08:13", "10:13", "12:17", "14:13", "15:17", "17:13", "18:17", "20:13", "21:17", "23:47"];
+const entryCheckpoints = ["06:17", "07:13", "08:13", "10:13", "12:17", "14:13", "15:17", "17:13", "18:17", "20:13", "21:17", "23:47"];
 const resultCheckpoints = ["09:13", "12:17", "15:17", "18:17", "21:17", "23:47", "23:53"];
 function snapshotDue(snapshot, today, checkpoints, now) {
   if (snapshot?.date !== today || snapshot?.source?.provider !== "KEIRIN.JP" || !snapshot.venues?.length) return true;

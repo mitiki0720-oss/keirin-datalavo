@@ -44,8 +44,8 @@ fs.writeFileSync(".tmp/race-watchdog-report.json",JSON.stringify(report,null,2)+
 console.log(JSON.stringify(report,null,2));
 if(process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
   "### Race data watchdog: "+report.state+"\n\n"+
-  "Read-only; no promotion of HOLD. Scheduled heartbeat is approximate, not cron attribution.\n\n"+
-  "| Venue | R | PASS | HOLD | Excluded |\n|---|---:|---:|---:|---:|\n"+
-  report.byVenue.map(v=>"| "+[v.venue,v.total,v.pass,v.hold,v.excluded].join(" | ")+" |").join("\n")+"\n\n"+
+  "Read-only; no promotion of HOLD. Midnight pre-15:00 publication waiting is a subset of HOLD, not a verified lineup. Scheduled heartbeat is approximate, not cron attribution.\n\n"+
+  "| Venue | R | PASS | HOLD | of HOLD: midnight before 15:00 | Excluded |\n|---|---:|---:|---:|---:|---:|\n"+
+  report.byVenue.map(v=>"| "+[v.venue,v.total,v.pass,v.hold,v.awaitingMidnightPublication,v.excluded].join(" | ")+" |").join("\n")+"\n\n"+
   report.issues.map(x=>"- "+x.filter(v=>v!=null).join(" / ")).join("\n")+"\n");
 if (report.state==="CRITICAL") process.exitCode=1;
