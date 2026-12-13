@@ -116,7 +116,7 @@ export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntri
   }
   if (active && Number.isFinite(generated) && (jstDate(generated)!==date || generated<due-5*minute))
     add("WARNING","FEED_STALE",null,new Date(generated).toISOString());
-  const entryDue=["06:17","08:13","10:13","12:17","14:13","15:17","17:13","18:17","20:13","21:17","23:47"].map(t=>timeAt(date,t)).filter(t=>t+25*minute<=ms).at(-1);
+  const entryDue=["06:17","07:13","08:13","10:13","12:17","14:13","15:17","17:13","18:17","20:13","21:17","23:47"].map(t=>timeAt(date,t)).filter(t=>t+25*minute<=ms).at(-1);
   if (entryDue!==undefined && Number.isFinite(entryTime)&&entryTime<entryDue) add("WARNING","ENTRIES_STALE");
   if (workflowState!=="active") add("CRITICAL","UPDATER_NOT_ACTIVE",null,workflowState??"unknown");
   let scheduleObservation=null;
@@ -153,6 +153,11 @@ export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntri
     if(currentScope) add("WARNING","BASELINE_UNAVAILABLE_OR_INCOMPLETE");
     previousAudit=null;
   }
+  // Publication window is an informational subset of HOLD, never PASS or excluded.
+  const publicationAt=timeAt(date,"15:00");
+  for (const row of rows) {
+    row.awaitingMidnightPublication=row.session==="midnight" && row.status==="HOLD_NOT_ACQUIRED" && row.identity && row.operation==="scheduled" && !row.ended && row.start!==null && row.start>publicationAt && ms<publicationAt && row.start-ms>120*minute;
+  }
   const transitions=[];
   for (const row of rows) {
     if (isHold(row.status)) {
@@ -166,11 +171,11 @@ export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntri
   if (previousAudit) for (const key of previousAudit.rows.keys()) if (!audit.rows.has(key)) add("CRITICAL","PREVIOUS_RACE_DISAPPEARED",key);
   const byVenue=[...new Set(rows.map(r=>r.venue))].map(venue=>{
     const v=rows.filter(r=>r.venue===venue),pass=v.filter(r=>isPass(r.status)).length,hold=v.filter(r=>isHold(r.status)).length;
-    return {venue,session:v[0].session,total:v.length,pass,hold,excluded:v.length-pass-hold,holdRate:pass+hold?hold/(pass+hold):null};
+    return {venue,session:v[0].session,total:v.length,pass,hold,awaitingMidnightPublication:v.filter(r=>r.awaitingMidnightPublication).length,excluded:v.length-pass-hold,holdRate:pass+hold?hold/(pass+hold):null};
   });
   if (publicReadback && publicReadback.status!=="MATCH") add("WARNING","PUBLIC_READBACK_"+publicReadback.status);
   return {schema:"race-watchdog-v1",observedAt:now.toISOString(),date,feedDate:feed?.date??null,entriesDate:entries?.date??null,scopeState,generatedAt:feed?.generatedAt??null,entryFetchedAt:entries?.source?.fetchCompletedAt??null,
     state:issues.some(x=>x[0]==="CRITICAL")?"CRITICAL":issues.length?"WARNING":"NORMAL",
     scheduleObservation,officialCount:audit.officialCount,counts:{races:rows.length,riders:rows.reduce((n,r)=>n+r.riderCount,0),matchedRiders:rows.filter(r=>r.identity).reduce((n,r)=>n+r.riderCount,0),pass:rows.filter(r=>isPass(r.status)).length,hold:rows.filter(r=>isHold(r.status)).length,excluded:rows.filter(r=>!isHold(r.status)&&!isPass(r.status)).length},
-    byVenue,rows,transitions,baselineCompared:Boolean(previousAudit),publicReadback,issues};
+    awaitingMidnightPublication:rows.filter(r=>r.awaitingMidnightPublication).length,byVenue,rows,transitions,baselineCompared:Boolean(previousAudit),publicReadback,issues};
 }
