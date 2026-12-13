@@ -1,0 +1,60 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { publicationDecision, snapshots } from "./lib/pages-publication-gate.mjs";
+const sha = "a".repeat(40);
+const marker = JSON.stringify({version:1,commit:sha});
+const fixture = (overrides={}) => ({
+  event:"workflow_run", sha,
+  getPublic: async path => Buffer.from(path==="deployment-revision.json"?marker:path),
+  readLocal: path => Buffer.from(path), ...overrides
+});
+test("matching deployed revision and all public snapshots skip build", async () => {
+  assert.deepEqual(await publicationDecision(fixture()), {publish:false,reason:"REVISION_AND_SNAPSHOTS_MATCH"});
+});
+test("manual and push always publish", async () => {
+  for (const event of ["workflow_dispatch","push"]) assert.equal((await publicationDecision(fixture({event}))).publish,true);
+});
+test("changed revision or old marker forces publication", async () => {
+  for (const value of [JSON.stringify({version:1,commit:"b".repeat(40)}),JSON.stringify({version:0,commit:sha})]) {
+    assert.equal((await publicationDecision(fixture({getPublic:async()=>Buffer.from(value)}))).publish,true);
+  }
+});
+test("missing, invalid or unavailable marker never skips", async () => {
+  for (const getPublic of [async()=>{throw Error("404")},async()=>Buffer.from("invalid")]) {
+    assert.equal((await publicationDecision(fixture({getPublic}))).publish,true);
+  }
+});
+test("every current-day source is required, even if marker matches", async () => {
+  for (const mismatch of snapshots) {
+    const decision = await publicationDecision(fixture({getPublic:async path=>Buffer.from(path==="deployment-revision.json"?marker:path===mismatch?"different":path)}));
+    assert.deepEqual(decision,{publish:true,reason:"PUBLIC_SNAPSHOT_DIFFERENT",path:mismatch});
+  }
+});
+test("snapshot read failure is not a healthy skip", async () => {
+  const decision=await publicationDecision(fixture({getPublic:async path=>{if(path==="deployment-revision.json")return Buffer.from(marker);throw Error("timeout")}}));
+  assert.equal(decision.publish,true);
+});
+const workflow = n=>fs.readFileSync(new URL("../.github/workflows/"+n+".yml",import.meta.url),"utf8");
+test("watchdog runs after deploy, with independent schedule; recovery remains independent",()=>{
+  const m=workflow("monitor-today-race-data"), r=workflow("recover-today-race-data"), n=workflow("notify-slack-quality");
+  assert.match(m,/workflows: \["Deploy KURARI DATA LAVO to GitHub Pages"\]/);
+  assert.doesNotMatch(m,/workflows:.*Update today race data/);
+  assert.match(m,/cron: "59 22-23,0-14 \* \* \*"/);
+  assert.doesNotMatch(r,/^  workflow_run:/m);
+  assert.match(r,/cron: "43 21-23,0-13 \* \* \*"/);
+  assert.match(n,/workflows: \["Monitor today race data quality"\]/);
+  assert.match(n,/cron: "12 22,3,9,14 \* \* \*"/);
+  assert.match(r,/STALE_QUEUED_RUN_HOLD/);
+  assert.match(r,/manualDateAllowed/);
+});
+test("deploy preserves upstream check and gates expensive work",()=>{
+  const d=workflow("deploy");
+  assert.match(d,/Check upstream race update was performed/);
+  assert.match(d,/ref: main/);
+  assert.match(d,/run_followup: \$\{\{ steps.publication_gate.outputs.run_followup \}\}/);
+  for (const step of ["Install dependencies","Build for GitHub Pages","Write publication revision into built artifact","Upload GitHub Pages artifact"]) {
+    assert.ok(d.includes("- name: "+step+"\n        if: steps.publication_gate.outputs.run_followup == 'true'"));
+  }
+  assert.match(d,/if: needs.build.outputs.run_followup == 'true'/);
+});
