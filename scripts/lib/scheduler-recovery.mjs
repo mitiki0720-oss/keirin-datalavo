@@ -35,7 +35,7 @@ export function schedulerReceipt({run, cron="", recoveryRunId="", observedAt=new
 
 // Recovery is bounded, separate from scheduled heartbeat and does not certify data quality.
 // Require a fresh complete run history from the trusted updater API. Never cancel active runs.
-export function planSchedulerRecovery({now=new Date(),feed,entries,results,runs,workflowState,updaterYaml}={}) {
+export function planSchedulerRecovery({now=new Date(),feed,entries,results,runs,workflowState,updaterYaml,historyComplete=false}={}) {
   const ms=now.getTime();
   if (!Number.isFinite(ms)) throw Error("Invalid now");
   const date=dateOf(ms), base={schema:"scheduler-recovery-v1",observedAt:iso(ms),date,dispatch:false};
@@ -44,12 +44,12 @@ export function planSchedulerRecovery({now=new Date(),feed,entries,results,runs,
   if(workflowState!=="active") return finish("UPDATER_NOT_ACTIVE",{workflowState:workflowState??null});
   if(!Array.isArray(runs)||runs.some(r=>!Number.isSafeInteger(r.id)||r.id<=0||!Number.isFinite(runTime(r.created_at))||runTime(r.created_at)>ms||!["completed","queued","in_progress","pending","requested","waiting"].includes(r.status)))
     return finish("RUN_HISTORY_UNAVAILABLE_OR_INVALID");
-  if(!runs.length) return finish("EMPTY_RUN_HISTORY");
+  if(!runs.length&&!historyComplete) return finish("EMPTY_RUN_HISTORY_UNVERIFIED");
   const sorted=runs.slice().sort((a,b)=>runTime(b.created_at)-runTime(a.created_at));
   const busy=sorted.find(r=>r.status!=="completed");
   if(busy) return finish("UPDATER_ALREADY_ACTIVE",{activeRunId:busy.id,status:busy.status});
   const latest=sorted[0];
-  if(ms-runTime(latest.created_at)<30*MINUTE) return finish("RECOVERY_COOLDOWN",{latestRunId:latest.id});
+  if(latest&&ms-runTime(latest.created_at)<30*MINUTE) return finish("RECOVERY_COOLDOWN",{latestRunId:latest.id});
   // Reserve the next regular slot rather than creating a competing pending run.
   let slots;
   try { slots=updaterSlots(updaterYaml,date); } catch { return finish("CRON_CONTRACT_UNAVAILABLE"); }
@@ -58,13 +58,14 @@ export function planSchedulerRecovery({now=new Date(),feed,entries,results,runs,
   // Future snapshots are an integrity error, not a trigger for blind overwrite.
   for(const x of [feed,entries,results]) if(typeof x?.date==="string"&&x.date>date) return finish("FUTURE_SNAPSHOT_HOLD");
   const feedAt=feedTime(feed?.generatedAt), entryAt=feedTime(entries?.source?.fetchCompletedAt??entries?.generatedAt);
-  if(feedAt>ms||entryAt>ms) return finish("FUTURE_TIMESTAMP_HOLD");
+  const resultAt=feedTime(results?.source?.fetchCompletedAt??results?.generatedAt);
+  if(feedAt>ms||entryAt>ms||resultAt>ms) return finish("FUTURE_TIMESTAMP_HOLD");
   const sameDay=feed?.date===date&&entries?.date===date&&results?.date===date;
   const feedFresh=sameDay&&Array.isArray(feed?.venues)&&feed.venues.length>0&&Number.isFinite(feedAt)&&dateOf(feedAt)===date&&ms-feedAt<45*MINUTE;
   const entryDue=["06:17","07:13","08:13","15:17"].map(t=>at(date,t)).filter(t=>t+15*MINUTE<=ms).at(-1);
   const entryFresh=entries?.date===date&&entries?.source?.provider==="KEIRIN.JP"&&Array.isArray(entries?.venues)&&entries.venues.length>0&&Number.isFinite(entryAt)&&dateOf(entryAt)===date&&(entryDue===undefined||entryAt>=entryDue);
-  const resultFresh=results?.date===date&&results?.source?.provider==="KEIRIN.JP"&&Array.isArray(results?.venues)&&results.venues.length>0;
-  const facts={latestRunId:latest.id,latestRunEvent:latest.event,feedAt:iso(feedAt),entryAt:iso(entryAt),entryDue:iso(entryDue??NaN),feedFresh,entryFresh,resultFresh};
+  const resultFresh=results?.date===date&&results?.source?.provider==="KEIRIN.JP"&&Array.isArray(results?.venues)&&results.venues.length>0&&Number.isFinite(resultAt)&&dateOf(resultAt)===date;
+  const facts={latestRunId:latest?.id??null,latestRunEvent:latest?.event??null,feedAt:iso(feedAt),entryAt:iso(entryAt),resultAt:iso(resultAt),entryDue:iso(entryDue??NaN),feedFresh,entryFresh,resultFresh};
   if(feedFresh&&entryFresh&&resultFresh) return finish("SNAPSHOTS_FRESH",facts);
   return finish("CURRENT_DAY_REFRESH_NEEDED",{...facts,dispatch:true,requestedPhase:"auto",targetDate:date});
 }
