@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {schedulerReceipt,planSchedulerRecovery} from "./lib/scheduler-recovery.mjs";
+import {buildTodayUpdatePlan} from "./lib/today-update-plan.mjs";
 const date="2026-12-13", now=t=>new Date(date+"T"+t+"+09:00");
 const yaml=fs.readFileSync(new URL("../.github/workflows/update-today-race-data.yml",import.meta.url),"utf8");
 const fixture=()=>({now:now("11:43:00"),feed:{date,generatedAt:"2026/12/13 1:30:00",venues:[{}]},entries:{date,source:{provider:"KEIRIN.JP",fetchCompletedAt:"2026-12-13T01:30:00Z"},venues:[{}]},results:{date,source:{provider:"KEIRIN.JP",fetchCompletedAt:"2026-12-13T01:00:00Z"},venues:[{}]},runs:[{id:49043168420,event:"schedule",status:"completed",conclusion:"success",created_at:"2026-12-12T23:59:46Z"},{id:49056694545,event:"workflow_dispatch",status:"completed",conclusion:"success",created_at:"2026-12-13T01:00:00Z"}],workflowState:"active",updaterYaml:yaml});
@@ -35,3 +36,22 @@ test("recovery wiring remains separate from read-only monitor, with explicit dat
 
 test("authoritatively empty updater history can recover after a full-day outage",()=>{const f=fixture();f.runs=[];assert.equal(planSchedulerRecovery({...f,historyComplete:true}).dispatch,true);assert.equal(planSchedulerRecovery(f).dispatch,false);});
 test("recovery treats missing or invalid result timestamp as stale and future timestamp as HOLD",()=>{const f=fixture();f.feed.generatedAt="2026/12/13 2:35:00";delete f.results.source.fetchCompletedAt;assert.equal(planSchedulerRecovery(f).dispatch,true);f.results.source.fetchCompletedAt="2026-12-13T04:00:00Z";assert.equal(planSchedulerRecovery(f).reason,"FUTURE_TIMESTAMP_HOLD");});
+
+test("recovery auto plan refreshes official entries and upcoming schedule without calling itself schedule",()=>{
+ const f=fixture(),options={now:f.now,event:"workflow_dispatch",requestedPhase:"auto",today:f.feed,entries:f.entries,results:f.results};
+ const p=buildTodayUpdatePlan({...options,recoveryRunId:"49057012627"});
+ assert.equal(p.recovery,true);assert.equal(p.phase,"auto");assert.equal(p.entries,true);assert.equal(p.upcoming,true);assert.equal(p.date,date);
+ assert.equal(buildTodayUpdatePlan({...options,recoveryRunId:""}).recovery,false);
+ assert.equal(buildTodayUpdatePlan({...options,recoveryRunId:"invalid"}).upcoming,false);
+});
+test("real saved snapshots stay byte-equivalent during next-day recovery replay",()=>{
+ const read=name=>JSON.parse(fs.readFileSync(new URL("../public/data/races/"+name+".generated.json",import.meta.url),"utf8").replace(/^\uFEFF/,""));
+ const feed=read("today"),entries=read("keirin-jp-entries"),results=read("keirin-jp-results");
+ assert.equal(feed.date,entries.date);assert.equal(feed.date,results.date);
+ const next=new Date(Date.parse(feed.date+"T06:43:00+09:00")+86400000);
+ const input={feed,entries,results,now:next,runs:[],historyComplete:true,workflowState:"active",updaterYaml:yaml};
+ const before=JSON.stringify([feed,entries,results]);
+ const p=planSchedulerRecovery(input);
+ assert.equal(p.dispatch,true);assert.notEqual(p.targetDate,feed.date);
+ assert.equal(JSON.stringify([feed,entries,results]),before);
+});
