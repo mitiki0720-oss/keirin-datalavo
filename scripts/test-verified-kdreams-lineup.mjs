@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup, createLineupCorroboration, sameLineupRiderIdentity, lineupRosterMatches, lineupRosterSnapshot, kdreamsRaceIdMatches } from "../src/lib/verifiedKdreamsLineup.mjs";
 import { todayUpdateTestApi } from "./update-today-races.mjs";
+import { needsLineupEntryRefresh, buildTodayUpdatePlan } from "./lib/today-update-plan.mjs";
 const date = "2026-12-12", venueCode = "38", fetchedAt = "2026-12-11T15:08:07.405Z";
 const url = "https://keirin.kdreams.jp/shizuoka/racedetail/3820261212010005/";
 const makeRace = () => ({
@@ -284,4 +285,71 @@ test("invalid cached grouping is retried pre-start across all automatic sessions
   }
   assert.equal(todayUpdateTestApi.shouldFetchLineupForRace(r,{session:"day"},phase,{...c,nowMs:Date.parse("2026-12-12T14:00:00Z")}),false);
   assert.equal(todayUpdateTestApi.shouldFetchLineupForRace({...r,isGirls:true},{session:"day"},phase,c),false);
+});
+
+function retryFixture() {
+  const { r, official, context } = crossSourceFixture();
+  const verified = todayUpdateTestApi.applyOfficialEntryToRace(r, official, "fixture", context);
+  const held = { ...verified, lineupCorroboration: null };
+  const today = { date, venues: [{ venueCode, session: "unknown", races: [held] }] };
+  const entries = { date, source: { provider: "KEIRIN.JP", fetchCompletedAt: date + "T20:14:00+09:00" },
+    venues: [{ date, venueCode, races: [official] }] };
+  return { today, entries, verified, now: new Date(date + "T20:37:00+09:00") };
+}
+
+test("near-start unresolved lineup refreshes BOTH sources between official checkpoints", () => {
+  const f = retryFixture();
+  assert.equal(needsLineupEntryRefresh(f), true);
+  const oldPlan = buildTodayUpdatePlan({ ...f, today: undefined });
+  assert.equal(oldPlan.entries, false);
+  const plan = buildTodayUpdatePlan(f);
+  assert.equal(plan.entries, true);
+  assert.equal(plan.lineupEntryRetry, true);
+  for (const session of ["morning", "day", "night", "midnight", "unknown"]) {
+    f.today.venues[0].session = session;
+    assert.equal(needsLineupEntryRefresh(f), true);
+  }
+});
+
+test("official lineup retry respects cooldown, time window, current date and terminal phase", () => {
+  const f = retryFixture();
+  for (const time of ["20:20", "19:30", "22:00", "23:00"]) {
+    assert.equal(needsLineupEntryRefresh({ ...f, now: new Date(date + "T" + time + ":00+09:00") }), false, time);
+  }
+  const distant = retryFixture(); distant.entries.venues[0].races[0].raceMeta.startTime = "23:00";
+  assert.equal(needsLineupEntryRefresh(distant), false);
+  const wrong = retryFixture(); wrong.today.date = "2026-12-11";
+  assert.equal(needsLineupEntryRefresh(wrong), false);
+  const future = retryFixture(); future.entries.source.fetchCompletedAt = date + "T21:00:00+09:00";
+  assert.equal(needsLineupEntryRefresh(future), false);
+  assert.equal(buildTodayUpdatePlan({ ...f, event: "workflow_dispatch", requestedPhase: "backfill" }).entries, false);
+  assert.equal(buildTodayUpdatePlan({ ...f, event: "workflow_dispatch", requestedPhase: "backfill" }).lineupEntryRetry, false);
+});
+
+test("already verified, girls, ended, cancelled and date-mismatched races cannot trigger extra official requests", () => {
+  const f = retryFixture(); f.today.venues[0].races[0] = f.verified;
+  assert.equal(needsLineupEntryRefresh(f), false);
+  for (const mutate of [
+    x => x.today.venues[0].races[0].isGirls = true,
+    x => x.today.venues[0].races[0].resultStatus = "confirmed",
+    x => x.today.venues[0].races[0].raceOperationStatus = "cancelled",
+    x => x.today.venues[0].races[0].date = "2026-12-11",
+    x => x.entries.venues[0].races[0].raceEnded = true,
+    x => x.entries.venues[0].races[0].operationStatus = "postponed",
+    x => x.entries.venues[0].races[0].entries[0].raceClass = "L1",
+    x => x.entries.venues[0].races[0].raceMeta.startTime = "24:00",
+    x => x.entries.venues[0].date = "2026-12-11",
+  ]) {
+    const held = retryFixture();
+    mutate(held);
+    assert.equal(needsLineupEntryRefresh(held), false, String(mutate));
+  }
+});
+
+test("retry planning is read-only and does not promote HOLD or rewrite evidence", () => {
+  const f = retryFixture();
+  const before = JSON.stringify(f);
+  buildTodayUpdatePlan(f);
+  assert.equal(JSON.stringify(f), before);
+  assert.equal(verifiedCorroboratedLineup(f.today.venues[0].races[0]), "");
 });

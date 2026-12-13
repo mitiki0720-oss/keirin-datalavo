@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { SOURCE_URL as OFFICIAL_SCHEDULE_URL, VENUES, buildRange } from "../update-keirin-upcoming-schedule.mjs";
+import { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup } from "../../src/lib/verifiedKdreamsLineup.mjs";
 
 export function jstNow(now = new Date()) {
   const local = new Date(now.getTime() + 9 * 60 * 60 * 1000).toISOString();
@@ -122,7 +123,39 @@ export function inspectUpcomingScheduleFreshness(upcoming, now = new Date()) {
   return { ...result, fresh: true, reasons: [] };
 }
 
-export function buildTodayUpdatePlan({ now = new Date(), event = "schedule", cron = "", requestedPhase = "auto", entries, results, upcoming } = {}) {
+// Retrying Kdreams alone cannot resolve missing or conflicting official lineup evidence.
+// On existing automatic runs, refresh the official snapshot for near-start HOLD races,
+// with a bounded cooldown. No race data or source timestamps are rewritten here.
+export function needsLineupEntryRefresh({ now, today, entries } = {}) {
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime())) return false;
+  const date = jstNow(now).date;
+  if (today?.date !== date || entries?.date !== date || entries?.source?.provider !== "KEIRIN.JP" ||
+      !Array.isArray(today.venues) || !Array.isArray(entries.venues)) return false;
+  const fetched = Date.parse(entries.source.fetchCompletedAt ?? entries.generatedAt);
+  if (!Number.isFinite(fetched) || fetched > now.getTime() || now.getTime() - fetched < 20 * 60_000) return false;
+  return today.venues.some(venue => {
+    const venueCode = String(venue.venueCode ?? "");
+    if (!/^\d{2}$/u.test(venueCode)) return false;
+    const officialVenue = entries.venues.find(v => v.venueCode === venueCode && v.date === date);
+    return (venue.races ?? []).some(race => {
+      if (race.date !== date || race.venueCode !== venueCode || race.resultStatus === "confirmed" ||
+          ["cancelled", "postponed", "suspended", "finished"].includes(race.raceOperationStatus)) return false;
+      const official = officialVenue?.races?.find(r => r.raceNumber === race.raceNo);
+      if (!official || official.entryStatus !== "available" || official.operationStatus !== "scheduled" || official.raceEnded ||
+          race.isGirls || /ガールズ|女子|[ＬL]級/u.test(String(race.title ?? "")) ||
+          (race.riders ?? []).some(r => /^L[12]$/iu.test(String(r.grade ?? r.raceClass ?? ""))) ||
+          (official.entries ?? []).some(r => /^L[12]$/iu.test(String(r.raceClass ?? r.grade ?? "")))) return false;
+      const time = official.raceMeta?.startTime;
+      if (!/^(?:[01]?\d|2[0-3]):[0-5]\d$/u.test(time ?? "")) return false;
+      const remaining = Date.parse(date + "T" + time.padStart(5, "0") + ":00+09:00") - now.getTime();
+      if (!(remaining > 0 && remaining <= 120 * 60_000)) return false;
+      const context = { date, venueCode };
+      return !verifiedKdreamsGroupedLineup(race, context) && !verifiedCorroboratedLineup(race, context);
+    });
+  });
+}
+
+export function buildTodayUpdatePlan({ now = new Date(), event = "schedule", cron = "", requestedPhase = "auto", today, entries, results, upcoming } = {}) {
   const jst = jstNow(now);
   const scheduledFinal = event === "schedule" && ["47 14 * * *", "53 14 * * *"].includes(cron);
   const phase = event === "schedule" ? scheduledFinal ? cron.startsWith("47 ") ? "final" : "backfill" : "auto" : requestedPhase;
@@ -134,9 +167,11 @@ export function buildTodayUpdatePlan({ now = new Date(), event = "schedule", cro
   const unsettledResultStale = resultRows.some((race) => race.resultStatus !== "confirmed")
     && now.getTime() - Date.parse(results?.source?.fetchCompletedAt ?? results?.generatedAt) > 20 * 60 * 1000;
   const upcomingFresh = inspectUpcomingScheduleFreshness(upcoming, now).fresh;
+  const lineupEntryRetry = event === "schedule" && phase === "auto" && needsLineupEntryRefresh({ now, today, entries });
   return {
     date: jst.date, phase, effectivePhase: phase === "auto" ? automaticUpdatePhase(now).phase : phase,
-    entries: phase !== "backfill" && (explicit || missingEntries || snapshotDue(entries, jst.date, entryCheckpoints, now)),
+    entries: phase !== "backfill" && (explicit || missingEntries || snapshotDue(entries, jst.date, entryCheckpoints, now) || lineupEntryRetry),
+    lineupEntryRetry,
     results: ["final", "backfill"].includes(phase) || ((event === "schedule" || phase === "auto") && (unsettledResultStale || snapshotDue(results, jst.date, resultCheckpoints, now))),
     upcoming: event === "schedule" && jst.hour >= 6 && !upcomingFresh,
     jst: jst.iso,
@@ -186,7 +221,7 @@ async function main() {
   if (process.env.GITHUB_OUTPUT) await fs.appendFile(process.env.GITHUB_OUTPUT, output);
   console.log("[update-plan]", plan);
   await append("### 更新計画\n実行時刻 (JST): " + plan.jst + " / phase: " + plan.phase + " / 実時刻モード: " + plan.effectivePhase
-    + "\n\n公式出走表=" + plan.entries + "、公式結果=" + plan.results + "、公式開催予定=" + plan.upcoming
+    + "\n\n公式出走表=" + plan.entries + "、発走前ラインHOLDによる公式再取得条件=" + plan.lineupEntryRetry + "、公式結果=" + plan.results + "、公式開催予定=" + plan.upcoming
     + "。未実行のチェックポイントは現在日の不足分のみ補完し、過去日を当日へ混入させません。\n");
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch((error) => { console.error(error); process.exitCode = 1; });
