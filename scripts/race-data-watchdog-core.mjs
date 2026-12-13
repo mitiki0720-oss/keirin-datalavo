@@ -131,7 +131,12 @@ export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntri
     const valid=runs.filter(r=>r.event==="schedule"&&Number.isFinite(Date.parse(r.created_at))&&Date.parse(r.created_at)<=ms).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
     const latest=valid[0];
     const recent=valid.find(r=>Date.parse(r.created_at)>=due);
-    scheduleObservation={due:new Date(due).toISOString(),latestScheduleId:latest?.id??null,latestScheduleCreatedAt:latest?.created_at??null,matchingWindowRunId:recent?.id??null,exactCronAttribution:false};
+    // The run title is set from github.event.schedule by the updater. It identifies the
+    // expression, not the intended occurrence or a successful data publication.
+    const titleCron=typeof latest?.display_title==="string"&&latest.display_title.match(/^Update today race data \/ schedule \/ ([0-9 ,*\-]+)$/u)?.[1];
+    const knownCrons=[...updaterYaml.matchAll(/^\s*-\s*cron:\s*["']([^"']+)["']/gm)].map(m=>m[1]);
+    scheduleObservation={due:new Date(due).toISOString(),latestScheduleId:latest?.id??null,latestScheduleCreatedAt:latest?.created_at??null,matchingWindowRunId:recent?.id??null,exactCronAttribution:false,
+      latestScheduleCronExpression:titleCron&&knownCrons.includes(titleCron)?titleCron:null,latestScheduleRunAttempt:latest?.run_attempt??null};
     if (!recent) add(ms-due>=45*minute?"CRITICAL":"WARNING","SCHEDULE_HEARTBEAT_MISSING");
     // A moving expected slot must not hide a prolonged absence of scheduled runs.
     const lastToday=latest && jstDate(Date.parse(latest.created_at))===date ? Date.parse(latest.created_at) : first;
