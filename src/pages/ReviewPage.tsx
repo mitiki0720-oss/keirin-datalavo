@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ReviewTxtVerification } from "./ReviewTxtVerification";
 import { readPredictionReferenceArchive, selectPredictionReferenceRecords, getPredictionSavedCoverage, mergePredictionAnalysisSections, buildPredictionReferenceArchiveText, compareArchivedPredictionCandidates, readArchivedPaperPlan, settleArchivedPaperPlan, type PredictionReferenceRecord } from "../lib/predictionReferenceArchive";
 import {evaluateNumericReview, aggregateNumericReview, type NumericReview} from "../lib/numericReviewMetrics";
 import {parseNumericComparison} from "../lib/numericPrediction";
@@ -4019,6 +4020,7 @@ export default function ReviewPage() {
   </button>
 </div>
                     </div>
+                    <ReviewTxtVerification key={selectedDate+"|"+selectedDisplayVenueSlug+"|predictions"} kind="予想" expected={selectedPredictionCopy}/>
 
                   </div>
 
@@ -4129,6 +4131,7 @@ export default function ReviewPage() {
   </button>
 </div>
                     </div>
+                    <ReviewTxtVerification key={selectedDate+"|"+selectedDisplayVenueSlug+"|results"} kind="結果" expected={selectedResultCopy}/>
                   </div>
                 </div>
                 <div style={{ marginTop: "14px", borderRadius: "18px", border: `1px solid ${selectedReviewReadiness.raceNumbersMatch ? "rgba(22,131,91,0.24)" : "rgba(205,153,42,0.3)"}`, background: selectedReviewReadiness.raceNumbersMatch ? "rgba(236,250,244,0.78)" : "rgba(255,248,230,0.78)", padding: "13px 15px", fontSize: "12px", lineHeight: 1.7, color: "#4b5563" }}>
