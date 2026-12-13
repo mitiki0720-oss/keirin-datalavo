@@ -73,6 +73,7 @@ jobs:
           node scripts/check-step05-d03b2-prepared-write.mjs
           node scripts/check-step05-d04-migration-restart.mjs
           node scripts/check-step05-d04-mixed-ui.mjs
+          node scripts/check-step05-d04-formal-ui.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
