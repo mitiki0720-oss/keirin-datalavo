@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {getJstOperationalDate,nextJstRetentionBoundary,previewPredictionRetention,runPredictionRetention,
-  predictionRetentionEnabled,predictionRetentionBlocked,pruneExpiredSessionWorkData,applyPredictionStorageDelta,
+  predictionRetentionEnabled,predictionRetentionBlocked,pauseLegacyPredictionRetention,pruneExpiredSessionWorkData,applyPredictionStorageDelta,
   canApplyPredictionSnapshot,withPredictionWriteLock,PREDICTION_SLOT_STORAGE_KEY as sk,PREDICTION_RESULT_STORAGE_KEY as rk,
   PREDICTION_RETENTION_JOURNAL as jk,DAILY_WORK_METRICS_KEY as mk,DAILY_WORK_HITS_KEY as hk,
   DAILY_WORK_FAVORITE_CACHE_KEY as fk} from "../src/lib/predictionRetention.ts";
@@ -25,18 +25,18 @@ test("01:59:59 keeps previous operational day; 02:00 advances",()=>{
 for(const [at,expected] of [["2027-01-01T01:59:59+09:00","2026-12-31"],["2027-01-01T02:00:00+09:00","2027-01-01"],
   ["2028-03-01T01:59:59+09:00","2028-02-29"],["2028-03-01T02:00:00+09:00","2028-03-01"]])
   test(`calendar boundary ${at}`,()=>assert.equal(getJstOperationalDate(new Date(at)),expected));
-test("preview is read-only; expiry does not need daily receipts; default remains OFF",async()=>{
+test("preview is read-only; legacy candidates protected; no expiry eligibility",async()=>{
   const c=memory({[key(1)]:slot(1)},{[key(1)]:row(1)}),original=c.snapshot();
-  const p=await previewPredictionRetention(c.store,after);assert.equal(p.selected.length,1);
+  const p=await previewPredictionRetention(c.store,after);assert.equal(p.selected.length,0);
+  assert.equal(p.legacyCandidates,1);assert.equal(p.held,1);assert.equal(p.beforeBytes,p.afterBytes);
   assert.equal(c.snapshot(),original);assert.equal(c.writes(),0);assert(!predictionRetentionEnabled(c.store));
 });
-test("paired, slot-only and result-only expire without fabricated records or backup",async()=>{
-  const c=memory({[key(1)]:slot(1),[key(2)]:slot(2)},{[key(1)]:row(1),[key(3)]:row(3)});
-  assert.equal((await previewPredictionRetention(c.store,before)).selected.length,0);
+test("paired, slot-only and result-only remain intact across operational boundary",async()=>{
+  const c=memory({[key(1)]:slot(1),[key(2)]:slot(2)},{[key(1)]:row(1),[key(3)]:row(3)}),original=c.snapshot();
+  assert.equal((await previewPredictionRetention(c.store,before)).legacyCandidates,0);
   const p=await previewPredictionRetention(c.store,after);
-  assert.equal(p.pairCount,1);assert.equal(p.slotOnlyCount,1);assert.equal(p.resultOnlyCount,1);
-  assert.equal(await runPredictionRetention(c.store,after),3);assert.equal(c.store.getItem(sk),"{}");assert.equal(c.store.getItem(rk),"{}");
-  assert(p.afterBytes<p.beforeBytes);
+  assert.equal(p.legacyCandidates,3);assert.equal(p.selected.length,0);
+  assert.equal(await runPredictionRetention(c.store,after),0);assert.equal(c.snapshot(),original);assert.equal(c.writes(),0);
 });
 test("current/future dates remain even with no receipt",async()=>{
   const a={...row(1),date:day},b={...row(2),date:"2026-12-10"};
@@ -56,45 +56,38 @@ test("conflicting pair and duplicate aliases remain protected",async()=>{
   assert.equal(await runPredictionRetention(c.store,after),0);assert.equal(c.snapshot(),original);
 });
 for(const state of ["HOLD","SKIP","cancelled","all-refund"])
-  test(`old preserved content ${state} follows approved expiry, not performance classification`,async()=>{
+  test(`old content ${state} remains protected independent of classification`,async()=>{
     const c=memory({[key(1)]:{...slot(1),predictionText:`TEST_ONLY ${state}`}},{[key(1)]:{...row(1),memo:state}});
-    assert.equal(await runPredictionRetention(c.store,after),1);
+    const original=c.snapshot();assert.equal(await runPredictionRetention(c.store,after),0);assert.equal(c.snapshot(),original);
   });
-test("daily metrics, hit display and past favorite lineup expire; future/unknown data and ledgers remain",async()=>{
-  const hit={id:"TEST_ONLY old",date:old,venue:"TEST_ONLY",raceNumber:1},futureHit={...hit,id:"future",date:"2026-12-10"};
-  const past={rider:"TEST_ONLY",venue:"TEST_ONLY",startDate:old,endDate:old};
-  const future={...past,startDate:day,endDate:"2026-12-10"};
-  const ledger="kurari-data-labo-hit-notified-keys",favorite="kurari-data-labo-favorite-riders";
-  const c=memory({}, {}, {[mk]:{[old]:{date:old,profitLoss:-800},[day]:{date:day},unknown:{note:"TEST_ONLY"}},
-    [hk]:[hit,futureHit,{id:"unknown"}],[fk]:{cachedDate:old,items:[past,future,{rider:"unknown"}]},[ledger]:["old-hit"],[favorite]:{TEST_ONLY:["favorite"]},"private-original":"TEST_ONLY"});
-  const originalLedger=c.store.getItem(ledger),originalFavorite=c.store.getItem(favorite);
-  assert.equal(await runPredictionRetention(c.store,after),3);
-  assert.deepEqual(JSON.parse(c.store.getItem(mk)),{[day]:{date:day},unknown:{note:"TEST_ONLY"}});
-  assert.deepEqual(JSON.parse(c.store.getItem(hk)),[futureHit,{id:"unknown"}]);
-  assert.deepEqual(JSON.parse(c.store.getItem(fk)).items,[future,{rider:"unknown"}]);
-  assert.equal(c.store.getItem(ledger),originalLedger);assert.equal(c.store.getItem(favorite),originalFavorite);
-  assert.equal(c.store.getItem("private-original"),'"TEST_ONLY"');
+test("legacy ON: work areas, reference, drafts, boat and settings remain untouched",async()=>{
+  const enabled="kurari-data-labo-prediction-retention-enabled-v1";
+  const c=memory({[key(1)]:slot(1)},{[key(1)]:row(1)},{[mk]:{[old]:{date:old}},[hk]:[{id:"h",date:old,venue:"TEST_ONLY",raceNumber:1}],[fk]:{cachedDate:old,items:[]},"kurari:prediction-reference-archive:v1":[{date:old,raw:"original"}],"kurari-data-labo-unsaved-prediction-draft":{date:old,text:"draft"},"kurari-boat-data-labo-prediction-records":"boat","settings":"sentinel"});
+  c.values.set(enabled,"true");const original=c.snapshot();
+  assert.equal(await runPredictionRetention(c.store,after),0);assert.equal(c.snapshot(),original);assert.equal(c.writes(),0);
+  const expected=new Map(c.values);expected.delete(enabled);
+  assert.equal(pauseLegacyPredictionRetention(c.store),true);assert.deepEqual(c.values,expected);
+  assert.equal(pauseLegacyPredictionRetention(c.store),false);assert.equal(c.writes(),1);
 });
-test("corrupt auxiliary cache is held without blocking valid independent race expiry",async()=>{
-  const c=memory({},{[key(1)]:row(1)});c.values.set(mk,"broken JSON");
-  assert.equal(await runPredictionRetention(c.store,after),1);assert.equal(c.store.getItem(mk),"broken JSON");
+test("legacy journal, partial expiry and corrupt journal are never replayed or cleared",async()=>{
+  for(const journal of [JSON.stringify({version:1,selected:[{key:key(1),date:old,slot:"a".repeat(64),result:"b".repeat(64)}]}),"{bad",JSON.stringify({version:999})]){
+    const c=memory({},{[key(1)]:row(1)});c.values.set(jk,journal);c.values.set("kurari-data-labo-prediction-retention-enabled-v1","true");
+    const original=c.snapshot();await assert.rejects(runPredictionRetention(c.store,after));assert.equal(c.snapshot(),original);
+    assert(predictionRetentionBlocked(c.store));assert.equal(pauseLegacyPredictionRetention(c.store),true);
+    assert.equal(c.store.getItem(jk),journal);assert.equal(c.store.getItem(rk),JSON.stringify({[key(1)]:row(1)}));
+  }
 });
-test("journal write quota failure does not delete anything",async()=>{
-  const c=memory({[key(1)]:slot(1)},{[key(1)]:row(1)}),original=c.snapshot();c.faults.add(1);
-  await assert.rejects(runPredictionRetention(c.store,after));assert.equal(c.snapshot(),original);
+test("flag failure and silent failure never indicate success or change originals",()=>{
+  const flag="kurari-data-labo-prediction-retention-enabled-v1",c=memory({[key(1)]:slot(1)});
+  c.values.set(flag,"true");const original=c.snapshot();c.faults.add(1);
+  assert.throws(()=>pauseLegacyPredictionRetention(c.store));assert.equal(c.snapshot(),original);
+  assert.throws(()=>pauseLegacyPredictionRetention({...c.store,removeItem:()=>{}}));assert.equal(c.snapshot(),original);
 });
-test("middle write failure restores exact strings",async()=>{
-  const c=memory({[key(1)]:slot(1)},{[key(1)]:row(1)}),original=c.snapshot();c.faults.add(3);
-  await assert.rejects(runPredictionRetention(c.store,after));assert.equal(c.snapshot(),original);assert(!predictionRetentionBlocked(c.store));
-});
-test("rollback failure retains existing journal contract; startup finishes exact pending expiry",async()=>{
-  const c=memory({[key(1)]:slot(1)},{[key(1)]:row(1)},{[mk]:{[old]:{date:old}}});c.faults.add(3);c.faults.add(4);
-  await assert.rejects(runPredictionRetention(c.store,after));assert(predictionRetentionBlocked(c.store));
-  assert.equal(await runPredictionRetention({...c.store},after),2);assert.equal(c.store.getItem(sk),"{}");assert.equal(c.store.getItem(rk),"{}");
-  assert.equal(c.store.getItem(mk),"{}");assert.equal(c.store.getItem(jk),null);
-});
-test("unknown journal is never silently discarded",async()=>{
-  const c=memory();c.values.set(jk,JSON.stringify({version:999}));await assert.rejects(runPredictionRetention(c.store,after));assert(predictionRetentionBlocked(c.store));
+test("invalid flag and invalid JSON are not repaired by expiry",async()=>{
+  const c=memory();c.values.set(sk,"{bad");c.values.set("kurari-data-labo-prediction-retention-enabled-v1","unknown");
+  const original=c.snapshot();assert.equal(await runPredictionRetention(c.store,after),0);
+  await assert.rejects(previewPredictionRetention(c.store,after));assert.equal(pauseLegacyPredictionRetention(c.store),false);
+  assert.equal(c.snapshot(),original);assert.equal(c.writes(),0);
 });
 test("session cleanup only removes known old cache; draft, future cache and settings are preserved",()=>{
   const c=memory(),cached=JSON.stringify({fetchedAt:1,data:{weather:"TEST_ONLY"}});

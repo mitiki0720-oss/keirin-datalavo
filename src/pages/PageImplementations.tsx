@@ -44,7 +44,7 @@ import {
 import {
   applyPredictionStorageDelta, canApplyPredictionSnapshot, getJstOperationalDate, nextJstRetentionBoundary,
   predictionRetentionBlocked, predictionRetentionEnabled, PREDICTION_RETENTION_ENABLED, PREDICTION_RETENTION_EVENT, PREDICTION_RETENTION_JOURNAL,
-  runPredictionRetention, pruneExpiredSessionWorkData, isDailyWorkDate, withPredictionWriteLock,
+  pauseLegacyPredictionRetention, isDailyWorkDate, withPredictionWriteLock,
 } from "../lib/predictionRetention";
 import { PredictionRetentionPanel } from "./PredictionRetentionPanel";
 import {
@@ -1206,32 +1206,28 @@ const startPredictionSlotRollover = () => {
     }
     activeDate = nextDate;
   };
-  const retire = () => {
+  // Date rollover refreshes the view, never deletes originals.
+  const pauseLegacy = () => {
     try {
-      if (!navigator.locks?.request || (!predictionRetentionEnabled(window.localStorage) && !predictionRetentionBlocked(window.localStorage))) return;
-      void withPredictionWriteLock(() => predictionRetentionEnabled(window.localStorage) || predictionRetentionBlocked(window.localStorage)
-        ? runPredictionRetention(window.localStorage)
-        : 0)
-        .then(count => {
-          if (!predictionRetentionBlocked(window.localStorage)) pruneExpiredSessionWorkData(window.sessionStorage);
-          if (count) window.dispatchEvent(new Event(PREDICTION_RETENTION_EVENT));
-        })
+      if (!navigator.locks?.request || !predictionRetentionEnabled(window.localStorage)) return;
+      void withPredictionWriteLock(() => pauseLegacyPredictionRetention(window.localStorage))
+        .then(changed => { if(changed) window.dispatchEvent(new Event(PREDICTION_RETENTION_EVENT)); })
         .catch(() => window.dispatchEvent(new Event(PREDICTION_RETENTION_EVENT)));
-    } catch { /* An unavailable storage must not start deletion. */ }
+    } catch { /* Unavailable storage cannot start expiry. */ }
   };
   const schedule = () => {
     if (timer !== undefined) window.clearTimeout(timer);
     const boundary = nextJstRetentionBoundary();
     timer = window.setTimeout(() => {
       refresh(true);
-      retire();
+      pauseLegacy();
       schedule();
     }, Math.max(1, Math.min(2_147_483_647, boundary - Date.now())));
   };
-  const onResume = () => { refresh(true); retire(); schedule(); };
+  const onResume = () => { refresh(true); pauseLegacy(); schedule(); };
   refresh();
   schedule();
-  retire();
+  pauseLegacy();
   window.addEventListener("focus", onResume);
   window.addEventListener("pageshow", onResume);
   document.addEventListener("visibilitychange", () => {
@@ -1239,7 +1235,7 @@ const startPredictionSlotRollover = () => {
   });
   window.addEventListener("storage", (event) => {
     if (!event.key || [PREDICTION_SLOT_STORAGE_KEY, PREDICTION_RESULT_STORAGE_KEY, PREDICTION_RETENTION_JOURNAL].includes(event.key)) refresh(true);
-    if (event.key === PREDICTION_RETENTION_ENABLED) retire();
+    if (event.key === PREDICTION_RETENTION_ENABLED) pauseLegacy();
   });
   window.addEventListener(PREDICTION_RETENTION_EVENT, () => refresh(true));
 };
