@@ -78,6 +78,7 @@ jobs:
           npm run dev -- --mode idb-release-qa --host 127.0.0.1 --port 4175 --strictPort > /tmp/idb-release-qa-vite.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:4175/ >/dev/null && break; sleep 1; done
           node scripts/check-step05-d05b-cutover-rehearsal.mjs
+          node scripts/check-step05-d05b-ab-ui.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

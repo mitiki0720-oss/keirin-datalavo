@@ -45,6 +45,7 @@ try{
  assert.equal(slot.predictionText,raw);assert.equal(slot.saveState,"validated");assert.equal(slot.saveEvidence.independentSeal,false);
  assert.equal(slot.predictionJson.numericComparison.sourceStatus,"MATERIAL_MATCHED");
  assert(Date.parse(slot.idbQaDurableAt)<Date.parse(slot.saveEvidence.deadlineJst));
+ assert(Date.parse(slot.idbQaFinalPairReadbackAt)<Date.parse(slot.saveEvidence.deadlineJst));
  assert.deepEqual(snapshot.results,{});assert.equal(snapshot.references.length,0);
  await page.reload();await draft.waitFor({timeout:120000});await page.waitForFunction(raw=>[...document.querySelectorAll("textarea")].some(e=>e.value===raw),raw,{timeout:30000});
  assert.equal(await draft.inputValue(),raw);

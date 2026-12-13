@@ -18,19 +18,26 @@ try{
   const sk=a.PREDICTION_SLOT_STORAGE_KEY,rk=a.PREDICTION_RESULT_STORAGE_KEY;
   localStorage.setItem(sk,"TEST_ONLY legacy");localStorage.setItem("kurari-boat-data-labo-private","sentinel");
   const legacy=JSON.stringify(Object.entries(localStorage).sort());
-  let out=await a.saveRepositoryPreparedFormal(input(1,0));assert(out.status==="saved"&&out.revision===2,"publish");
-  let s=await a.readRepositorySnapshot();assert(s.slots["race:1"].saveState==="validated"&&s.slots["race:1"].predictionText===raw&&s.results["race:1"].investment===100&&s.slots["race:1"].idbQaDurableAt,"durable");
-  let gates=0;out=await a.saveRepositoryPreparedFormal(input(2,2,()=>++gates<3));assert(out.status==="committed-needs-review"&&out.revision===3,"late stage");
+  let out=await a.saveRepositoryPreparedFormal(input(1,0));assert(out.status==="saved"&&out.revision===3,"publish");
+  let s=await a.readRepositorySnapshot();assert(s.slots["race:1"].saveState==="validated"&&s.slots["race:1"].predictionText===raw&&s.results["race:1"].investment===100&&s.slots["race:1"].idbQaDurableAt&&s.slots["race:1"].idbQaFinalPairReadbackAt,"durable");
+  let gates=0;out=await a.saveRepositoryPreparedFormal(input(2,3,()=>++gates<3));assert(out.status==="committed-needs-review"&&out.revision===4,"late stage");
   s=await a.readRepositorySnapshot();assert(s.slots["race:2"].saveState==="pending"&&s.slots["race:2"].idbQaPendingPair.result.investment===100&&!s.results["race:2"],"pending candidate retained");
   const reader={getItem:k=>k===sk?JSON.stringify(s.slots):k===rk?JSON.stringify(s.results):null};
   assert(!Object.hasOwn(a.visiblePredictionRecords(s.slots,reader),"race:2"),"pending invisible");
-  assert((await a.saveRepositoryPreparedFormal(input(2,3))).status==="blocked","no auto promotion");
-  out=await a.applyRepositoryWorkDelta(3,store=>{const map=JSON.parse(store.getItem(rk));map["race:1"].investment=200;store.setItem(rk,JSON.stringify(map));return true;},()=>true);
-  assert(out.status==="saved"&&out.revision===4,"delta");
-  out=await a.clearRepositorySlot(4,target(1),true);assert(out.status==="saved"&&out.revision===5,"clear");
+  assert((await a.saveRepositoryPreparedFormal(input(2,4))).status==="blocked","no auto promotion");
+  out=await a.applyRepositoryWorkDelta(4,store=>{const map=JSON.parse(store.getItem(rk));map["race:1"].investment=200;store.setItem(rk,JSON.stringify(map));return true;},()=>true);
+  assert(out.status==="saved"&&out.revision===5,"delta");
+  out=await a.clearRepositorySlot(5,target(1),true);assert(out.status==="saved"&&out.revision===6,"clear");
   s=await a.readRepositorySnapshot();assert(s.slots["race:1"].predictionText===""&&s.results["race:1"].investment===200&&s.slots["race:2"].saveState==="pending","preserve");
+  // Gate closes after the actual pair transaction/readback. Both rows remain hidden, no promotion on retry.
+  let pairGates=0;out=await a.saveRepositoryPreparedFormal(input(3,6,()=>++pairGates<5));
+  assert(out.status==="committed-needs-review"&&out.reason==="PAIR_AFTER_CUTOFF"&&out.revision===8,"pair crossed cutoff");
+  s=await a.readRepositorySnapshot();const pairSource={getItem:k=>k===sk?JSON.stringify(s.slots):k===rk?JSON.stringify(s.results):null};
+  assert(s.slots["race:3"].predictionText===raw&&s.slots["race:3"].saveState==="pending"&&s.results["race:3"].investment===100,"pair retained");
+  assert(!Object.hasOwn(a.visiblePredictionRecords(s.slots,pairSource),"race:3")&&!Object.hasOwn(a.visiblePredictionResults(s.results,pairSource),"race:3"),"both invisible");
+  assert((await a.saveRepositoryPreparedFormal(input(3,8))).status==="blocked","no pair promotion");
   assert(JSON.stringify(Object.entries(localStorage).sort())===legacy,"legacy unchanged");
   return {revision:s.revision,pendingProtected:true,formalPublished:true,deltaAndClear:true};
  });
- assert.equal(report.revision,5);console.log("STEP05_D03B2_PREPARED_WRITE_PASS",JSON.stringify(report));
+ assert.equal(report.revision,8);console.log("STEP05_D03B2_PREPARED_WRITE_PASS",JSON.stringify(report));
 }finally{await ctx.close();await browser.close();}

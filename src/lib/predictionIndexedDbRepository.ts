@@ -192,7 +192,7 @@ export async function saveRepositoryPreparedFormal(input:{
     if(before.revision!==expectedRevision)return blocked("REVISION_CONFLICT");
     if(!validTarget(target,key)||!gate())return blocked("COMMIT_GUARD_BLOCKED");
     if(Object.entries(before.slots).some(([k,v])=>k===key||identity(v,target)))return blocked("EXISTING_SLOT_PROTECTED");
-    if(before.revision>Number.MAX_SAFE_INTEGER-2)return blocked("REVISION_EXHAUSTED");
+    if(before.revision>Number.MAX_SAFE_INTEGER-3)return blocked("REVISION_EXHAUSTED");
     const a=adapter(before),out=prepare(a);
     if(out.status!=="saved")return blocked("PREPARE_"+out.status);
     const prepared=a.next(),slot=prepared.slots[key];
@@ -212,15 +212,21 @@ export async function saveRepositoryPreparedFormal(input:{
     if(!equal(actual,pending))throw Error("IDB_PENDING_READBACK_MISMATCH");
     const durableAt=new Date().toISOString();
     if(!gate()||Date.parse(durableAt)>=deadlineMs)return {status:"committed-needs-review",revision:actual.revision,reason:"PENDING_AFTER_CUTOFF"};
-    const published:Snapshot={revision:actual.revision+1,slots:{...prepared.slots,[key]:{...slot,idbQaDurableAt:durableAt}},results:prepared.results,references:prepared.references};
-    // Publication is not a new pre-race observation. The identical original and
-    // candidate pair were already durable before cutoff. If the gate closes
-    // before publication starts, keep pending; do not auto-promote on retry.
-    // Do not grant new formal admission after cutoff. If publication itself fails,
-    // the original and candidate result remain in pending storage. The recorded
-    // local durableAt is proof of readback of the immutable pair, not of final
-    // transaction completion or independent sealing.
-    await commit(db,actual,published,gate);
+    // The actual pair is committed while still hidden by the pending slot.
+    // Preserve the prior result verbatim in the pending record for recovery.
+    const paired:Snapshot={revision:actual.revision+1,slots:{...pending.slots,[key]:{...(pending.slots[key] as Dict),
+      idbQaDurableAt:durableAt,idbQaPreviousResult:{present:Object.hasOwn(before.results,key),value:before.results[key]??null}}},
+      results:prepared.results,references:prepared.references};
+    await commit(db,actual,paired,gate);
+    const pairReadback=await read(db);
+    if(!equal(pairReadback,paired))throw Error("IDB_PAIR_READBACK_MISMATCH");
+    const pairConfirmedAt=new Date().toISOString();
+    if(!gate()||Date.parse(pairConfirmedAt)>=deadlineMs)return {status:"committed-needs-review",revision:paired.revision,reason:"PAIR_AFTER_CUTOFF"};
+    // Only publish the already committed and verified pair. This last write
+    // changes visibility and records the actual pre-cutoff pair readback clock;
+    // it never changes the original raw, ticket plan or result candidate.
+    const published:Snapshot={revision:paired.revision+1,slots:{...prepared.slots,[key]:{...slot,idbQaDurableAt:durableAt,idbQaFinalPairReadbackAt:pairConfirmedAt}},results:prepared.results,references:prepared.references};
+    await commit(db,pairReadback,published,gate);
     if(!equal(await read(db),published))throw Error("IDB_PUBLICATION_READBACK_MISMATCH");
     return {status:"saved",revision:published.revision};
   },databaseName,databaseName===PRODUCTION_CANDIDATE_DB);
