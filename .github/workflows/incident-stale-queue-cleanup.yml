@@ -1,0 +1,63 @@
+name: STEP11-12D-04C-03 incident queue cleanup
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/incident-stale-queue-cleanup.yml']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Inspect only; false permits ordinary cancellation of the two incident runs
+        type: boolean
+        default: true
+        required: true
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: step11-12d04c03-incident-cleanup
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    if: github.repository == 'mitiki0720-oss/keirin-datalavo' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Inspect and cancel only the two incident run IDs
+        uses: actions/github-script@v7
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        with:
+          script: |
+            const fs=require('node:fs');
+            const path=require('node:path');
+            const {pathToFileURL}=require('node:url');
+            const {inspectIncidentQueue}=await import(pathToFileURL(path.resolve('scripts/lib/stale-queue-cleanup.mjs')).href);
+            fs.mkdirSync('.tmp',{recursive:true});
+            const report={schema:'incident-queue-cleanup-v1',controllerRunId:context.runId,observedAt:new Date().toISOString(),records:[]};
+            const persist=()=>fs.writeFileSync('.tmp/incident-queue-cleanup.json',JSON.stringify(report,null,2)+'\n');
+            persist();
+            await inspectIncidentQueue({
+              repo:context.repo.owner+'/'+context.repo.repo,
+              dryRun:process.env.DRY_RUN==='true',
+              getRun:async id=>(await github.rest.actions.getWorkflowRun({...context.repo,run_id:id})).data,
+              getJobs:async id=>(await github.rest.actions.listJobsForWorkflowRun({...context.repo,run_id:id,filter:'all',per_page:100})).data,
+              cancelRun:async id=>(await github.rest.actions.cancelWorkflowRun({...context.repo,run_id:id})).status,
+              onRecord:r=>{report.records.push(r);persist();}
+            });
+            console.log(JSON.stringify(report,null,2));
+            await core.summary.addHeading('Incident queue cleanup evidence').addRaw(JSON.stringify(report,null,2)).write();
+            const final=new Map(report.records.map(r=>[r.id,r.outcome]));
+            if(final.size!==2||[...final.values()].some(x=>!['ALREADY_TERMINAL','CANCELLED_READBACK','DRY_RUN_ELIGIBLE'].includes(x))) core.setFailed('Incident cleanup not fully verified');
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: incident-queue-cleanup
+          path: .tmp/incident-queue-cleanup.json
+          if-no-files-found: error
+          retention-days: 14

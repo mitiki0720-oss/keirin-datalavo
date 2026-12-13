@@ -55,3 +55,20 @@ test("real saved snapshots stay byte-equivalent during next-day recovery replay"
  assert.equal(p.dispatch,true);assert.notEqual(p.targetDate,feed.date);
  assert.equal(JSON.stringify([feed,entries,results]),before);
 });
+
+test("observed long-lived queued runs are explicitly HOLD, not ignored",()=>{
+ const f=fixture();
+ f.runs.push({id:45414870392,status:"queued",created_at:"2026-11-24T14:30:34Z",updated_at:"2026-11-24T14:30:34Z"},{id:34748581842,status:"queued",created_at:"2026-09-13T08:50:47Z",updated_at:"2026-09-13T08:50:47Z"});
+ const p=planSchedulerRecovery(f);assert.equal(p.reason,"STALE_QUEUED_RUN_HOLD");assert.equal(p.dispatch,false);assert.deepEqual(p.staleQueued.map(x=>x.id),[45414870392,34748581842]);
+ f.runs.push({id:123,status:"in_progress",created_at:"2026-12-13T02:41:00Z"});
+ const q=planSchedulerRecovery(f);assert.equal(q.reason,"UPDATER_ALREADY_ACTIVE");assert.equal(q.activeRunId,123);assert.equal(q.staleQueued.length,2);
+});
+test("24-hour threshold uses last update; missing or recent timestamp never clears a queue",()=>{
+ for(const [updated_at,reason] of [["2026-12-12T02:43:00Z","STALE_QUEUED_RUN_HOLD"],["2026-12-12T02:43:01Z","UPDATER_ALREADY_ACTIVE"],[undefined,"UPDATER_ALREADY_ACTIVE"]]){
+  const f=fixture();f.runs.push({id:77,status:"queued",created_at:"2026-12-10T00:00:00Z",updated_at});const p=planSchedulerRecovery(f);assert.equal(p.reason,reason);assert.equal(p.dispatch,false);
+ }
+});
+test("ancient non-queued active statuses still block and completed cleanup does not bypass freshness",()=>{
+ for(const status of ["in_progress","pending","requested","waiting"]){const f=fixture();f.runs.push({id:77,status,created_at:"2026-09-13T08:50:47Z",updated_at:"2026-09-13T08:50:47Z"});assert.equal(planSchedulerRecovery(f).reason,"UPDATER_ALREADY_ACTIVE");}
+ const f=fixture();f.runs.push({id:77,status:"completed",conclusion:"cancelled",created_at:"2026-09-13T08:50:47Z",updated_at:"2026-12-13T02:41:00Z"});f.feed.generatedAt="2026/12/13 2:35:00";assert.equal(planSchedulerRecovery(f).reason,"SNAPSHOTS_FRESH");
+});
