@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
-import { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup, createLineupCorroboration, sameLineupRiderIdentity, lineupRosterMatches, lineupRosterSnapshot, kdreamsRaceIdMatches } from "../src/lib/verifiedKdreamsLineup.mjs";
+import { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup, officialLineupReferenceRaw, officialLineupComparison, officialPreferredVerifiedLineup, createOfficialLineupReference, createLineupCorroboration, sameLineupRiderIdentity, lineupRosterMatches, lineupRosterSnapshot, kdreamsRaceIdMatches } from "../src/lib/verifiedKdreamsLineup.mjs";
 import { todayUpdateTestApi } from "./update-today-races.mjs";
 import { needsLineupEntryRefresh, buildTodayUpdatePlan } from "./lib/today-update-plan.mjs";
 const date = "2026-12-12", venueCode = "38", fetchedAt = "2026-12-11T15:08:07.405Z";
@@ -144,7 +144,7 @@ const browser = loadActualFunctions("../src/pages/RacesPage.tsx", [
 const prediction = loadActualFunctions("../src/pages/PageImplementations.tsx", [
   "isPredictionGirlsRace", "getPredictionLineupCandidates", "parsePredictionLineupRaw", "hasPredictionLineupEvidence",
   "resolvePredictionLineup", "buildPredictionVerifiedLineupRaw", "buildPredictionLineupOrderRaw", "buildPredictionLineupGroups",
-], { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup, lineupRosterMatches }, ["buildPredictionVerifiedLineupRaw", "buildPredictionLineupOrderRaw", "buildPredictionLineupGroups"]);
+], { verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup, lineupRosterMatches, officialLineupReferenceRaw, officialPreferredVerifiedLineup }, ["buildPredictionVerifiedLineupRaw", "buildPredictionLineupOrderRaw", "buildPredictionLineupGroups"]);
 test("browser official overlay uses actual rider identity and shares the prediction gate", () => {
   const r = withObservationV2(makeRace());
   r.riders[0].comment = "original rider only";
@@ -440,4 +440,53 @@ test("unacquired lineup with blank inner scope is eligible for retry only with f
     mutate(x);
     assert.equal(needsLineupEntryRefresh(x), false, String(mutate));
   }
+});
+
+test("official reference alone keeps HOLD, preserves source order and cannot promote original missing evidence",()=>{
+  const {r,official,context}=crossSourceFixture();
+  const x=todayUpdateTestApi.applyOfficialEntryToRace({...r,kdreamsLineupRaw:"",lineupObservation:null},official,"fixture",context);
+  assert.equal(officialLineupReferenceRaw(x),"37 14 526");
+  assert.equal(officialLineupComparison(x),"SUPPLEMENT_UNAVAILABLE");
+  assert.equal(officialPreferredVerifiedLineup(x),"");
+  assert.equal(prediction.buildPredictionVerifiedLineupRaw(x),"");
+  assert.equal(prediction.buildPredictionLineupOrderRaw(x),"3 7 1 4 5 2 6");
+});
+test("official priority preserves both originals and detects true grouping conflict even with complete supplemental IDs",()=>{
+  const {official,context}=crossSourceFixture();
+  const r=withObservationV2(makeRace());
+  const original=structuredClone(r);
+  const matched=todayUpdateTestApi.applyOfficialEntryToRace(r,official,"fixture",context);
+  assert.equal(officialLineupComparison(matched),"MATCH");
+  assert.equal(officialPreferredVerifiedLineup(matched),"37 14 526");
+  assert.equal(prediction.buildPredictionVerifiedLineupRaw(matched),"37 14 526");
+  const different=structuredClone(official);
+  different.officialLineup.positions[2].position=3;
+  const held=todayUpdateTestApi.applyOfficialEntryToRace(r,different,"fixture",context);
+  assert.equal(officialLineupComparison(held),"DIFFERENT");
+  assert.equal(officialLineupReferenceRaw(held),"3714 526");
+  assert.equal(held.kdreamsLineupRaw,"14 526 37");
+  assert.equal(prediction.buildPredictionVerifiedLineupRaw(held),"");
+  assert.equal(verifiedKdreamsGroupedLineup(held),"");
+  assert.deepEqual(r,original);
+});
+test("official reference rejects late, previous-day, mismatched identity and malformed positions",()=>{
+  const {r,official,context}=crossSourceFixture();
+  const full={...r,riders:official.entries};
+  for(const change of [
+    (o,c)=>{c.checkedAt="2026-12-12T13:00:00Z"},
+    (o,c)=>{o.officialLineup.evidence.date="2026-12-11"},
+    (o,c)=>{o.entries[0].registrationNo="999999"},
+    (o,c)=>{o.officialLineup.positions[0].position=o.officialLineup.positions[1].position},
+    (o,c)=>{delete o.officialLineup.evidence},
+    (o,c)=>{o.raceEnded=true},
+  ]) { const o=structuredClone(official),c={...context};change(o,c);assert.equal(createOfficialLineupReference(full,o,c),null); }
+  const valid=createOfficialLineupReference(full,official,context);
+  assert.ok(valid);
+  assert.equal(officialLineupReferenceRaw({...full,officialLineupReference:valid},{date:"2026-12-13"}),"");
+});
+test("official reference is not retroactively generated from result-era input",()=>{
+  const {r,official,context}=crossSourceFixture();
+  const late=todayUpdateTestApi.applyOfficialEntryToRace(r,official,"fixture",{...context,checkedAt:"2026-12-12T14:00:00Z"});
+  assert.equal(late.officialLineupReference,null);
+  assert.equal(prediction.buildPredictionVerifiedLineupRaw(late),"");
 });
