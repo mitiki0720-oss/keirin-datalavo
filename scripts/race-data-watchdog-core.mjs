@@ -1,4 +1,4 @@
-import { lineupRosterMatches, verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup } from "../src/lib/verifiedKdreamsLineup.mjs";
+import { lineupRosterMatches, verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup, officialLineupReferenceRaw, officialLineupComparison } from "../src/lib/verifiedKdreamsLineup.mjs";
 const minute = 60000;
 const offset = 9 * 60 * minute;
 const jstDate = ms => new Date(ms + offset).toISOString().slice(0, 10);
@@ -80,6 +80,10 @@ function rowsFor(feed, entries) {
     const status=girls?"GIRLS_EXCLUDED":operations.includes(q.raceOperationStatus)?"EXCLUDED_OPERATION":
       verifiedKdreamsGroupedLineup(q,context)?"VERIFIED_KDREAMS":verifiedCorroboratedLineup(q,context)?"VERIFIED_CROSS_SOURCE":
       q.kdreamsLineupRaw?"HOLD_EVIDENCE":"HOLD_NOT_ACQUIRED";
+    const officialReference = officialLineupReferenceRaw(q,context);
+    const sourceComparison = officialLineupComparison(q,context);
+    if (!girls && !operations.includes(q.raceOperationStatus) && sourceComparison==="DIFFERENT")
+      issues.push(["WARNING","LINEUP_SOURCE_DISAGREEMENT",key]);
     const identity = Boolean(o && lineupRosterMatches(riders,o.entries));
     if (!o) issues.push(["CRITICAL","OFFICIAL_RACE_MISSING",key]);
     else if (!identity) issues.push(["CRITICAL","ROSTER_MISMATCH",key]);
@@ -87,7 +91,7 @@ function rowsFor(feed, entries) {
     const feedStart=timeAt(feed.date,q.time);
     if (Number.isFinite(start)&&Number.isFinite(feedStart)&&start!==feedStart) issues.push(["WARNING","START_TIME_MISMATCH",key]);
     if (!Number.isFinite(start) && isHold(status)) issues.push(["WARNING","START_TIME_UNKNOWN",key]);
-    out.set(key,{key,venue:v.venue,session:v.session,raceNo:q.raceNo,status,identity,riderCount:riders.length,
+    out.set(key,{key,venue:v.venue,session:v.session,raceNo:q.raceNo,status,officialReference:officialReference||null,sourceComparison,identity,riderCount:riders.length,
       officialRiderCount:o?.entries?.length??null,start:Number.isFinite(start)?start:null,
       operation:o?.operationStatus??null,ended:o?.raceEnded===true||q.resultStatus==="confirmed"||q.raceOperationStatus==="finished"});
   }
@@ -156,7 +160,7 @@ export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntri
   // Publication window is an informational subset of HOLD, never PASS or excluded.
   const publicationAt=timeAt(date,"15:00");
   for (const row of rows) {
-    row.awaitingMidnightPublication=row.session==="midnight" && row.status==="HOLD_NOT_ACQUIRED" && row.identity && row.operation==="scheduled" && !row.ended && row.start!==null && row.start>publicationAt && ms<publicationAt && row.start-ms>120*minute;
+    row.awaitingMidnightPublication=row.session==="midnight" && row.status==="HOLD_NOT_ACQUIRED" && !row.officialReference && row.identity && row.operation==="scheduled" && !row.ended && row.start!==null && row.start>publicationAt && ms<publicationAt && row.start-ms>120*minute;
   }
   const transitions=[];
   for (const row of rows) {
