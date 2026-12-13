@@ -1,3 +1,4 @@
+import {queueIssues} from "./lib/queue-observation.mjs";
 import { lineupRosterMatches, verifiedKdreamsGroupedLineup, verifiedCorroboratedLineup, officialLineupReferenceRaw, officialLineupComparison } from "../src/lib/verifiedKdreamsLineup.mjs";
 const minute = 60000;
 const offset = 9 * 60 * minute;
@@ -100,7 +101,7 @@ function rowsFor(feed, entries) {
     entries.totalEntryCount!==undefined && entries.totalEntryCount!==[...official.values()].reduce((n,x)=>n+(x.q.entries?.length??0),0))) issues.push(["CRITICAL","OFFICIAL_TOTAL_MISMATCH"]);
   return {rows:out,issues,officialCount:official.size};
 }
-export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntries,updaterYaml,runs,workflowState,publicReadback=null}) {
+export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntries,updaterYaml,runs,workflowState,publicReadback=null,queueObservation=undefined}) {
   const ms=now.getTime(), date=jstDate(ms);
   const slots=updaterSlots(updaterYaml,date), due=slots.filter(t=>t+15*minute<=ms).at(-1);
   const first=slots[0], active=ms>=first+15*minute;
@@ -110,6 +111,7 @@ export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntri
   // Previous-day files remain historical originals; never assign their R keys to today.
   const audit=currentScope?rowsFor(feed,entries):{rows:new Map(),issues:[],officialCount:0};
   const issues=audit.issues.slice();
+  if(queueObservation!==undefined)issues.push(...queueIssues(queueObservation));
   const add=(severity,code,key=null,detail=null)=>issues.push([severity,code,key,detail]);
   if (scopeState==="WAITING_INITIAL") add("WARNING","AWAITING_INITIAL_UPDATE");
   if (scopeState==="DATE_MISMATCH" && feed?.date!==date) add("CRITICAL","FEED_DATE_MISMATCH",null,feed?.date??null);
@@ -185,6 +187,6 @@ export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntri
   if (publicReadback && publicReadback.status!=="MATCH") add("WARNING","PUBLIC_READBACK_"+publicReadback.status);
   return {schema:"race-watchdog-v1",observedAt:now.toISOString(),date,feedDate:feed?.date??null,entriesDate:entries?.date??null,scopeState,generatedAt:feed?.generatedAt??null,entryFetchedAt:entries?.source?.fetchCompletedAt??null,
     state:issues.some(x=>x[0]==="CRITICAL")?"CRITICAL":issues.length?"WARNING":"NORMAL",
-    scheduleObservation,officialCount:audit.officialCount,counts:{races:rows.length,riders:rows.reduce((n,r)=>n+r.riderCount,0),matchedRiders:rows.filter(r=>r.identity).reduce((n,r)=>n+r.riderCount,0),pass:rows.filter(r=>isPass(r.status)).length,hold:rows.filter(r=>isHold(r.status)).length,excluded:rows.filter(r=>!isHold(r.status)&&!isPass(r.status)).length},
+    scheduleObservation,...(queueObservation===undefined?{}:{queueObservation}),officialCount:audit.officialCount,counts:{races:rows.length,riders:rows.reduce((n,r)=>n+r.riderCount,0),matchedRiders:rows.filter(r=>r.identity).reduce((n,r)=>n+r.riderCount,0),pass:rows.filter(r=>isPass(r.status)).length,hold:rows.filter(r=>isHold(r.status)).length,excluded:rows.filter(r=>!isHold(r.status)&&!isPass(r.status)).length},
     awaitingMidnightPublication:rows.filter(r=>r.awaitingMidnightPublication).length,byVenue,rows,transitions,baselineCompared:Boolean(previousAudit),publicReadback,issues};
 }

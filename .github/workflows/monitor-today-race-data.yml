@@ -37,8 +37,17 @@ jobs:
             const {data: workflow} = await github.rest.actions.getWorkflow({...context.repo, workflow_id});
             const created = '>=' + new Date(Date.now() - 26 * 3600000).toISOString();
             const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {...context.repo, workflow_id, branch:'main', created, per_page:100});
+            const {pathToFileURL}=require('node:url');
+            const path=require('node:path');
+            const {observeQueue,completeList}=await import(pathToFileURL(path.resolve('scripts/lib/queue-observation.mjs')).href);
+            const queue=await observeQueue({
+              getQueued:()=>completeList(async page=>(await github.rest.actions.listWorkflowRuns({...context.repo,workflow_id,branch:'main',status:'queued',per_page:100,page})).data),
+              getRun:async id=>(await github.rest.actions.getWorkflowRun({...context.repo,run_id:id})).data,
+              getJobs:async id=>(await github.rest.actions.listJobsForWorkflowRun({...context.repo,run_id:id,filter:'all',per_page:100})).data
+            });
+            const {knownActive,...queueObservation}=queue;
             fs.mkdirSync('.tmp',{recursive:true});
-            fs.writeFileSync('.tmp/race-watchdog-runs.json', JSON.stringify({state:workflow.state,runs:runs.map(r=>({id:r.id,event:r.event,status:r.status,conclusion:r.conclusion,created_at:r.created_at,run_started_at:r.run_started_at,updated_at:r.updated_at,display_title:r.display_title,run_attempt:r.run_attempt}))}));
+            fs.writeFileSync('.tmp/race-watchdog-runs.json', JSON.stringify({state:workflow.state,queueObservation,runs:runs.map(r=>({id:r.id,event:r.event,status:r.status,conclusion:r.conclusion,created_at:r.created_at,run_started_at:r.run_started_at,updated_at:r.updated_at,display_title:r.display_title,run_attempt:r.run_attempt}))}));
       - name: Audit current data, previous evidence and public readback
         run: node scripts/check-race-data-watchdog.mjs
       - uses: actions/upload-artifact@v4

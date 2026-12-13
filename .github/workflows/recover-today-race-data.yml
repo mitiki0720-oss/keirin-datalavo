@@ -13,6 +13,11 @@ on:
         type: boolean
         default: true
         required: true
+      expected_date:
+        description: "Required for a live manual/external request: current JST YYYY-MM-DD"
+        type: string
+        default: ""
+        required: false
 permissions:
   contents: read
   actions: write
@@ -36,12 +41,14 @@ jobs:
         uses: actions/github-script@v7
         env:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          EXPECTED_DATE: ${{ inputs.expected_date }}
         with:
           script: |
             const fs = require('node:fs');
             const path = require('node:path');
             const {pathToFileURL} = require('node:url');
             const {planSchedulerRecovery} = await import(pathToFileURL(path.resolve('scripts/lib/scheduler-recovery.mjs')).href);
+            const {observeQueue,completeList,ACTIVE_STATES,manualDateAllowed}=await import(pathToFileURL(path.resolve('scripts/lib/queue-observation.mjs')).href);
             const workflow_id = 'update-today-race-data.yml';
             const read = name => JSON.parse(fs.readFileSync('public/data/races/'+name+'.generated.json','utf8').replace(/^\uFEFF/,''));
             fs.mkdirSync('.tmp',{recursive:true});
@@ -53,21 +60,27 @@ jobs:
               const history = async () => github.paginate(github.rest.actions.listWorkflowRuns,{
                 ...context.repo,workflow_id,branch:'main',created:'>='+new Date(Date.now()-26*3600000).toISOString(),per_page:100
               });
-              const active = async () => (await Promise.all(['queued','in_progress','pending','requested','waiting'].map(status =>
-                github.paginate(github.rest.actions.listWorkflowRuns,{
-                  ...context.repo,workflow_id,branch:'main',status,per_page:100
-                })
-              ))).flat();
+              const list=async status=>completeList(async page=>(await github.rest.actions.listWorkflowRuns({...context.repo,workflow_id,branch:'main',status,per_page:100,page})).data);
+              const dryRun=process.env.DRY_RUN==='true';
+              const dateAllowed=()=>manualDateAllowed(context.eventName,dryRun,process.env.EXPECTED_DATE,new Date());
               const snapshots={feed:read('today'),entries:read('keirin-jp-entries'),results:read('keirin-jp-results')};
               const inspect = async () => {
-                const [runs,running] = await Promise.all([history(),active()]);
-                const all = new Map([...runs,...running].map(r=>[r.id,r]));
+                if(!dateAllowed())return {dispatch:false,reason:'MANUAL_TARGET_DATE_HOLD'};
+                const [runs,lists] = await Promise.all([history(),Promise.all(ACTIVE_STATES.map(list))]);
+                const running=lists.flat();
+                const q=await observeQueue({getQueued:async()=>lists[0],
+                  getRun:async id=>(await github.rest.actions.getWorkflowRun({...context.repo,run_id:id})).data,
+                  getJobs:async id=>(await github.rest.actions.listJobsForWorkflowRun({...context.repo,run_id:id,filter:'all',per_page:100})).data});
+                const {knownActive,...queueObservation}=q;record.queueObservation=queueObservation;
+                if(!q.complete)return {dispatch:false,reason:'QUEUE_INSPECTION_UNAVAILABLE'};
+                const all = new Map([...runs,...running,...knownActive].map(r=>[r.id,r]));
                 return planSchedulerRecovery({now:new Date(),...snapshots,runs:[...all.values()],workflowState:workflow.state,historyComplete:true,
                   updaterYaml:fs.readFileSync('.github/workflows/update-today-race-data.yml','utf8')});
               };
               record.plan=await inspect(); persist();
               if(record.plan.dispatch && process.env.DRY_RUN !== 'true') {
                 record.plan=await inspect(); persist();
+                if(record.plan.dispatch&&!dateAllowed())record.plan={...record.plan,dispatch:false,reason:"MANUAL_TARGET_DATE_HOLD"};
                 if(record.plan.dispatch) {
                   // Record request before calling API. Acceptance is NOT successful update.
                   record.dispatchOutcome='REQUESTING'; persist();
@@ -84,7 +97,7 @@ jobs:
               persist();
               await core.summary.addHeading('Bounded updater recovery').addRaw(JSON.stringify(record,null,2)).write();
               console.log(JSON.stringify(record,null,2));
-              if(['RUN_HISTORY_UNAVAILABLE_OR_INVALID','EMPTY_RUN_HISTORY_UNVERIFIED','UPDATER_NOT_ACTIVE','CRON_CONTRACT_UNAVAILABLE','FUTURE_SNAPSHOT_HOLD','FUTURE_TIMESTAMP_HOLD','STALE_QUEUED_RUN_HOLD'].includes(record.plan.reason)) core.setFailed(record.plan.reason);
+              if(['RUN_HISTORY_UNAVAILABLE_OR_INVALID','EMPTY_RUN_HISTORY_UNVERIFIED','UPDATER_NOT_ACTIVE','CRON_CONTRACT_UNAVAILABLE','FUTURE_SNAPSHOT_HOLD','FUTURE_TIMESTAMP_HOLD','STALE_QUEUED_RUN_HOLD','QUEUE_INSPECTION_UNAVAILABLE','MANUAL_TARGET_DATE_HOLD'].includes(record.plan.reason)) core.setFailed(record.plan.reason);
             } catch(error) {
               if(record.dispatchOutcome==='REQUESTING') record.dispatchOutcome='UNKNOWN_REQUEST_OUTCOME';
               record.error=String(error.message??error); persist(); core.setFailed(record.error);
