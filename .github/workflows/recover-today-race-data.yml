@@ -53,14 +53,16 @@ jobs:
               const history = async () => github.paginate(github.rest.actions.listWorkflowRuns,{
                 ...context.repo,workflow_id,branch:'main',created:'>='+new Date(Date.now()-26*3600000).toISOString(),per_page:100
               });
-              const active = async () => github.paginate(github.rest.actions.listWorkflowRuns,{
-                ...context.repo,workflow_id,branch:'main',status:'in_progress',per_page:100
-              });
+              const active = async () => (await Promise.all(['queued','in_progress','pending','requested','waiting'].map(status =>
+                github.paginate(github.rest.actions.listWorkflowRuns,{
+                  ...context.repo,workflow_id,branch:'main',status,per_page:100
+                })
+              ))).flat();
               const snapshots={feed:read('today'),entries:read('keirin-jp-entries'),results:read('keirin-jp-results')};
               const inspect = async () => {
                 const [runs,running] = await Promise.all([history(),active()]);
                 const all = new Map([...runs,...running].map(r=>[r.id,r]));
-                return planSchedulerRecovery({now:new Date(),...snapshots,runs:[...all.values()],workflowState:workflow.state,
+                return planSchedulerRecovery({now:new Date(),...snapshots,runs:[...all.values()],workflowState:workflow.state,historyComplete:true,
                   updaterYaml:fs.readFileSync('.github/workflows/update-today-race-data.yml','utf8')});
               };
               record.plan=await inspect(); persist();
@@ -82,7 +84,7 @@ jobs:
               persist();
               await core.summary.addHeading('Bounded updater recovery').addRaw(JSON.stringify(record,null,2)).write();
               console.log(JSON.stringify(record,null,2));
-              if(['RUN_HISTORY_UNAVAILABLE_OR_INVALID','EMPTY_RUN_HISTORY','UPDATER_NOT_ACTIVE','CRON_CONTRACT_UNAVAILABLE','FUTURE_SNAPSHOT_HOLD','FUTURE_TIMESTAMP_HOLD'].includes(record.plan.reason)) core.setFailed(record.plan.reason);
+              if(['RUN_HISTORY_UNAVAILABLE_OR_INVALID','EMPTY_RUN_HISTORY_UNVERIFIED','UPDATER_NOT_ACTIVE','CRON_CONTRACT_UNAVAILABLE','FUTURE_SNAPSHOT_HOLD','FUTURE_TIMESTAMP_HOLD'].includes(record.plan.reason)) core.setFailed(record.plan.reason);
             } catch(error) {
               if(record.dispatchOutcome==='REQUESTING') record.dispatchOutcome='UNKNOWN_REQUEST_OUTCOME';
               record.error=String(error.message??error); persist(); core.setFailed(record.error);
