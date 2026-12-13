@@ -1,3 +1,4 @@
+import { predictionStorageErrorCode, reportPredictionStorageIssue, type PredictionStorageReporter } from "./predictionStorageDiagnostics";
 import { isKeirinPredictionHeld } from "./keirinPredictionCanonicalFormat";
 import { getJstOperationalDate, predictionRetentionBlocked, PREDICTION_SLOT_STORAGE_KEY, PREDICTION_RESULT_STORAGE_KEY } from "./predictionRetention";
 export { PREDICTION_SLOT_STORAGE_KEY, PREDICTION_RESULT_STORAGE_KEY };
@@ -141,48 +142,59 @@ export function writePredictionSlotAndResult<S extends SaveSlot, R extends RaceI
   key: string,
   slot: S,
   updateResult: (current: R | undefined) => R | undefined,
+  report?: PredictionStorageReporter,
 ): PredictionWriteOutcome {
+  let stage = "formal-read";
+  const fail = (outcome: PredictionWriteOutcome, code: string) => { reportPredictionStorageIssue(report,code,stage); return outcome; };
   try {
-    if (predictionRetentionBlocked(storage)) return "blocked";
+    if (predictionRetentionBlocked(storage)) return fail("blocked","RETENTION_PENDING");
     const slotsRaw = storage.getItem(PREDICTION_SLOT_STORAGE_KEY);
     const resultsRaw = storage.getItem(PREDICTION_RESULT_STORAGE_KEY);
     const slots = readMap<S>(slotsRaw);
     const results = readMap<R>(resultsRaw);
     const guards = readPredictionSaveGuards(storage);
-    if (guards.isBlocked(key, slot)) return "blocked";
+    if (guards.isBlocked(key, slot)) return fail("blocked","PENDING_SLOT");
 
     const oldSlot = slots[key];
     if ((oldSlot && identity(oldSlot) !== identity(slot))
-      || (results[key] && identity(results[key]) !== identity(slot))) return "unchanged";
+      || (results[key] && identity(results[key]) !== identity(slot))) return fail("unchanged","RACE_KEY_CONFLICT");
     const sameRaceResults = Object.entries(results)
       .filter(([resultKey, result]) => identity(result) === identity(slot) && !guards.isSuperseded(resultKey, result))
       .map(([, result]) => result);
     const resultFacts = (result: R) => JSON.stringify(Object.entries(result)
       .filter(([field]) => field !== "savedAt" && field !== "raceKey").sort(([a], [b]) => a.localeCompare(b)));
     // A copied legacy alias is safe; conflicting records require manual reconciliation.
-    if (new Set(sameRaceResults.map(resultFacts)).size > 1) return "unchanged";
+    if (new Set(sameRaceResults.map(resultFacts)).size > 1) return fail("unchanged","RESULT_ALIAS_CONFLICT");
     const currentResult = results[key] ?? sameRaceResults[0];
     const nextResult = updateResult(currentResult);
     const finalSlots = JSON.stringify({ ...slots, [key]: { ...slot, saveState: "validated" } });
+    stage = "formal-before-write";
+    if (storage.getItem(PREDICTION_SLOT_STORAGE_KEY) !== slotsRaw || storage.getItem(PREDICTION_RESULT_STORAGE_KEY) !== resultsRaw) return fail("blocked","CONCURRENT_CHANGE");
     if (nextResult === results[key]) {
+      stage = "formal-slot-write";
       storage.setItem(PREDICTION_SLOT_STORAGE_KEY, finalSlots);
-      return "saved";
+      return storage.getItem(PREDICTION_SLOT_STORAGE_KEY) === finalSlots ? "saved" : fail("blocked","READBACK_MISMATCH");
     }
     const resultValue = JSON.stringify({ ...results, [key]: nextResult });
     // Keep the previous original under the marker until both writes can be finalized.
     const guardedSlots = JSON.stringify({ ...slots, [key]: { ...(oldSlot ?? slot), saveState: "pending" } });
+    stage = "formal-pending-write";
     storage.setItem(PREDICTION_SLOT_STORAGE_KEY, guardedSlots);
+    if (storage.getItem(PREDICTION_SLOT_STORAGE_KEY) !== guardedSlots) return fail("blocked","READBACK_MISMATCH");
     let resultWritten = false;
     const restore = (name: string, raw: string | null) => raw === null ? storage.removeItem(name) : storage.setItem(name, raw);
     try {
-      if (storage.getItem(PREDICTION_RESULT_STORAGE_KEY) !== resultsRaw) return "blocked";
+      stage = "formal-result-write";
+      if (storage.getItem(PREDICTION_RESULT_STORAGE_KEY) !== resultsRaw) return fail("blocked","CONCURRENT_CHANGE");
       storage.setItem(PREDICTION_RESULT_STORAGE_KEY, resultValue);
       resultWritten = true;
       if (storage.getItem(PREDICTION_SLOT_STORAGE_KEY) !== guardedSlots
-        || storage.getItem(PREDICTION_RESULT_STORAGE_KEY) !== resultValue) return "blocked";
+        || storage.getItem(PREDICTION_RESULT_STORAGE_KEY) !== resultValue) return fail("blocked","READBACK_MISMATCH");
+      stage = "formal-final-write";
       storage.setItem(PREDICTION_SLOT_STORAGE_KEY, finalSlots);
-      return "saved";
-    } catch {
+      return storage.getItem(PREDICTION_SLOT_STORAGE_KEY) === finalSlots && storage.getItem(PREDICTION_RESULT_STORAGE_KEY) === resultValue ? "saved" : fail("blocked","READBACK_MISMATCH");
+    } catch (error) {
+      reportPredictionStorageIssue(report,predictionStorageErrorCode(error),stage);
       try {
         if (storage.getItem(PREDICTION_SLOT_STORAGE_KEY) !== guardedSlots) return "blocked";
         if (resultWritten) {
@@ -195,7 +207,7 @@ export function writePredictionSlotAndResult<S extends SaveSlot, R extends RaceI
         return "blocked";
       }
     }
-  } catch {
-    return "unchanged";
+  } catch (error) {
+    return fail("unchanged",predictionStorageErrorCode(error));
   }
 }
