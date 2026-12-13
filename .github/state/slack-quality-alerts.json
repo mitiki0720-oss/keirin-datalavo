@@ -1,6 +1,6 @@
 {
   "schema": "quality-alert-ledger-v1",
-  "lastReportAt": "2026-12-13T01:34:15.191Z",
+  "lastReportAt": "2026-12-13T01:36:08.852Z",
   "incidents": {
     "FEED_STALE:system:global": {
       "id": "FEED_STALE:system:global",
@@ -34,12 +34,12 @@
       ],
       "label": "global",
       "detail": [
-        "94"
+        "96"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T01:30:29.868Z",
       "lastNoticeAt": "2026-12-13T01:36:47.027Z",
-      "lastSeenAt": "2026-12-13T01:36:47.027Z"
+      "lastSeenAt": "2026-12-13T01:38:22.745Z"
     },
     "LINEUP_EVIDENCE:2026-12-13:28|1": {
       "id": "LINEUP_EVIDENCE:2026-12-13:28|1",
@@ -55,7 +55,7 @@
       "status": "active",
       "firstSeenAt": "2026-12-13T01:30:29.868Z",
       "lastNoticeAt": "2026-12-13T01:30:29.868Z",
-      "lastSeenAt": "2026-12-13T01:36:47.027Z"
+      "lastSeenAt": "2026-12-13T01:38:22.745Z"
     },
     "PUBLIC_READBACK:system:feed": {
       "id": "PUBLIC_READBACK:system:feed",
@@ -68,10 +68,11 @@
       ],
       "label": "feed",
       "detail": [],
-      "status": "active",
+      "status": "resolved",
       "firstSeenAt": "2026-12-13T01:36:47.027Z",
-      "lastNoticeAt": "2026-12-13T01:36:47.027Z",
-      "lastSeenAt": "2026-12-13T01:36:47.027Z"
+      "lastNoticeAt": "2026-12-13T01:38:22.745Z",
+      "lastSeenAt": "2026-12-13T01:36:47.027Z",
+      "closedAt": "2026-12-13T01:38:22.745Z"
     },
     "PUBLIC_READBACK:system:entries": {
       "id": "PUBLIC_READBACK:system:entries",
@@ -84,10 +85,11 @@
       ],
       "label": "entries",
       "detail": [],
-      "status": "active",
+      "status": "resolved",
       "firstSeenAt": "2026-12-13T01:36:47.027Z",
-      "lastNoticeAt": "2026-12-13T01:36:47.027Z",
-      "lastSeenAt": "2026-12-13T01:36:47.027Z"
+      "lastNoticeAt": "2026-12-13T01:38:22.745Z",
+      "lastSeenAt": "2026-12-13T01:36:47.027Z",
+      "closedAt": "2026-12-13T01:38:22.745Z"
     }
   },
   "deliveries": {
@@ -199,6 +201,37 @@
         }
       ],
       "completedAt": "2026-12-13T01:36:49.383Z"
+    },
+    "49051963825:1": {
+      "id": "49051963825:1",
+      "status": "reserved",
+      "reservedAt": "2026-12-13T01:38:22.745Z",
+      "events": [
+        {
+          "id": "PUBLIC_READBACK:system:feed",
+          "type": "RECOVERED",
+          "severity": "WARNING",
+          "codes": [
+            "PUBLIC_READBACK_DIFFERENT"
+          ],
+          "label": "feed",
+          "date": null,
+          "scope": "feed",
+          "detail": []
+        },
+        {
+          "id": "PUBLIC_READBACK:system:entries",
+          "type": "RECOVERED",
+          "severity": "WARNING",
+          "codes": [
+            "PUBLIC_READBACK_DIFFERENT"
+          ],
+          "label": "entries",
+          "date": null,
+          "scope": "entries",
+          "detail": []
+        }
+      ]
     }
   }
 }
