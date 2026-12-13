@@ -1,0 +1,96 @@
+name: Recover today race data when stale
+on:
+  schedule:
+    - cron: "43 21-23,0-13 * * *" # 06:43 through 22:43 JST, separate from updater and monitor
+  workflow_run:
+    workflows: ["Monitor today race data quality"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Inspect only (no dispatch)"
+        type: boolean
+        default: true
+        required: true
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: race-data-recovery-controller
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Inspect trusted main and updater run history; dispatch at most once
+        uses: actions/github-script@v7
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const {pathToFileURL} = require('node:url');
+            const {planSchedulerRecovery} = await import(pathToFileURL(path.resolve('scripts/lib/scheduler-recovery.mjs')).href);
+            const workflow_id = 'update-today-race-data.yml';
+            const read = name => JSON.parse(fs.readFileSync('public/data/races/'+name+'.generated.json','utf8').replace(/^\uFEFF/,''));
+            fs.mkdirSync('.tmp',{recursive:true});
+            const output = '.tmp/scheduler-recovery.json';
+            const record = {controllerRunId:context.runId,controllerEvent:context.eventName,observedAt:new Date().toISOString(),dispatchOutcome:'NOT_REQUESTED'};
+            const persist = () => fs.writeFileSync(output,JSON.stringify(record,null,2)+'\n');
+            try {
+              const {data:workflow} = await github.rest.actions.getWorkflow({...context.repo,workflow_id});
+              const history = async () => github.paginate(github.rest.actions.listWorkflowRuns,{
+                ...context.repo,workflow_id,branch:'main',created:'>='+new Date(Date.now()-26*3600000).toISOString(),per_page:100
+              });
+              const active = async () => github.paginate(github.rest.actions.listWorkflowRuns,{
+                ...context.repo,workflow_id,branch:'main',status:'in_progress',per_page:100
+              });
+              const snapshots={feed:read('today'),entries:read('keirin-jp-entries'),results:read('keirin-jp-results')};
+              const inspect = async () => {
+                const [runs,running] = await Promise.all([history(),active()]);
+                const all = new Map([...runs,...running].map(r=>[r.id,r]));
+                return planSchedulerRecovery({now:new Date(),...snapshots,runs:[...all.values()],workflowState:workflow.state,
+                  updaterYaml:fs.readFileSync('.github/workflows/update-today-race-data.yml','utf8')});
+              };
+              record.plan=await inspect(); persist();
+              if(record.plan.dispatch && process.env.DRY_RUN !== 'true') {
+                record.plan=await inspect(); persist();
+                if(record.plan.dispatch) {
+                  // Record request before calling API. Acceptance is NOT successful update.
+                  record.dispatchOutcome='REQUESTING'; persist();
+                  const response = await github.rest.actions.createWorkflowDispatch({
+                    ...context.repo,workflow_id,ref:'main',inputs:{phase:'auto',target_date:record.plan.targetDate,recovery_run_id:String(context.runId)}
+                  });
+                  record.httpStatus=response.status;
+                  record.updaterRunId=response.data?.workflow_run_id??null;
+                  record.dispatchOutcome=[200,201,202,204].includes(response.status)?'ACCEPTED_NOT_VERIFIED':'UNEXPECTED_RESPONSE';
+                  persist();
+                  if(record.dispatchOutcome!=='ACCEPTED_NOT_VERIFIED') throw Error('Unexpected dispatch response');
+                }
+              } else if(record.plan.dispatch) record.dispatchOutcome='DRY_RUN';
+              persist();
+              await core.summary.addHeading('Bounded updater recovery').addRaw(JSON.stringify(record,null,2)).write();
+              console.log(JSON.stringify(record,null,2));
+              if(['RUN_HISTORY_UNAVAILABLE_OR_INVALID','EMPTY_RUN_HISTORY','UPDATER_NOT_ACTIVE','CRON_CONTRACT_UNAVAILABLE','FUTURE_SNAPSHOT_HOLD','FUTURE_TIMESTAMP_HOLD'].includes(record.plan.reason)) core.setFailed(record.plan.reason);
+            } catch(error) {
+              if(record.dispatchOutcome==='REQUESTING') record.dispatchOutcome='UNKNOWN_REQUEST_OUTCOME';
+              record.error=String(error.message??error); persist(); core.setFailed(record.error);
+            }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scheduler-recovery
+          path: .tmp/scheduler-recovery.json
+          retention-days: 14
+          if-no-files-found: error
