@@ -128,8 +128,11 @@ export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntri
     const lastToday=latest && jstDate(Date.parse(latest.created_at))===date ? Date.parse(latest.created_at) : first;
     if (ms-lastToday>=90*minute) add("CRITICAL","SCHEDULE_HEARTBEAT_STOPPED",null,Math.floor((ms-lastToday)/minute));
     const latestSuccess=valid.find(r=>r.status==="completed"&&r.conclusion==="success");
+    scheduleObservation.latestSuccessfulScheduleId=latestSuccess?.id??null;
+    scheduleObservation.latestSuccessfulScheduleCreatedAt=latestSuccess?.created_at??null;
     if (!latestSuccess || Date.parse(latestSuccess.created_at)<due-60*minute) add("WARNING","SCHEDULE_SUCCESS_STALE");
     const latestUpdate=runs.filter(r=>["schedule","workflow_dispatch"].includes(r.event)&&Number.isFinite(Date.parse(r.created_at))&&Date.parse(r.created_at)<=ms).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))[0];
+    scheduleObservation.latestUpdate=latestUpdate?{id:latestUpdate.id,event:latestUpdate.event,status:latestUpdate.status,conclusion:latestUpdate.conclusion,createdAt:latestUpdate.created_at}:null;
     if (latestUpdate?.status==="completed"&&latestUpdate.conclusion!=="success") add("CRITICAL","UPDATE_RUN_FAILED",String(latestUpdate.id),latestUpdate.conclusion);
     if (latestUpdate&&latestUpdate.status!=="completed"&&ms-Date.parse(latestUpdate.created_at)>=20*minute) add("CRITICAL","UPDATE_RUN_STALLED",String(latestUpdate.id),latestUpdate.status);
     if (latest) {
