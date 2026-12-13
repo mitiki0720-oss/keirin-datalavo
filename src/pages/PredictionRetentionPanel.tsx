@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PredictionStorageAuditPanel } from "./PredictionStorageAuditPanel";
 import { predictionRetentionBlocked, predictionRetentionEnabled, previewPredictionRetention,
   runPredictionRetention, pruneExpiredSessionWorkData, withPredictionWriteLock,
   PREDICTION_RETENTION_ENABLED, PREDICTION_RETENTION_EVENT } from "../lib/predictionRetention";
@@ -42,6 +43,7 @@ export function PredictionRetentionPanel() {
   return <details style={{borderTop:"1px solid #e5e7eb",paddingTop:12}}>
     <summary>作業データの日次整理（JST 02:00）</summary>
     <div style={{display:"grid",gap:8,marginTop:10,fontSize:13}}>
+      <PredictionStorageAuditPanel />
       <div>自動整理: {enabled?"ON":"OFF"}</div>
       <button type="button" disabled={working} onClick={()=>void refresh()}>整理件数を確認</button>
       {preview && <div role="status">
