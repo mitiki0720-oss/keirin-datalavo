@@ -32,6 +32,8 @@ try{
  await page.waitForFunction(k=>/^[a-f0-9]{64}$/.test(localStorage.getItem(k)??""),fence);
  const read=()=>page.evaluate(async k=>{const api=await import("/src/lib/predictionIndexedDbRepository.ts");return (await api.readActiveProductionRepository(localStorage,localStorage.getItem(k))).snapshot;},fence);
  const before=await read();assert.equal(before.references.length,1);
+ const fenced=await page.evaluate(async()=>{const api=await import("/src/lib/predictionRetention.ts");let ran=false;try{await api.withPredictionWriteLock(()=>{ran=true;});}catch(e){return {ran,reason:String(e)};}return {ran,reason:""};});
+ assert.equal(fenced.ran,false);assert.match(fenced.reason,/LEGACY_BACKEND_FENCED/);
  const newRaw=[`【${date} ${venue} 1R】`,"date: "+date,"venue: "+venue,"race: 1R","raceSelectGrade: C","purchaseDecision: SKIP","purchasePoints: 0","investmentYen: 0","【出走表】","TEST_ONLY","【並び】","TEST_ONLY","【展開】","■参考分析（購入・正式成績対象外）","参考本線候補: 判定不能","参考別展開候補: 判定不能","【買い目】","なし","【影目】","なし","【設計メモ】","projectRuleVersion: v1.3","analysisStatus: PARTIAL","analysisTimeClass: POST_START_REFERENCE","evaluationEligibility: REFERENCE_ONLY","analysisGrade: C","DB_ACCESS: DB_PARTIAL","oddsQuality: ASOF_UNVERIFIED","weatherApplicability: UNKNOWN","predictionStatus: HOLD","candidateCount: 0","reasonCodes: TEST_ONLY","purchaseFinalizedAt: null"].join("\n");
  const draft=page.getByPlaceholder(/ここにGPTの予想文を貼り付け/);
  await draft.fill(newRaw);await page.getByRole("button",{name:"判定・保存",exact:true}).click();

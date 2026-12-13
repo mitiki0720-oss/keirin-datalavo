@@ -96,6 +96,8 @@ function installRefresh(){
   const refresh=()=>{if(!cache)return;void refreshPredictionQa().then(()=>window.dispatchEvent(new Event("kurari:prediction-slots-updated"))).catch(()=>window.dispatchEvent(new Event("kurari:prediction-slots-updated")));};
   channel?.addEventListener("message",refresh);
   window.addEventListener("focus",refresh);
+  window.addEventListener("pageshow",refresh);
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")refresh();});
 }
 export async function savePredictionQaFormal(target:{raceKey:string;date:string;venue:string;raceNumber:number},deadlineMs:number,prepare:(store:WorkStorage)=>{status:string}){
   const expectedRevision=qaRevision(),api=await import("./predictionIndexedDbRepository");

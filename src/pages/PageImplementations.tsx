@@ -5,6 +5,7 @@ import { buildLocalPaperPlanSidecar, downloadLocalPaperPlanSidecar } from "../li
 import { buildPhysicalBankLines, resolvePhysicalBank, type BankWeatherApplicability } from "../lib/physicalBankMaster";
 import { makePredictionArchive, isNonformalV12Text, type PredictionArchiveKind } from "../lib/predictionArchiveRouting";
 import { formatPredictionStorageIssue, predictionStorageErrorCode, type PredictionStorageIssue, type PredictionStorageReporter } from "../lib/predictionStorageDiagnostics";
+import { assertLegacyPredictionBackendWritable } from "../lib/predictionRetention";
 import { predictionIdbQa,predictionWorkReadSource,appendPredictionQaReference,savePredictionQaFormal,applyPredictionQaDelta,clearPredictionQaSlot,getPredictionQaRevision } from "../lib/predictionUiQaSource";
 import { appendPredictionReferenceArchive, readPredictionReferenceArchive, parsePredictionReferenceCandidates } from "../lib/predictionReferenceArchive";
 import { resolveOfficialSaveTiming, verifyPredictionRoster, verifyLocalPlanMetadata, verifyLocalPlanOdds, commitOfficialPaperPlan, type LocalPaperSaveEvidence, type OfficialTimingFeed } from "../lib/officialPredictionSaveTiming";
@@ -1173,6 +1174,7 @@ export const saveStoredPredictionSlots = (map: PredictionSlotMap, before?: Predi
   if(predictionIdbQa&&!writeSource)return false;
   if (typeof window === "undefined") return false;
   try {
+    if(!writeSource)assertLegacyPredictionBackendWritable();
     const storage=writeSource??window.localStorage;
     const activeDate = getJstOperationalDate();
     const raw = storage.getItem(PREDICTION_SLOT_STORAGE_KEY);
@@ -1339,6 +1341,7 @@ export const saveStoredPredictionResults = (map: PredictionResultMap, before?: P
   if(predictionIdbQa&&!writeSource)return false;
   if (typeof window === "undefined") return false;
   try {
+    if(!writeSource)assertLegacyPredictionBackendWritable();
     const storage=writeSource??window.localStorage;
     const { records } = prunePredictionResultsMap(map);
     const guards = readPredictionSaveGuards(storage);
@@ -7338,10 +7341,13 @@ export function DashboardPage() {
       }
     };
 
+    const refresh=()=>setPredictionResultMap(loadStoredPredictionResults());
     window.addEventListener("storage", handleStorage);
+    window.addEventListener("kurari:prediction-slots-updated",refresh);
 
     return () => {
       window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("kurari:prediction-slots-updated",refresh);
     };
   }, []);
 
