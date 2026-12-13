@@ -4419,6 +4419,7 @@ function applyOfficialResultToRace(race, officialResult, officialEntry, venueNam
 async function main() {
   const updatePhase = resolveUpdatePhase();
   const todayIso = getJstTodayIso();
+  if (process.env.UPDATE_TARGET_DATE) assertCurrentDayWriteDate(process.env.UPDATE_TARGET_DATE, todayIso, "planned update");
   if (!shouldWritePublic) {
     console.log("[mode] local debug output");
     console.log(`[mode] writing generated data to ${OUTPUT_PATH}`);
