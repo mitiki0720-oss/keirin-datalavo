@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { predictionWorkReadSource } from "../lib/predictionUiQaSource";
 import { ReviewTxtVerification } from "./ReviewTxtVerification";
 import { readPredictionReferenceArchive, selectPredictionReferenceRecords, getPredictionSavedCoverage, mergePredictionAnalysisSections, buildPredictionReferenceArchiveText, compareArchivedPredictionCandidates, readArchivedPaperPlan, settleArchivedPaperPlan, type PredictionReferenceRecord } from "../lib/predictionReferenceArchive";
 import {evaluateNumericReview, aggregateNumericReview, type NumericReview} from "../lib/numericReviewMetrics";
@@ -801,7 +802,7 @@ function normalizeReviewPredictionResultRecord(record: Partial<PredictionResultR
 
 export function loadPredictionSlots(readSource?: Pick<Storage,"getItem">) {
   if (!readSource && typeof window === "undefined") return {} as Record<string, PredictionSlotRecord>;
-  const source=readSource??window.localStorage;
+  const source=readSource??predictionWorkReadSource();
   const parsed = safeJsonParse<Record<string, Partial<PredictionSlotRecord>>>(source.getItem(PREDICTION_SLOT_STORAGE_KEY), {});
   const normalized = Object.fromEntries(
     Object.entries(visiblePredictionRecords(parsed, source)).map(([key, value]) => [
@@ -814,7 +815,7 @@ export function loadPredictionSlots(readSource?: Pick<Storage,"getItem">) {
 
 export function loadPredictionResults(readSource?: Pick<Storage,"getItem">) {
   if (!readSource && typeof window === "undefined") return {} as Record<string, PredictionResultRecord>;
-  const source=readSource??window.localStorage;
+  const source=readSource??predictionWorkReadSource();
   const parsed = safeJsonParse<Record<string, Partial<PredictionResultRecord>>>(source.getItem(PREDICTION_RESULT_STORAGE_KEY), {});
   const normalized = Object.fromEntries(
     Object.entries(visiblePredictionRecords(parsed, source)).map(([key, value]) => [key, normalizeReviewPredictionResultRecord(value)]),
@@ -2688,13 +2689,14 @@ export default function ReviewPage() {
   const [referenceArchive, setReferenceArchive] = useState<{records:PredictionReferenceRecord[];error:boolean}>({records:[],error:false});
   useEffect(()=>{
     const refresh=()=>{
-      try { setReferenceArchive({records:readPredictionReferenceArchive(window.localStorage).filter(r=>r.date===selectedDate),error:false}); }
+      try { setReferenceArchive({records:readPredictionReferenceArchive(predictionWorkReadSource()).filter(r=>r.date===selectedDate),error:false}); }
       catch { setReferenceArchive({records:[],error:true}); }
     };
     refresh();
     window.addEventListener("storage",refresh);
     window.addEventListener("focus",refresh);
-    return ()=>{window.removeEventListener("storage",refresh);window.removeEventListener("focus",refresh);};
+    window.addEventListener("kurari:prediction-slots-updated",refresh);
+    return ()=>{window.removeEventListener("storage",refresh);window.removeEventListener("focus",refresh);window.removeEventListener("kurari:prediction-slots-updated",refresh);};
   },[selectedDate]);
   const referenceArchiveText = () => buildPredictionReferenceArchiveText(referenceArchive.records,selectedDate);
   const operationalDayRef = useRef(operationalToday);
@@ -2713,7 +2715,7 @@ export default function ReviewPage() {
   const slotMap = useMemo(
     () => {
       const merged = mergeReviewPredictionSlots(publicSlotMap, localSlotMap);
-      return typeof window === "undefined" ? merged : visiblePredictionRecords(merged, window.localStorage);
+      return typeof window === "undefined" ? merged : visiblePredictionRecords(merged, predictionWorkReadSource());
     },
     [localSlotMap, publicSlotMap],
   );
