@@ -184,7 +184,7 @@ export function buildTodayUpdatePlan({ now = new Date(), event = "schedule", cro
     date: jst.date, phase, effectivePhase: phase === "auto" ? automaticUpdatePhase(now).phase : phase,
     entries: phase !== "backfill" && (explicit || missingEntries || snapshotDue(entries, jst.date, entryCheckpoints, now) || lineupEntryRetry),
     lineupEntryRetry,
-    results: ["final", "backfill"].includes(phase) || ((event === "schedule" || phase === "auto") && (unsettledResultStale || snapshotDue(results, jst.date, resultCheckpoints, now))),
+    results: results?.date !== jst.date || ["final", "backfill"].includes(phase) || ((event === "schedule" || phase === "auto") && (unsettledResultStale || snapshotDue(results, jst.date, resultCheckpoints, now))),
     upcoming: event === "schedule" && jst.hour >= 6 && !upcomingFresh,
     jst: jst.iso,
   };
@@ -226,7 +226,7 @@ async function main() {
   }
   const plan = buildTodayUpdatePlan({ event: process.env.UPDATE_EVENT, cron: process.env.UPDATE_CRON,
     requestedPhase: process.env.REQUESTED_PHASE || "auto", ...snapshots });
-  if (process.env.REQUESTED_TARGET_DATE && process.env.REQUESTED_TARGET_DATE !== plan.date) {
+  if ((process.env.SCHEDULED_TARGET_DATE && process.env.SCHEDULED_TARGET_DATE !== plan.date) || (process.env.REQUESTED_TARGET_DATE && process.env.REQUESTED_TARGET_DATE !== plan.date)) {
     throw new Error("Requested date is not the current JST date; refusing all source updates");
   }
   const output = Object.entries(plan).map(([key, value]) => key + "=" + value).join("\n") + "\n";

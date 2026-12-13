@@ -131,6 +131,7 @@ jobs:
         if: steps.write_window.outputs.run_update == 'true'
         id: update_plan
         env:
+          SCHEDULED_TARGET_DATE: ${{ steps.execution_window.outputs.target_date }}
           UPDATE_EVENT: ${{ github.event_name }}
           UPDATE_CRON: ${{ github.event.schedule }}
           REQUESTED_PHASE: ${{ github.event.inputs.phase || 'auto' }}
@@ -195,10 +196,15 @@ jobs:
       - name: Update today race data
         if: steps.write_window.outputs.run_update == 'true'
         env:
+          UPDATE_TARGET_DATE: ${{ steps.update_plan.outputs.date }}
           UPDATE_PHASE: ${{ steps.update_plan.outputs.phase }}
           REQUESTED_TARGET_DATE: ${{ github.event.inputs.target_date || '' }}
         run: |
           JST_DATE="$(TZ=Asia/Tokyo date +%F)"
+          if [ -z "$UPDATE_TARGET_DATE" ] || [ "$UPDATE_TARGET_DATE" != "$JST_DATE" ]; then
+            echo "[guard] planned date crossed JST boundary; refusing update"
+            exit 1
+          fi
           if [ -n "$REQUESTED_TARGET_DATE" ] && [ "$REQUESTED_TARGET_DATE" != "$JST_DATE" ]; then
             echo "[guard] target_date is not the current JST date: $REQUESTED_TARGET_DATE != $JST_DATE"
             exit 1
@@ -250,6 +256,7 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
+          test "$KEIRIN_JP_EXPECT_DATE" = "$(TZ=Asia/Tokyo date +%F)" || exit 1
           node scripts/check-keirin-jp-results.mjs --expect-date="$KEIRIN_JP_EXPECT_DATE" --require-complete --require-no-errors
           node scripts/archive-keirin-review-official-results.mjs --expect-date="$KEIRIN_JP_EXPECT_DATE"
           echo "REVIEW_OFFICIAL_ARCHIVE_DATE=$KEIRIN_JP_EXPECT_DATE" >> "$GITHUB_ENV"
@@ -276,6 +283,10 @@ jobs:
           }).format(new Date());
           assertCurrentDayWriteDate(feed.date, jstDate, "workflow publish");
           assertCurrentDayWriteDate(feed.date, process.env.UPDATE_TARGET_DATE, "workflow planned date");
+          for (const name of ["keirin-jp-entries", "keirin-jp-results"]) {
+            const source = JSON.parse(fs.readFileSync("public/data/races/" + name + ".generated.json", "utf8").replace(/^\uFEFF/, ""));
+            assertCurrentDayWriteDate(source.date, jstDate, "workflow official snapshot " + name);
+          }
           NODE
           }
           check_current_feed_date

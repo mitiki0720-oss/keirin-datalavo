@@ -97,17 +97,22 @@ function rowsFor(feed, entries) {
   return {rows:out,issues,officialCount:official.size};
 }
 export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntries,updaterYaml,runs,workflowState,publicReadback=null}) {
-  const ms=now.getTime(), date=jstDate(ms), audit=rowsFor(feed,entries);
+  const ms=now.getTime(), date=jstDate(ms);
+  const slots=updaterSlots(updaterYaml,date), due=slots.filter(t=>t+15*minute<=ms).at(-1);
+  const first=slots[0], active=ms>=first+15*minute;
+  const currentScope=feed?.date===date&&entries?.date===date;
+  const futureScope=[feed?.date,entries?.date].some(d=>typeof d==="string"&&d>date);
+  const scopeState=currentScope?"CURRENT_DAY":!active&&!futureScope?"WAITING_INITIAL":"DATE_MISMATCH";
+  // Previous-day files remain historical originals; never assign their R keys to today.
+  const audit=currentScope?rowsFor(feed,entries):{rows:new Map(),issues:[],officialCount:0};
   const issues=audit.issues.slice();
   const add=(severity,code,key=null,detail=null)=>issues.push([severity,code,key,detail]);
-  const slots=updaterSlots(updaterYaml,date), due=slots.filter(t=>t+15*minute<=ms).at(-1);
-  const first=slots[0];
-  const active=ms>=first+15*minute;
-  if (active && feed?.date!==date) add("CRITICAL","FEED_DATE_MISMATCH",null,feed?.date??null);
-  if (active && entries?.date!==date) add("CRITICAL","ENTRIES_DATE_MISMATCH",null,entries?.date??null);
+  if (scopeState==="WAITING_INITIAL") add("WARNING","AWAITING_INITIAL_UPDATE");
+  if (scopeState==="DATE_MISMATCH" && feed?.date!==date) add("CRITICAL","FEED_DATE_MISMATCH",null,feed?.date??null);
+  if (scopeState==="DATE_MISMATCH" && entries?.date!==date) add("CRITICAL","ENTRIES_DATE_MISMATCH",null,entries?.date??null);
   const generated=feedTime(feed?.generatedAt), entryTime=feedTime(entries?.source?.fetchCompletedAt??entries?.generatedAt);
   for (const [name,t] of [["FEED",generated],["ENTRIES",entryTime]]) {
-    if (!Number.isFinite(t)||t>ms) add("CRITICAL",name+"_TIMESTAMP_INVALID");
+    if ((scopeState!=="WAITING_INITIAL"&&!Number.isFinite(t))||t>ms) add("CRITICAL",name+"_TIMESTAMP_INVALID");
   }
   if (active && Number.isFinite(generated) && (jstDate(generated)!==date || generated<due-5*minute))
     add("WARNING","FEED_STALE",null,new Date(generated).toISOString());
@@ -142,10 +147,10 @@ export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntri
     }
   }
   const rows=[...audit.rows.values()];
-  const sameDate=previousFeed?.date===date&&previousEntries?.date===date&&feed?.date===date;
+  const sameDate=currentScope&&previousFeed?.date===date&&previousEntries?.date===date;
   let previousAudit=sameDate?rowsFor(previousFeed,previousEntries):null;
   if (!previousAudit || previousAudit.issues.some(x=>x[0]==="CRITICAL")) {
-    add("WARNING","BASELINE_UNAVAILABLE_OR_INCOMPLETE");
+    if(currentScope) add("WARNING","BASELINE_UNAVAILABLE_OR_INCOMPLETE");
     previousAudit=null;
   }
   const transitions=[];
@@ -164,7 +169,7 @@ export function inspectRaceWatchdog({now,feed,entries,previousFeed,previousEntri
     return {venue,session:v[0].session,total:v.length,pass,hold,excluded:v.length-pass-hold,holdRate:pass+hold?hold/(pass+hold):null};
   });
   if (publicReadback && publicReadback.status!=="MATCH") add("WARNING","PUBLIC_READBACK_"+publicReadback.status);
-  return {schema:"race-watchdog-v1",observedAt:now.toISOString(),date,feedDate:feed?.date??null,generatedAt:feed?.generatedAt??null,entryFetchedAt:entries?.source?.fetchCompletedAt??null,
+  return {schema:"race-watchdog-v1",observedAt:now.toISOString(),date,feedDate:feed?.date??null,entriesDate:entries?.date??null,scopeState,generatedAt:feed?.generatedAt??null,entryFetchedAt:entries?.source?.fetchCompletedAt??null,
     state:issues.some(x=>x[0]==="CRITICAL")?"CRITICAL":issues.length?"WARNING":"NORMAL",
     scheduleObservation,officialCount:audit.officialCount,counts:{races:rows.length,riders:rows.reduce((n,r)=>n+r.riderCount,0),matchedRiders:rows.filter(r=>r.identity).reduce((n,r)=>n+r.riderCount,0),pass:rows.filter(r=>isPass(r.status)).length,hold:rows.filter(r=>isHold(r.status)).length,excluded:rows.filter(r=>!isHold(r.status)&&!isPass(r.status)).length},
     byVenue,rows,transitions,baselineCompared:Boolean(previousAudit),publicReadback,issues};

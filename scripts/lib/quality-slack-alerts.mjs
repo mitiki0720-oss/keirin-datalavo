@@ -32,6 +32,11 @@ function validReport(r,meta,now) {
       Number.isInteger(x.riderCount)&&x.riderCount>=0&&["VERIFIED_KDREAMS","VERIFIED_CROSS_SOURCE","HOLD_EVIDENCE","HOLD_NOT_ACQUIRED","GIRLS_EXCLUDED","EXCLUDED_OPERATION"].includes(x.status))||
     new Set(r.rows.map(x=>x.key)).size!==r.rows.length) return false;
   const c=r.counts, rows=r.rows;
+  // Legacy reports can be read, but a wrong-day feed can never identify current-day R incidents.
+  if(r.scopeState!==undefined&&!["CURRENT_DAY","WAITING_INITIAL","DATE_MISMATCH"].includes(r.scopeState))return false;
+  if(r.scopeState==="CURRENT_DAY"&&(r.feedDate!==r.date||r.entriesDate!==r.date))return false;
+  if(r.scopeState&&r.scopeState!=="CURRENT_DAY"&&(rows.length||r.officialCount!==0))return false;
+  if(r.scopeState==="WAITING_INITIAL"&&(!r.issues.some(x=>x[1]==="AWAITING_INITIAL_UPDATE")||((new Date(t+9*hour).getUTCHours()*60+new Date(t+9*hour).getUTCMinutes())>=392)))return false;
   if(c.races!==rows.length||c.riders!==rows.reduce((n,x)=>n+x.riderCount,0)||c.matchedRiders!==rows.filter(x=>x.identity).reduce((n,x)=>n+x.riderCount,0)||
     c.pass!==rows.filter(x=>isPass(x.status)).length||c.hold!==rows.filter(x=>isHold(x.status)).length||
     c.excluded!==rows.filter(x=>!isHold(x.status)&&!isPass(x.status)).length) return false;
@@ -50,6 +55,8 @@ function familyOf(code) {
 function collect(r) {
   const result=new Map();
   for(const [severity,code,key,detail] of r.issues) {
+    if(code==="AWAITING_INITIAL_UPDATE")continue; // expected grace window, not an operational incident
+    if(scoped(code,key)&&(r.feedDate!==r.date||(r.entriesDate!==undefined&&r.entriesDate!==r.date)||(r.scopeState&&r.scopeState!=="CURRENT_DAY")))continue;
     const family=familyOf(code), date=scoped(code,key)?r.date:null;
     // Run IDs and timestamps are evidence, not incident identity.
     const scope=date?String(key??"unknown"):family==="PUBLIC_READBACK"?String(key??"unknown"):"global";
@@ -65,11 +72,12 @@ function collect(r) {
 }
 function monitorIssue(code) {return {id:"MONITOR_HEALTH:system:global",family:"MONITOR_HEALTH",date:null,scope:"global",severity:"CRITICAL",codes:[code],label:"監視処理",detail:[]};}
 function trustworthyData(r) {
-  return r.feedDate===r.date&&r.officialCount>0&&r.counts.races===r.officialCount&&r.counts.riders>0&&
+  return r.feedDate===r.date&&(r.entriesDate===undefined||r.entriesDate===r.date)&&(!r.scopeState||r.scopeState==="CURRENT_DAY")&&r.officialCount>0&&r.counts.races===r.officialCount&&r.counts.riders>0&&
     r.counts.riders===r.counts.matchedRiders&&!r.issues.some(x=>/^(EMPTY_|INVALID_|OFFICIAL_SCOPE|OFFICIAL_TOTAL|FEED_DATE|ENTRIES_DATE|FEED_TIMESTAMP|ENTRIES_TIMESTAMP|FEED_STALE|ENTRIES_STALE|FEED_RACE_MISSING|OFFICIAL_RACE_MISSING|ROSTER_MISMATCH)/.test(x[1]));
 }
 function canRecover(x,r) {
   if(x.family==="MONITOR_HEALTH")return true;
+  if(r.feedDate!==r.date||(r.entriesDate!==undefined&&r.entriesDate!==r.date)||(r.scopeState&&r.scopeState!=="CURRENT_DAY"))return false;
   if(x.family==="PUBLIC_READBACK")return r.publicReadback.some(p=>p.key===x.scope&&p.status==="MATCH"&&p.date===r.date);
   if(x.family==="BASELINE_UNAVAILABLE_OR_INCOMPLETE")return r.baselineCompared===true&&trustworthyData(r);
   if(x.family==="RUN_HISTORY_UNAVAILABLE"||x.family==="UPDATER_NOT_ACTIVE")return !!r.scheduleObservation&&!r.issues.some(i=>["RUN_HISTORY_UNAVAILABLE","UPDATER_NOT_ACTIVE"].includes(i[1]));
@@ -136,7 +144,8 @@ export function planQualityAlerts({ledger,report,meta,now,owner}) {
   }
   if(trusted) for(const [id,x] of Object.entries(next.incidents)) {
     if(x.status!=="active"||current.has(id))continue;
-    if(x.date!==null&&x.date!==report.date){next.incidents[id]={...x,status:"archived",closedAt:iso};continue;}
+    if(x.date!==null&&x.date<report.date){next.incidents[id]={...x,status:"archived",closedAt:iso};continue;}
+    if(x.date!==null&&x.date!==report.date)continue;
     if(canRecover(x,report)) {
       next.incidents[id]={...x,status:"resolved",closedAt:iso,lastNoticeAt:iso};emit(x,"RECOVERED");
     }
@@ -155,7 +164,7 @@ export function completeDelivery(ledger,owner,ok,now) {
 export function buildQualityMessage(events,{report,meta,now}) {
   const names={OPEN:"異常発生",ESCALATED:"重大化",CONTINUING:"異常継続",RECOVERED:"復旧確認"};
   const text=["【KURARI DATA LAVO｜運用品質通知】","取得・監視・公開状態のみ。的中通知・予想評価ではありません。",
-    "通知時刻: "+new Date(now.getTime()+9*hour).toISOString().replace("Z","+09:00")+" (JST)",...(report?.counts?["監視時刻: "+new Date(finiteTime(report.observedAt)+9*hour).toISOString().replace("Z","+09:00")+" (JST)","参考監視集計: "+report.counts.races+"R / PASS "+report.counts.pass+" / HOLD "+report.counts.hold]:[]),
+    "通知時刻: "+new Date(now.getTime()+9*hour).toISOString().replace("Z","+09:00")+" (JST)",...(report?.counts?["監視時刻: "+new Date(finiteTime(report.observedAt)+9*hour).toISOString().replace("Z","+09:00")+" (JST)",(report.feedDate!==report.date||(report.scopeState&&report.scopeState!=="CURRENT_DAY")?"当日R監査: 未実施（開催日不一致・初回更新待ち）":"参考監視集計: "+report.counts.races+"R / PASS "+report.counts.pass+" / HOLD "+report.counts.hold)]:[]),
     ...events.map(e=>"["+names[e.type]+"] "+e.severity+" "+clean(e.label)+" "+e.codes.join(",")+(e.date?" / "+e.date:"")),
     ...(meta?.id?["監視ログ: https://github.com/mitiki0720-oss/keirin-datalavo/actions/runs/"+Number(meta.id)]:[]),
     "復旧は該当監視項目に限定。未解決HOLDの解除を意味しません。"].join("\n");
