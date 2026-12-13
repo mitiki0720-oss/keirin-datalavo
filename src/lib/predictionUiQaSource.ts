@@ -118,3 +118,13 @@ export async function clearPredictionQaSlot(target:{raceKey:string;raceId:string
 export const getPredictionQaRevision=qaRevision;
 
 export function predictionBackendIsActive(){return activeHash!==null&&!fault;}
+
+// Explicit rehearsal-only recovery: a fence without a receipt may be resumed
+// only by the same fully verified revision-1 candidate. No rollback, no reset.
+export async function recoverInterruptedPredictionActivation(confirmed:boolean){
+  if(!predictionReleaseRehearsal||!confirmed)throw Error("RECOVERY_NOT_AUTHORIZED");
+  const marker=window.localStorage.getItem(fenceKey);
+  if(marker===null)throw Error("RECOVERY_FENCE_MISSING");
+  const api=await import("./predictionIndexedDbRepository");
+  return api.activateProductionCandidateForRehearsal(window.localStorage,marker,true,true);
+}

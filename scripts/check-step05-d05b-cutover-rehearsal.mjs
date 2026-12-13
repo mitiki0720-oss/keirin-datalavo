@@ -56,4 +56,47 @@ try{
  assert.match(await page.evaluate(k=>localStorage.getItem(k),fence),/^[a-f0-9]{64}$/);
  assert.deepEqual(errors,[]);
  console.log("STEP05_D05B_CUTOVER_REHEARSAL_PASS",JSON.stringify({copyVerified:true,activated:true,referenceAppend:true,reload:true,legacyUnchangedBeforeConflict:true,divergenceBlocked:true}));
+ // Separate fresh profile: interrupt exactly after the fence write, before the
+ // IDB receipt is committed. No existing active record is reused or reset.
+ const recoveryCtx=await browser.newContext({viewport:{width:1440,height:900}});
+ try{
+   const p=await recoveryCtx.newPage();
+   await p.clock.setFixedTime(new Date(date+"T11:00:00+09:00"));
+   await recoveryCtx.addInitScript(values=>{for(const [k,v] of Object.entries(values))if(localStorage.getItem(k)===null)localStorage.setItem(k,v);localStorage.setItem("kurari-boat-data-labo-private","sentinel");},values);
+   await recoveryCtx.route("**/data/races/today.generated.json*",r=>r.fulfill({json:fixture}));
+   await recoveryCtx.route("**/scripts/debug/today.generated.local.json*",r=>r.fulfill({json:fixture}));
+   await recoveryCtx.route("**/data/races/keirin-jp-entries.generated.json*",r=>r.fulfill({json:{date,venues:[]}}));
+   await p.goto(base+"#prediction-page");await p.getByRole("button",{name:/^1Rの素材をコピー$/}).first().waitFor({timeout:120000});
+   const interrupted=await p.evaluate(async()=>{
+     const api=await import("/src/lib/predictionIndexedDbRepository.ts");
+     const preview=await api.previewProductionCandidate(localStorage);
+     await api.copyLegacyIntoProductionCandidate(localStorage,preview.sha256,true);
+     const add=IDBObjectStore.prototype.add;
+     IDBObjectStore.prototype.add=function(...args){
+       if(this.name==="meta"&&args[1]==="activation")throw new DOMException("TEST_ONLY interruption","QuotaExceededError");
+       return add.apply(this,args);
+     };
+     try{await api.activateProductionCandidateForRehearsal(localStorage,preview.sha256,true);throw Error("unexpected success");}
+     catch(e){if(!String(e).includes("TEST_ONLY interruption"))throw e;}
+     finally{IDBObjectStore.prototype.add=add;}
+     return {fence:localStorage.getItem(api.PRODUCTION_BACKEND_FENCE),receipt:await api.candidateHasActivation()};
+   });
+   assert.match(interrupted.fence,/^[a-f0-9]{64}$/);assert.equal(interrupted.receipt,false);
+   await p.reload();const fault=p.getByRole("alert").filter({hasText:"保存・出力を停止しました"});await fault.waitFor({timeout:30000});
+   const recover=fault.getByRole("button",{name:"試験専用：中断した切替を再確認して再開"});
+   // A changed source cannot be recovered or silently overwritten.
+   await p.evaluate(k=>localStorage.setItem(k,"[]"),ref);
+   p.once("dialog",d=>d.accept());await recover.click();
+   await fault.getByRole("status").filter({hasText:"再開不可"}).waitFor({timeout:30000});
+   assert.equal(await p.evaluate(k=>localStorage.getItem(k),ref),"[]");
+   // Restore the synthetic source only; recovery never touches originals.
+   await p.evaluate(({ref,value})=>localStorage.setItem(ref,value),{ref,value:values[ref]});
+   const resumed=p.waitForEvent("framenavigated",{predicate:f=>f===p.mainFrame(),timeout:60000});
+   p.once("dialog",d=>d.accept());await recover.click();await resumed;await p.waitForLoadState("domcontentloaded");
+   await p.getByRole("button",{name:/^1Rの素材をコピー$/}).first().waitFor({timeout:120000});
+   const active=await p.evaluate(async k=>{const api=await import("/src/lib/predictionIndexedDbRepository.ts");return (await api.readActiveProductionRepository(localStorage,localStorage.getItem(k))).snapshot;},fence);
+   assert.equal(active.revision,1);assert.deepEqual(active.references,[history]);
+   assert.deepEqual(await p.evaluate(keys=>keys.map(k=>localStorage.getItem(k)),[sk,rk,ref,"kurari-boat-data-labo-private"]),["{}","{}",values[ref],"sentinel"]);
+   console.log("STEP05_D05B_INTERRUPTED_ACTIVATION_PASS",JSON.stringify({fenceRetained:true,noReceipt:true,changedSourceBlocked:true,explicitResume:true,originalUnchanged:true}));
+ }finally{await recoveryCtx.close();}
 }finally{await ctx.close();await browser.close();}

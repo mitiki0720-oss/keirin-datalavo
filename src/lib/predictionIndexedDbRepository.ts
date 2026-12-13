@@ -354,11 +354,12 @@ export async function candidateHasActivation(){
   if(!(await indexedDB.databases()).some(v=>v.name===PRODUCTION_CANDIDATE_DB))return false;
   return locked(async db=>(await activationMeta(db))!==undefined,PRODUCTION_CANDIDATE_DB,true);
 }
-export async function activateProductionCandidateForRehearsal(source:FenceStore,hash:string,confirmed:boolean){
+export async function activateProductionCandidateForRehearsal(source:FenceStore,hash:string,confirmed:boolean,resumeInterrupted=false){
   if(!confirmed||!validHash(hash)||typeof indexedDB.databases!=="function")throw Error("ACTIVATION_CONFIRMATION_REQUIRED");
   if(!(await indexedDB.databases()).some(v=>v.name===PRODUCTION_CANDIDATE_DB))throw Error("CANDIDATE_MISSING");
   return locked(async db=>{
-    if(source.getItem(PRODUCTION_BACKEND_FENCE)!==null||await activationMeta(db)!==undefined)throw Error("ACTIVATION_ALREADY_STARTED");
+    const expectedFence=resumeInterrupted?hash:null;
+    if(source.getItem(PRODUCTION_BACKEND_FENCE)!==expectedFence||await activationMeta(db)!==undefined)throw Error("ACTIVATION_ALREADY_STARTED_OR_NOT_RESUMABLE");
     const copied=await migrationMeta(db),snapshot=await read(db),raw=legacySnapshot(source);
     if(!copied||copied.state!=="SNAPSHOT_COPIED"||copied.sha256!==hash||!equal(raw,copied.raw)
       ||!equal(snapshot,{revision:1,...parseLegacy(raw)}))throw Error("CANDIDATE_NOT_CURRENT");
@@ -372,9 +373,9 @@ export async function activateProductionCandidateForRehearsal(source:FenceStore,
       throw Error("UNKNOWN_RESULT_REQUIRES_REVIEW");
     readPredictionReferenceArchive(adapter(snapshot));
     const same=()=>legacyAllowed(source)&&legacyKeys.every((k,i)=>source.getItem(k)===raw[i]);
-    if(!same()||source.getItem(PRODUCTION_BACKEND_FENCE)!==null)throw Error("SOURCE_CHANGED");
+    if(!same()||source.getItem(PRODUCTION_BACKEND_FENCE)!==expectedFence)throw Error("SOURCE_CHANGED");
     // Fence first: a crash after this point must STOP, not fall back.
-    source.setItem(PRODUCTION_BACKEND_FENCE,hash);
+    if(!resumeInterrupted)source.setItem(PRODUCTION_BACKEND_FENCE,hash);
     if(!activeLegacyMatches(source,hash,raw))throw Error("FENCE_READBACK_MISMATCH");
     const receipt:Activation={version:1,state:"ACTIVE",sha256:hash,activatedAt:new Date().toISOString()};
     const tx=db.transaction("meta","readwrite"),completion=done(tx);
