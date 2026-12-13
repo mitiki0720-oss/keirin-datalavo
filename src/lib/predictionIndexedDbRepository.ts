@@ -174,3 +174,61 @@ export async function clearRepositorySlot(expectedRevision:number,target:Target,
     return out==="saved"?{decision:"saved",next:a.next()}:{decision:"blocked",reason:"CLEAR_GUARD"};
   },()=>confirmed&&value.date===getJstOperationalDate());
 }
+
+// D03b2: existing validated-save callback executes on a fresh isolated snapshot.
+// A first durable pending write contains the complete candidate pair; only a
+// pre-cutoff readback permits a second publication transaction. A crash or late
+// first readback leaves pending data hidden by the existing save guards.
+type WorkStorage=Pick<Storage,"getItem"|"setItem"|"removeItem">;
+export async function saveRepositoryPreparedFormal(input:{
+  expectedRevision:number;target:{raceKey:string;date:string;venue:string;raceNumber:number};
+  deadlineMs:number;authorize:()=>boolean;prepare:(store:WorkStorage)=>{status:string};
+}):Promise<Outcome>{
+  const {expectedRevision,target,deadlineMs,authorize,prepare}=input,key=target.raceKey;
+  const gate=()=>Number.isFinite(deadlineMs)&&Date.now()<deadlineMs&&getJstOperationalDate()===target.date&&authorize();
+  return locked(async db=>{
+    const before=await read(db),blocked=(reason:string):Outcome=>({status:"blocked",revision:before.revision,reason});
+    if(before.revision!==expectedRevision)return blocked("REVISION_CONFLICT");
+    if(!validTarget(target,key)||!gate())return blocked("COMMIT_GUARD_BLOCKED");
+    if(Object.entries(before.slots).some(([k,v])=>k===key||identity(v,target)))return blocked("EXISTING_SLOT_PROTECTED");
+    if(before.revision>Number.MAX_SAFE_INTEGER-2)return blocked("REVISION_EXHAUSTED");
+    const a=adapter(before),out=prepare(a);
+    if(out.status!=="saved")return blocked("PREPARE_"+out.status);
+    const prepared=a.next(),slot=prepared.slots[key];
+    if(!validTarget(slot,key)||!identity(slot,target)||slot.saveState!=="validated"||typeof slot.predictionText!=="string"||!slot.predictionText.trim()
+      ||Object.hasOwn(slot,"idbQaPendingPair")||Object.hasOwn(slot,"idbQaDurableAt"))return blocked("INVALID_PREPARED_SLOT");
+    const without=(m:Dict)=>Object.fromEntries(Object.entries(m).filter(([k])=>k!==key));
+    if(!equal(without(prepared.slots),without(before.slots))||!equal(without(prepared.results),without(before.results))
+      ||!equal(prepared.references,before.references))return blocked("UNEXPECTED_PREPARED_DELTA");
+    const stagedResult=prepared.results[key];
+    if(stagedResult!==undefined&&(!validTarget(stagedResult,key)||!identity(stagedResult,target)))return blocked("INVALID_PREPARED_RESULT");
+    // Keep old results intact until publication; candidate result is durably
+    // staged inside the pending record, never exposed as a result itself.
+    const pending:Snapshot={revision:before.revision+1,slots:{...before.slots,[key]:{...slot,saveState:"pending",
+      idbQaPendingPair:{resultPresent:Object.hasOwn(prepared.results,key),result:stagedResult??null}}},results:before.results,references:before.references};
+    await commit(db,before,pending,gate);
+    const actual=await read(db);
+    if(!equal(actual,pending))throw Error("IDB_PENDING_READBACK_MISMATCH");
+    const durableAt=new Date().toISOString();
+    if(!gate()||Date.parse(durableAt)>=deadlineMs)return {status:"committed-needs-review",revision:actual.revision,reason:"PENDING_AFTER_CUTOFF"};
+    const published:Snapshot={revision:actual.revision+1,slots:{...prepared.slots,[key]:{...slot,idbQaDurableAt:durableAt}},results:prepared.results,references:prepared.references};
+    // Publication is not a new pre-race observation. The identical original and
+    // candidate pair were already durable before cutoff. If the gate closes
+    // before publication starts, keep pending; do not auto-promote on retry.
+    await commit(db,actual,published,gate);
+    if(!equal(await read(db),published))throw Error("IDB_PUBLICATION_READBACK_MISMATCH");
+    return {status:"saved",revision:published.revision};
+  });
+}
+// Automatic result/alias updates reuse the existing guarded delta writer on
+// a fresh in-memory adapter. No deletions permitted by this QA bulk path.
+export async function applyRepositoryWorkDelta(expectedRevision:number,prepare:(store:WorkStorage)=>boolean,authorize:()=>boolean){
+  return mutate(expectedRevision,s=>{
+    const a=adapter(s);
+    if(!prepare(a))return {decision:"blocked",reason:"LEGACY_DELTA_GUARD"};
+    const next=a.next();
+    if(!equal(next.references,s.references)||Object.keys(s.slots).some(k=>!Object.hasOwn(next.slots,k))
+      ||Object.keys(s.results).some(k=>!Object.hasOwn(next.results,k)))return {decision:"blocked",reason:"BULK_DELETE_BLOCKED"};
+    return equal(s,next)?{decision:"unchanged"}:{decision:"saved",next};
+  },authorize);
+}

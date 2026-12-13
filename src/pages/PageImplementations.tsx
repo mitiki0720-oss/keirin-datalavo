@@ -5,7 +5,7 @@ import { buildLocalPaperPlanSidecar, downloadLocalPaperPlanSidecar } from "../li
 import { buildPhysicalBankLines, resolvePhysicalBank, type BankWeatherApplicability } from "../lib/physicalBankMaster";
 import { makePredictionArchive, isNonformalV12Text, type PredictionArchiveKind } from "../lib/predictionArchiveRouting";
 import { formatPredictionStorageIssue, predictionStorageErrorCode, type PredictionStorageIssue, type PredictionStorageReporter } from "../lib/predictionStorageDiagnostics";
-import { predictionIdbQa,predictionWorkReadSource,appendPredictionQaReference } from "../lib/predictionUiQaSource";
+import { predictionIdbQa,predictionWorkReadSource,appendPredictionQaReference,savePredictionQaFormal,applyPredictionQaDelta,clearPredictionQaSlot,getPredictionQaRevision } from "../lib/predictionUiQaSource";
 import { appendPredictionReferenceArchive, readPredictionReferenceArchive, parsePredictionReferenceCandidates } from "../lib/predictionReferenceArchive";
 import { resolveOfficialSaveTiming, verifyPredictionRoster, verifyLocalPlanMetadata, verifyLocalPlanOdds, commitOfficialPaperPlan, type LocalPaperSaveEvidence, type OfficialTimingFeed } from "../lib/officialPredictionSaveTiming";
 import { isOfficialResultOnHold } from "../lib/officialResultConflict.mjs";
@@ -1169,19 +1169,20 @@ export const loadStoredPredictionSlots = (readSource?: Pick<Storage,"getItem">):
   }
 };
 
-export const saveStoredPredictionSlots = (map: PredictionSlotMap, before?: PredictionSlotMap): boolean => {
-  if(predictionIdbQa)return false; // D03b1: bulk slot writes not yet connected
+export const saveStoredPredictionSlots = (map: PredictionSlotMap, before?: PredictionSlotMap, writeSource?: Pick<Storage,"getItem"|"setItem">): boolean => {
+  if(predictionIdbQa&&!writeSource)return false;
   if (typeof window === "undefined") return false;
   try {
+    const storage=writeSource??window.localStorage;
     const activeDate = getJstOperationalDate();
-    const raw = window.localStorage.getItem(PREDICTION_SLOT_STORAGE_KEY);
+    const raw = storage.getItem(PREDICTION_SLOT_STORAGE_KEY);
     const current: unknown = raw === null ? {} : JSON.parse(raw);
     if (!current || typeof current !== "object" || Array.isArray(current)) return false;
-    const guards = readPredictionSaveGuards(window.localStorage);
+    const guards = readPredictionSaveGuards(storage);
     if (before) {
-      const next = applyPredictionStorageDelta(current as PredictionSlotMap, loadStoredPredictionSlots(), before, map, activeDate);
+      const next = applyPredictionStorageDelta(current as PredictionSlotMap, loadStoredPredictionSlots(storage), before, map, activeDate);
       if (!next) return false;
-      window.localStorage.setItem(PREDICTION_SLOT_STORAGE_KEY, JSON.stringify(next));
+      storage.setItem(PREDICTION_SLOT_STORAGE_KEY, JSON.stringify(next));
       return true;
     }
     if (!canApplyPredictionSnapshot(current as PredictionSlotMap,map,activeDate)) return false;
@@ -1190,7 +1191,7 @@ export const saveStoredPredictionSlots = (map: PredictionSlotMap, before?: Predi
       return date === null || date !== activeDate || guards.isBlocked(key, value as PredictionSlotRecord)
         || guards.isSuperseded(key, value as PredictionSlotRecord);
     }));
-    window.localStorage.setItem(PREDICTION_SLOT_STORAGE_KEY, JSON.stringify({ ...current, ...map, ...protectedEntries }));
+    storage.setItem(PREDICTION_SLOT_STORAGE_KEY, JSON.stringify({ ...current, ...map, ...protectedEntries }));
     return true;
   } catch (error) {
     console.error("[PredictionSlotStorage] save failed", error);
@@ -1334,19 +1335,20 @@ if (missingInvestmentCount > 0 || missingPayoutCount > 0) {
   }
 };
 
-export const saveStoredPredictionResults = (map: PredictionResultMap, before?: PredictionResultMap): boolean => {
-  if(predictionIdbQa)return false; // D03b1: result updates not yet connected
+export const saveStoredPredictionResults = (map: PredictionResultMap, before?: PredictionResultMap, writeSource?: Pick<Storage,"getItem"|"setItem">): boolean => {
+  if(predictionIdbQa&&!writeSource)return false;
   if (typeof window === "undefined") return false;
   try {
+    const storage=writeSource??window.localStorage;
     const { records } = prunePredictionResultsMap(map);
-    const guards = readPredictionSaveGuards(window.localStorage);
-    const raw = window.localStorage.getItem(PREDICTION_RESULT_STORAGE_KEY);
+    const guards = readPredictionSaveGuards(storage);
+    const raw = storage.getItem(PREDICTION_RESULT_STORAGE_KEY);
     const existing = raw ? JSON.parse(raw) as PredictionResultMap : {};
     if (!existing || typeof existing !== "object" || Array.isArray(existing)) return false;
     if (before) {
-      const next = applyPredictionStorageDelta(existing,loadStoredPredictionResults(),before,map,getJstOperationalDate());
+      const next = applyPredictionStorageDelta(existing,loadStoredPredictionResults(storage),before,map,getJstOperationalDate());
       if (!next) return false;
-      window.localStorage.setItem(PREDICTION_RESULT_STORAGE_KEY,JSON.stringify(next));
+      storage.setItem(PREDICTION_RESULT_STORAGE_KEY,JSON.stringify(next));
       return true;
     }
     if (!canApplyPredictionSnapshot(existing,map,getJstOperationalDate())) return false;
@@ -1360,8 +1362,8 @@ export const saveStoredPredictionResults = (map: PredictionResultMap, before?: P
       return !dated || value.date !== getJstOperationalDate()
         || guards.isBlocked(key, value) || guards.isSuperseded(key, value) || guards.isHeld(key, value);
     }));
-    window.localStorage.setItem(PREDICTION_RESULT_STORAGE_KEY, JSON.stringify({
-      ...existing, ...visiblePredictionResults(records, window.localStorage), ...protectedResults,
+    storage.setItem(PREDICTION_RESULT_STORAGE_KEY, JSON.stringify({
+      ...existing, ...visiblePredictionResults(records, storage), ...protectedResults,
     }));
     return true;
   } catch (error) {
@@ -2279,7 +2281,7 @@ function hasProtectedPredictionResult(result: PredictionResultRecord) {
 }
 
 export function saveValidatedPredictionSlot(
-  storage: Storage,
+  storage: Pick<Storage,"getItem"|"setItem"|"removeItem">,
   input: Omit<PredictionSlotRecord, "predictionJson" | "saveState">,
   matchedNumeric?: NumericComparison,
   report?: PredictionStorageReporter,
@@ -10201,7 +10203,7 @@ useEffect(() => {
     missingPredictionTextCount,
   });
 }
-    void withPredictionWriteLock(() => saveStoredPredictionResults(nextMap,savedPredictionResults))
+    void (predictionIdbQa?applyPredictionQaDelta(store=>saveStoredPredictionResults(nextMap,savedPredictionResults,store)):withPredictionWriteLock(() => saveStoredPredictionResults(nextMap,savedPredictionResults)))
       .then(saved => { if (saved) setSavedPredictionResults(loadStoredPredictionResults()); })
       .catch(() => { /* Retention recovery can temporarily block writes. */ });
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -10249,7 +10251,9 @@ if (!nextSlots[currentKey] && nextSlots[legacyKey]) {
     }
 
     if (slotMigrationCount > 0 || resultMigrationCount > 0) {
-      void withPredictionWriteLock(() => {
+      if(predictionIdbQa){
+        void applyPredictionQaDelta(store=>(!slotMigrationCount||saveStoredPredictionSlots(nextSlots,savedPredictionSlots,store))&&(!resultMigrationCount||saveStoredPredictionResults(nextResults,savedPredictionResults,store))).catch(()=>{});
+      }else void withPredictionWriteLock(() => {
         if (slotMigrationCount && saveStoredPredictionSlots(nextSlots,savedPredictionSlots)) setSavedPredictionSlots(loadStoredPredictionSlots());
         if (resultMigrationCount && saveStoredPredictionResults(nextResults,savedPredictionResults)) setSavedPredictionResults(loadStoredPredictionResults());
       }).catch(() => { /* Keep the original values when storage is unavailable. */ });
@@ -10740,7 +10744,7 @@ if (current.weatherActual) return;
       [selectedPredictionSlotRaceKey]: updated,
     };
 
-    void withPredictionWriteLock(() => saveStoredPredictionResults(next,savedPredictionResults))
+    void (predictionIdbQa?applyPredictionQaDelta(store=>saveStoredPredictionResults(next,savedPredictionResults,store)):withPredictionWriteLock(() => saveStoredPredictionResults(next,savedPredictionResults)))
       .then(saved => { if (saved) setSavedPredictionResults(loadStoredPredictionResults()); })
       .catch(() => { /* Optional weather data must not block original preservation. */ });
   }, [
@@ -11327,12 +11331,13 @@ selectedWeatherFallbackText
           selectedMatch?.status==="AVAILABLE"&&expectedNumeric.status==="AVAILABLE"&&numericFacts(selectedMatch)===numericFacts(expectedNumeric)?selectedMatch:freshNumeric;
         const plan=commitOfficialPaperPlan({raw,target,timing,guard:{storageReadable,existingOriginal,exactOriginal},rosterMatched,metadataMatched,oddsMatched,
           getWriteClock:()=>({savedAt:new Date().toISOString(),operationalDate:getJstOperationalDate()}),
-          write:(savedAt,saveEvidence)=>predictionIdbQa?{status:"blocked" as const,errors:["IDB_QA_FORMAL_NOT_CONNECTED"]}:saveValidatedPredictionSlot(window.localStorage,{...target,raceKey,raceId:currentRaceId,predictionText:raw,savedAt,saveEvidence},matchedNumeric,reportStorageIssue)});
+          write:(savedAt,saveEvidence)=>predictionIdbQa?savePredictionQaFormal({...target,raceKey},Date.parse(saveEvidence.deadlineJst),store=>saveValidatedPredictionSlot(store,{...target,raceKey,raceId:currentRaceId,predictionText:raw,savedAt,saveEvidence},matchedNumeric,reportStorageIssue)):saveValidatedPredictionSlot(window.localStorage,{...target,raceKey,raceId:currentRaceId,predictionText:raw,savedAt,saveEvidence},matchedNumeric,reportStorageIssue)});
         if(plan.action==="archive") {
           const archiveRecord={...target,raceKey,raw,kind:plan.kind,savedAt:new Date().toISOString(),reasons:plan.reasons};
           const archiveStatus=predictionIdbQa?await appendPredictionQaReference(archiveRecord):appendPredictionReferenceArchive(window.localStorage,archiveRecord,reportStorageIssue);
           return {...plan,archiveStatus};
         }
+        if(plan.action==="write-result")return {...plan,result:await plan.result};
         return plan;
       };
       // QA append owns its native repository Web Lock; never nest the same lock.
@@ -11365,11 +11370,12 @@ selectedWeatherFallbackText
   };
 
   const handlePredictionSlotClear = async () => {
-    if(predictionIdbQa){setPredictionSlotStatus("試験接続：クリア処理は未接続です。原本は保持しています");return;}
     if (!predictionFeed || !selectedVenue || !selectedRace || !selectedPredictionSlotRaceKey) return;
     let expected: PredictionSlotMap;
+    let qaRevision=0;
     try {
-      expected = JSON.parse(window.localStorage.getItem(PREDICTION_SLOT_STORAGE_KEY) ?? "{}");
+      if(predictionIdbQa)qaRevision=getPredictionQaRevision();
+      expected = JSON.parse(predictionWorkReadSource().getItem(PREDICTION_SLOT_STORAGE_KEY) ?? "{}");
       if (!expected || typeof expected !== "object" || Array.isArray(expected)) throw Error("Invalid prediction map");
     } catch {
       setPredictionSlotStatus("保存状態を確認できないためクリアしていません。原文は保持しています");
@@ -11377,7 +11383,7 @@ selectedWeatherFallbackText
     }
     if (!window.confirm(`${selectedVenue.venue} ${selectedRace.raceNo}Rの貼付欄・保存済み予想をクリアし、Reviewの予想まとめから除外します。結果・手動投資額・他のRは削除しません。よろしいですか？`)) return;
     const target = {raceKey:selectedPredictionSlotRaceKey,raceId:getPredictionRaceIdForVenue(selectedVenue,selectedRace),date:predictionFeed.date,venue:selectedVenue.venue,raceNumber:selectedRace.raceNo};
-    const outcome = await withPredictionWriteLock(() => clearSavedPredictionRace(window.localStorage,target,expected)).catch(() => "blocked");
+    const outcome = await (predictionIdbQa?clearPredictionQaSlot(target,qaRevision):withPredictionWriteLock(() => clearSavedPredictionRace(window.localStorage,target,expected))).catch(() => "blocked");
     if (outcome !== "saved") {
       setPredictionSlotStatus("クリアできませんでした。保存中・不整合・別タブの更新を確認してください。原文は保持しています");
       return;
