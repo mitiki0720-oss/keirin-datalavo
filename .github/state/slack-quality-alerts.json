@@ -1,6 +1,6 @@
 {
   "schema": "quality-alert-ledger-v1",
-  "lastReportAt": "2026-12-13T09:08:29.234Z",
+  "lastReportAt": "2026-12-13T09:10:16.078Z",
   "incidents": {
     "FEED_STALE:system:global": {
       "id": "FEED_STALE:system:global",
@@ -56,7 +56,7 @@
       "status": "active",
       "firstSeenAt": "2026-12-13T01:30:29.868Z",
       "lastNoticeAt": "2026-12-13T07:37:15.832Z",
-      "lastSeenAt": "2026-12-13T09:11:54.308Z"
+      "lastSeenAt": "2026-12-13T09:14:01.449Z"
     },
     "PUBLIC_READBACK:system:feed": {
       "id": "PUBLIC_READBACK:system:feed",
@@ -69,10 +69,11 @@
       ],
       "label": "feed",
       "detail": [],
-      "status": "active",
+      "status": "resolved",
       "firstSeenAt": "2026-12-13T09:11:54.308Z",
-      "lastNoticeAt": "2026-12-13T09:11:54.308Z",
-      "lastSeenAt": "2026-12-13T09:11:54.308Z"
+      "lastNoticeAt": "2026-12-13T09:14:01.449Z",
+      "lastSeenAt": "2026-12-13T09:11:54.308Z",
+      "closedAt": "2026-12-13T09:14:01.449Z"
     },
     "PUBLIC_READBACK:system:entries": {
       "id": "PUBLIC_READBACK:system:entries",
@@ -103,13 +104,13 @@
       ],
       "label": "更新Run 45414870392",
       "detail": [
-        "27037分 / queued",
+        "27039分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-13T07:37:15.832Z",
-      "lastSeenAt": "2026-12-13T09:11:54.308Z"
+      "lastSeenAt": "2026-12-13T09:14:01.449Z"
     },
     "UPDATER_QUEUE:system:34748581842": {
       "id": "UPDATER_QUEUE:system:34748581842",
@@ -123,13 +124,13 @@
       ],
       "label": "更新Run 34748581842",
       "detail": [
-        "131057分 / queued",
+        "131059分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-13T07:37:15.832Z",
-      "lastSeenAt": "2026-12-13T09:11:54.308Z"
+      "lastSeenAt": "2026-12-13T09:14:01.449Z"
     }
   },
   "deliveries": {
@@ -1545,6 +1546,25 @@
         }
       ],
       "completedAt": "2026-12-13T09:11:56.714Z"
+    },
+    "49091111310:1": {
+      "id": "49091111310:1",
+      "status": "reserved",
+      "reservedAt": "2026-12-13T09:14:01.449Z",
+      "events": [
+        {
+          "id": "PUBLIC_READBACK:system:feed",
+          "type": "RECOVERED",
+          "severity": "WARNING",
+          "codes": [
+            "PUBLIC_READBACK_DIFFERENT"
+          ],
+          "label": "feed",
+          "date": null,
+          "scope": "feed",
+          "detail": []
+        }
+      ]
     }
   }
 }
