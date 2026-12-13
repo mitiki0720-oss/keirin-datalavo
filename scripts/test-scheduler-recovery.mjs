@@ -1,0 +1,34 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {schedulerReceipt,planSchedulerRecovery} from "./lib/scheduler-recovery.mjs";
+const date="2026-12-13", now=t=>new Date(date+"T"+t+"+09:00");
+const yaml=fs.readFileSync(new URL("../.github/workflows/update-today-race-data.yml",import.meta.url),"utf8");
+const fixture=()=>({now:now("11:43:00"),feed:{date,generatedAt:"2026/12/13 1:30:00",venues:[{}]},entries:{date,source:{provider:"KEIRIN.JP",fetchCompletedAt:"2026-12-13T01:30:00Z"},venues:[{}]},results:{date,source:{provider:"KEIRIN.JP"},venues:[{}]},runs:[{id:49043168420,event:"schedule",status:"completed",conclusion:"success",created_at:"2026-12-12T23:59:46Z"},{id:49056694545,event:"workflow_dispatch",status:"completed",conclusion:"success",created_at:"2026-12-13T01:00:00Z"}],workflowState:"active",updaterYaml:yaml});
+test("actual historical late cron records a lower bound, not exact occurrence",()=>{
+ const r=schedulerReceipt({run:{id:49043168420,event:"schedule",run_attempt:1,created_at:"2026-12-12T23:59:46Z",run_started_at:"2026-12-12T23:59:47Z"},cron:"13 8 * * *",observedAt:now("09:00:00")});
+ assert.equal(r.exactCronExpression,"13 8 * * *");assert.equal(r.latestPossibleSlotAt,"2026-12-12T08:13:00.000Z");assert.equal(r.minimumDeliveryDelayMinutes,946);assert.equal(r.exactOccurrenceKnown,false);
+});
+test("recovery receipt cannot be credited as schedule",()=>{
+ const r=schedulerReceipt({run:{id:10,event:"workflow_dispatch",created_at:"2026-12-13T02:00:00Z"},recoveryRunId:"25",observedAt:now("11:01:00")});
+ assert.equal(r.origin,"RECOVERY_REQUEST");assert.equal(r.exactCronExpression,null);assert.equal(r.minimumDeliveryDelayMinutes,null);
+});
+test("rerun preserves original delivery evidence and marks attempt",()=>{
+ const r=schedulerReceipt({run:{id:10,event:"schedule",run_attempt:2,created_at:"2026-12-13T01:13:00Z",run_started_at:"2026-12-13T01:35:00Z"},cron:"13 1 * * *",observedAt:now("10:40:00")});
+ assert.equal(r.rerun,true);assert.equal(r.runnerQueueMinutes,22);assert.equal(r.minimumDeliveryDelayMinutes,0);
+});
+test("invalid cron or future creation has no attributed slot",()=>{
+ for(const cron of ["*/5 * * * *","13 8 * * 1","99 8 * * *"]) assert.equal(schedulerReceipt({run:{event:"schedule",created_at:"2026-12-13T01:00:00Z"},cron,observedAt:now("11:00:00")}).latestPossibleSlotAt,null);
+});
+test("stale feed permits bounded current-day recovery only",()=>{const p=planSchedulerRecovery(fixture());assert.equal(p.dispatch,true);assert.equal(p.targetDate,date);assert.equal(p.requestedPhase,"auto");});
+test("fresh manually updated feed does not cause duplicate recovery despite old schedule",()=>{const f=fixture();f.feed.generatedAt="2026/12/13 2:35:00";assert.equal(planSchedulerRecovery(f).reason,"SNAPSHOTS_FRESH");});
+test("any queued, running or waiting updater blocks recovery",()=>{for(const status of ["queued","in_progress","pending","waiting","requested"]){const f=fixture();f.runs[0].status=status;assert.equal(planSchedulerRecovery(f).reason,"UPDATER_ALREADY_ACTIVE");}});
+test("recent failed or manual run also enforces cooldown",()=>{const f=fixture();f.runs[1].created_at="2026-12-13T02:30:00Z";f.runs[1].conclusion="failure";assert.equal(planSchedulerRecovery(f).reason,"RECOVERY_COOLDOWN");});
+test("no dispatch during initial grace, late final window or overnight",()=>{for(const t of ["00:01:00","06:31:59","23:25:00","23:53:00"]){const f=fixture();f.now=now(t);assert.equal(planSchedulerRecovery(f).reason,"OUTSIDE_RECOVERY_WINDOW");}});
+test("no dispatch for invalid, unavailable or empty run history",()=>{for(const runs of [null,[],[{id:1,status:"mystery",created_at:"2026-12-13T01:00:00Z"}]]){const f=fixture();f.runs=runs;assert.equal(planSchedulerRecovery(f).dispatch,false);}});
+test("disabled workflow, future day and future timestamp are fail closed",()=>{for(const mutate of [f=>f.workflowState="disabled_manually",f=>f.feed.date="2026-12-14",f=>f.entries.source.fetchCompletedAt="2026-12-13T03:00:00Z"]){const f=fixture();mutate(f);assert.equal(planSchedulerRecovery(f).dispatch,false);}});
+test("missed morning or midnight official entry checkpoint can recover even with fresh feed",()=>{for(const [t,fresh,old] of [["08:43:00","2026/12/12 23:35:00","2026-12-12T22:30:00Z"],["15:43:00","2026/12/13 6:35:00","2026-12-13T05:30:00Z"]]){const f=fixture();f.now=now(t);f.runs=[{id:1,event:"schedule",status:"completed",created_at:"2026-12-12T21:17:00Z"}];f.feed.generatedAt=fresh;f.entries.source.fetchCompletedAt=old;assert.equal(planSchedulerRecovery(f).dispatch,true);}});
+test("previous-day feed is not reclassified as current; only current day requested",()=>{const f=fixture();f.feed.date="2026-12-12";assert.equal(planSchedulerRecovery(f).targetDate,date);assert.equal(planSchedulerRecovery(f).dispatch,true);});
+test("near upcoming cron is not crowded by recovery request",()=>{const f=fixture();f.now=now("11:34:00");assert.equal(planSchedulerRecovery(f).reason,"NEXT_SCHEDULE_NEAR");});
+test("recovery leaves all input objects unchanged",()=>{const f=fixture();const s=JSON.stringify(f);planSchedulerRecovery(f);assert.equal(JSON.stringify(f),s);});
+test("recovery wiring remains separate from read-only monitor, with explicit date and shared updater",()=>{const w=fs.readFileSync(new URL("../.github/workflows/recover-today-race-data.yml",import.meta.url),"utf8");assert.match(w,/workflow_id = 'update-today-race-data.yml'/);assert.match(w,/target_date:record.plan.targetDate/);assert.match(w,/recovery_run_id:String\(context.runId\)/);assert.match(w,/ACCEPTED_NOT_VERIFIED/);assert.match(w,/cancel-in-progress: false/);assert.match(yaml,/group: keirin-today-race-data/);assert.match(yaml,/target_date/);assert.doesNotMatch(w,/git push|update:today-races:write/);});
