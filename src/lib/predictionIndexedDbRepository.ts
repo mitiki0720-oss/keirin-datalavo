@@ -3,7 +3,7 @@
 // Native IndexedDB writes only changed rows in an atomic, revision-checked transaction.
 import {getJstOperationalDate,isDailyWorkDate,PREDICTION_SLOT_STORAGE_KEY,PREDICTION_RESULT_STORAGE_KEY,PREDICTION_RETENTION_ENABLED,PREDICTION_RETENTION_JOURNAL} from "./predictionRetention";
 import {writePredictionSlotAndResult,clearSavedPredictionRace,readPredictionSaveGuards,isPredictionSlotCleared} from "./predictionSlotSave";
-import {appendPredictionReferenceArchive,PREDICTION_REFERENCE_ARCHIVE_KEY,type PredictionReferenceRecord} from "./predictionReferenceArchive";
+import {appendPredictionReferenceArchive,readPredictionReferenceArchive,PREDICTION_REFERENCE_ARCHIVE_KEY,type PredictionReferenceRecord} from "./predictionReferenceArchive";
 
 export const REPOSITORY_TEST_DB="kurari-keirin-prediction-repository-test-v1";
 const LOCK="kurari-data-labo-prediction-writes";
@@ -33,13 +33,13 @@ function done(tx:IDBTransaction){
   return new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error??Error("TRANSACTION_ABORTED"));tx.onerror=()=>{};});
 }
 function req<T>(r:IDBRequest<T>){return new Promise<T>((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error??Error("REQUEST_FAILED"));});}
-function open(databaseName=REPOSITORY_TEST_DB){
+function open(databaseName=REPOSITORY_TEST_DB,existingOnly=false){
   return new Promise<IDBDatabase>((resolve,reject)=>{
     const r=indexedDB.open(databaseName,1);let blocked=false;
     r.onblocked=()=>{blocked=true;reject(Error("IDB_OPEN_BLOCKED"));};
     r.onerror=()=>reject(r.error??Error("IDB_OPEN_FAILED"));
     r.onupgradeneeded=()=>{
-      if(blocked){r.transaction?.abort();return;}
+      if(blocked||existingOnly){r.transaction?.abort();return;}
       for(const name of names)r.result.createObjectStore(name,{keyPath:"id"});
       r.result.createObjectStore("meta");
       r.transaction!.objectStore("meta").add(0,"revision");
@@ -81,9 +81,9 @@ function adapter(s:Snapshot){
     next:():Snapshot=>({revision:s.revision,slots:JSON.parse(m.get(PREDICTION_SLOT_STORAGE_KEY)??"{}"),
       results:JSON.parse(m.get(PREDICTION_RESULT_STORAGE_KEY)??"{}"),references:JSON.parse(m.get(PREDICTION_REFERENCE_ARCHIVE_KEY)??"[]")})};
 }
-async function locked<T>(action:(db:IDBDatabase)=>Promise<T>,databaseName=REPOSITORY_TEST_DB){
+async function locked<T>(action:(db:IDBDatabase)=>Promise<T>,databaseName=REPOSITORY_TEST_DB,existingOnly=false){
   if(typeof navigator.locks?.request!=="function")throw Error("WEB_LOCK_REQUIRED");
-  return navigator.locks.request(LOCK,{mode:"exclusive"},async()=>{const db=await open(databaseName);try{return await action(db);}finally{db.close();}});
+  return navigator.locks.request(LOCK,{mode:"exclusive"},async()=>{const db=await open(databaseName,existingOnly);try{return await action(db);}finally{db.close();}});
 }
 export async function readRepositorySnapshot(){return locked(read);}
 async function commit(db:IDBDatabase,before:Snapshot,next:Snapshot,authorize:()=>boolean,migration?:MigrationSnapshot){
@@ -106,7 +106,7 @@ async function commit(db:IDBDatabase,before:Snapshot,next:Snapshot,authorize:()=
   };
   try{await completion;}catch(error){throw Error(reason,{cause:error});}
 }
-async function mutate(expectedRevision:number,plan:(s:Snapshot)=>{decision:Decision;next?:Snapshot;reason?:string},authorize:()=>boolean=()=>true):Promise<Outcome>{
+async function mutate(expectedRevision:number,plan:(s:Snapshot)=>{decision:Decision;next?:Snapshot;reason?:string},authorize:()=>boolean=()=>true,databaseName=REPOSITORY_TEST_DB):Promise<Outcome>{
   return locked(async db=>{
     const before=await read(db);
     if(before.revision!==expectedRevision)return {status:"blocked",revision:before.revision,reason:"REVISION_CONFLICT"};
@@ -122,7 +122,7 @@ async function mutate(expectedRevision:number,plan:(s:Snapshot)=>{decision:Decis
     // A transaction can finish after a deadline; this prototype never claims formal
     // eligibility in that case. D03 must implement the visibility/settlement gate.
     return authorize()?{status:"saved",revision:actual.revision}:{status:"committed-needs-review",revision:actual.revision,reason:"POST_COMMIT_GUARD_CHANGED"};
-  });
+  },databaseName,databaseName===PRODUCTION_CANDIDATE_DB);
 }
 // Synthetic seed only: no localStorage access and no merge into a populated store.
 export async function seedTestRepository(seed:Omit<Snapshot,"revision">){
@@ -145,13 +145,13 @@ export async function saveRepositoryFormal(input:{expectedRevision:number;slot:S
     return out==="saved"?{decision:"saved",next:a.next()}:{decision:"blocked",reason:out};
   },gate);
 }
-export async function appendRepositoryReference(expectedRevision:number,record:PredictionReferenceRecord){
+export async function appendRepositoryReference(expectedRevision:number,record:PredictionReferenceRecord,authorize:()=>boolean=()=>true,databaseName=REPOSITORY_TEST_DB){
   const value=structuredClone(record);
   return mutate(expectedRevision,s=>{
     if(!isDailyWorkDate(value.date))return {decision:"blocked",reason:"INVALID_DATE"};
     const a=adapter(s),out=appendPredictionReferenceArchive(a,value);
     return out==="saved"?{decision:"saved",next:a.next()}:{decision:out};
-  });
+  },authorize,databaseName);
 }
 export async function saveRepositoryResult(expectedRevision:number,key:string,value:Result){
   const next=structuredClone(value);
@@ -167,13 +167,13 @@ export async function saveRepositoryResult(expectedRevision:number,key:string,va
     return {decision:"saved",next:{...s,results:{...s.results,[key]:next}}};
   });
 }
-export async function clearRepositorySlot(expectedRevision:number,target:Target,confirmed:boolean){
+export async function clearRepositorySlot(expectedRevision:number,target:Target,confirmed:boolean,authorize:()=>boolean=()=>true,databaseName=REPOSITORY_TEST_DB){
   const value=structuredClone(target);
   return mutate(expectedRevision,s=>{
     if(!confirmed)return {decision:"blocked",reason:"CONFIRMATION_REQUIRED"};
     const a=adapter(s),out=clearSavedPredictionRace(a,value,s.slots as Parameters<typeof clearSavedPredictionRace>[2]);
     return out==="saved"?{decision:"saved",next:a.next()}:{decision:"blocked",reason:"CLEAR_GUARD"};
-  },()=>confirmed&&value.date===getJstOperationalDate());
+  },()=>confirmed&&value.date===getJstOperationalDate()&&authorize(),databaseName);
 }
 
 // D03b2: existing validated-save callback executes on a fresh isolated snapshot.
@@ -183,9 +183,9 @@ export async function clearRepositorySlot(expectedRevision:number,target:Target,
 type WorkStorage=Pick<Storage,"getItem"|"setItem"|"removeItem">;
 export async function saveRepositoryPreparedFormal(input:{
   expectedRevision:number;target:{raceKey:string;date:string;venue:string;raceNumber:number};
-  deadlineMs:number;authorize:()=>boolean;prepare:(store:WorkStorage)=>{status:string};
+  deadlineMs:number;authorize:()=>boolean;prepare:(store:WorkStorage)=>{status:string};databaseName?:string;
 }):Promise<Outcome>{
-  const {expectedRevision,target,deadlineMs,authorize,prepare}=input,key=target.raceKey;
+  const {expectedRevision,target,deadlineMs,authorize,prepare,databaseName=REPOSITORY_TEST_DB}=input,key=target.raceKey;
   const gate=()=>Number.isFinite(deadlineMs)&&Date.now()<deadlineMs&&getJstOperationalDate()===target.date&&authorize();
   return locked(async db=>{
     const before=await read(db),blocked=(reason:string):Outcome=>({status:"blocked",revision:before.revision,reason});
@@ -216,14 +216,18 @@ export async function saveRepositoryPreparedFormal(input:{
     // Publication is not a new pre-race observation. The identical original and
     // candidate pair were already durable before cutoff. If the gate closes
     // before publication starts, keep pending; do not auto-promote on retry.
+    // Do not grant new formal admission after cutoff. If publication itself fails,
+    // the original and candidate result remain in pending storage. The recorded
+    // local durableAt is proof of readback of the immutable pair, not of final
+    // transaction completion or independent sealing.
     await commit(db,actual,published,gate);
     if(!equal(await read(db),published))throw Error("IDB_PUBLICATION_READBACK_MISMATCH");
     return {status:"saved",revision:published.revision};
-  });
+  },databaseName,databaseName===PRODUCTION_CANDIDATE_DB);
 }
 // Automatic result/alias updates reuse the existing guarded delta writer on
 // a fresh in-memory adapter. No deletions permitted by this QA bulk path.
-export async function applyRepositoryWorkDelta(expectedRevision:number,prepare:(store:WorkStorage)=>boolean,authorize:()=>boolean){
+export async function applyRepositoryWorkDelta(expectedRevision:number,prepare:(store:WorkStorage)=>boolean,authorize:()=>boolean,databaseName=REPOSITORY_TEST_DB){
   return mutate(expectedRevision,s=>{
     const a=adapter(s);
     if(!prepare(a))return {decision:"blocked",reason:"LEGACY_DELTA_GUARD"};
@@ -231,7 +235,7 @@ export async function applyRepositoryWorkDelta(expectedRevision:number,prepare:(
     if(!equal(next.references,s.references)||Object.keys(s.slots).some(k=>!Object.hasOwn(next.slots,k))
       ||Object.keys(s.results).some(k=>!Object.hasOwn(next.results,k)))return {decision:"blocked",reason:"BULK_DELETE_BLOCKED"};
     return equal(s,next)?{decision:"unchanged"}:{decision:"saved",next};
-  },authorize);
+  },authorize,databaseName);
 }
 
 // D04: copy-only bridge into the same TEST repository read by the actual QA UI.
@@ -312,3 +316,66 @@ export async function copyLegacyIntoProductionCandidate(source:LegacyReader,expe
   return copyLegacyRepository(source,PRODUCTION_CANDIDATE_DB,expectedHash);
 }
 
+
+// D05b rehearsal: localStorage fence plus IDB activation receipt. Never
+// remove the fence on an error: that would permit split-brain legacy writes.
+// Production UI does NOT enable this entry point until release approval.
+export const PRODUCTION_BACKEND_FENCE="kurari-data-labo-prediction-backend-v1";
+type Activation={version:1;state:"ACTIVE";sha256:string;activatedAt:string};
+type FenceStore=Pick<Storage,"getItem"|"setItem">;
+const validHash=(v:string|null):v is string=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
+async function activationMeta(db:IDBDatabase){
+  const tx=db.transaction("meta","readonly"),completion=done(tx);
+  try{const value=await req(tx.objectStore("meta").get("activation")) as Activation|undefined;await completion;return value;}
+  catch(e){await completion.catch(()=>{});throw e;}
+}
+export function activeLegacyMatches(source:LegacyReader,hash:string,raw:(string|null)[]){
+  return validHash(hash)&&source.getItem(PRODUCTION_BACKEND_FENCE)===hash&&legacyAllowed(source)
+    &&raw.length===legacyKeys.length&&legacyKeys.every((k,i)=>source.getItem(k)===raw[i]);
+}
+export async function candidateHasActivation(){
+  if(typeof indexedDB.databases!=="function")throw Error("IDB_ENUMERATION_REQUIRED");
+  if(!(await indexedDB.databases()).some(v=>v.name===PRODUCTION_CANDIDATE_DB))return false;
+  return locked(async db=>(await activationMeta(db))!==undefined,PRODUCTION_CANDIDATE_DB,true);
+}
+export async function activateProductionCandidateForRehearsal(source:FenceStore,hash:string,confirmed:boolean){
+  if(!confirmed||!validHash(hash)||typeof indexedDB.databases!=="function")throw Error("ACTIVATION_CONFIRMATION_REQUIRED");
+  if(!(await indexedDB.databases()).some(v=>v.name===PRODUCTION_CANDIDATE_DB))throw Error("CANDIDATE_MISSING");
+  return locked(async db=>{
+    if(source.getItem(PRODUCTION_BACKEND_FENCE)!==null||await activationMeta(db)!==undefined)throw Error("ACTIVATION_ALREADY_STARTED");
+    const copied=await migrationMeta(db),snapshot=await read(db),raw=legacySnapshot(source);
+    if(!copied||copied.state!=="SNAPSHOT_COPIED"||copied.sha256!==hash||!equal(raw,copied.raw)
+      ||!equal(snapshot,{revision:1,...parseLegacy(raw)}))throw Error("CANDIDATE_NOT_CURRENT");
+    const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(raw)));
+    if(Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("")!==hash)throw Error("CANDIDATE_HASH_MISMATCH");
+    // Unknown/pending originals remain protected; do not silently drop them
+    // or activate when legacy loaders cannot safely interpret them.
+    if(Object.values(snapshot.slots).some(v=>!object(v)||v.saveState==="pending"||!isDailyWorkDate(v.date)||typeof v.venue!=="string"||typeof v.raceNumber!=="number"))
+      throw Error("PENDING_OR_UNKNOWN_SLOT_REQUIRES_REVIEW");
+    if(Object.values(snapshot.results).some(v=>!object(v)||!isDailyWorkDate(v.date)||typeof v.venue!=="string"||typeof v.raceNumber!=="number"))
+      throw Error("UNKNOWN_RESULT_REQUIRES_REVIEW");
+    readPredictionReferenceArchive(adapter(snapshot));
+    const same=()=>legacyAllowed(source)&&legacyKeys.every((k,i)=>source.getItem(k)===raw[i]);
+    if(!same()||source.getItem(PRODUCTION_BACKEND_FENCE)!==null)throw Error("SOURCE_CHANGED");
+    // Fence first: a crash after this point must STOP, not fall back.
+    source.setItem(PRODUCTION_BACKEND_FENCE,hash);
+    if(!activeLegacyMatches(source,hash,raw))throw Error("FENCE_READBACK_MISMATCH");
+    const receipt:Activation={version:1,state:"ACTIVE",sha256:hash,activatedAt:new Date().toISOString()};
+    const tx=db.transaction("meta","readwrite"),completion=done(tx);
+    try{tx.objectStore("meta").add(receipt,"activation");}catch(e){try{tx.abort();}catch{}await completion.catch(()=>{});throw e;}
+    await completion;
+    if(!equal(await activationMeta(db),receipt)||!activeLegacyMatches(source,hash,raw)||!equal(await read(db),snapshot))throw Error("ACTIVATION_READBACK_MISMATCH");
+    return {status:"ACTIVE" as const,revision:snapshot.revision,sha256:hash,deletableCount:0 as const};
+  },PRODUCTION_CANDIDATE_DB,true);
+}
+export async function readActiveProductionRepository(source:LegacyReader,hash:string){
+  if(!validHash(hash)||source.getItem(PRODUCTION_BACKEND_FENCE)!==hash)throw Error("ACTIVATION_FENCE_MISSING_OR_INVALID");
+  return locked(async db=>{
+    const receipt=await activationMeta(db),copied=await migrationMeta(db);
+    if(!receipt||receipt.version!==1||receipt.state!=="ACTIVE"||receipt.sha256!==hash||
+      !copied||copied.version!==1||copied.sha256!==hash||!activeLegacyMatches(source,hash,copied.raw))throw Error("ACTIVE_REPOSITORY_DIVERGENCE");
+    const snapshot=await read(db);
+    if(snapshot.revision<1||!activeLegacyMatches(source,hash,copied.raw))throw Error("ACTIVE_REPOSITORY_DIVERGENCE");
+    return {snapshot,raw:copied.raw};
+  },PRODUCTION_CANDIDATE_DB,true);
+}

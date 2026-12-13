@@ -1,0 +1,50 @@
+// Rehearsal only, isolated synthetic browser context. No user data.
+import assert from "node:assert/strict";
+import {chromium} from "playwright";
+const browser=await chromium.launch({headless:true});
+const base=process.env.IDB_RELEASE_QA_ROOT??"http://127.0.0.1:4175/";
+const ctx=await browser.newContext({viewport:{width:1440,height:900}});
+const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+const sk="kurari-data-labo-prediction-slots",rk="kurari-data-labo-prediction-results",ref="kurari:prediction-reference-archive:v1",fence="kurari-data-labo-prediction-backend-v1";
+const date=new Date(Date.now()+7*3600000).toISOString().slice(0,10);
+const venue="TEST_ONLY",raceId="99"+date.replaceAll("-","")+"010001",target={raceKey:"TEST_ONLY",date,venue,raceNumber:1};
+const raw="TEST_ONLY 移行元原文 000123";
+const history={...target,raw,kind:"reference",savedAt:date+"T00:00:00+09:00",reasons:["TEST_ONLY"]};
+const values={[sk]:"{}",[rk]:"{}",[ref]:JSON.stringify([history])};
+const fixture={date,venues:[{id:venue,venue,slug:"test-only",venueCode:"99",session:"day",raceIds:[raceId],races:[{raceNo:1,time:"23:59",raceOperationStatus:"scheduled",resultStatus:"pending",riders:[]}]}]};
+try{
+ await ctx.addInitScript(values=>{for(const [k,v] of Object.entries(values))if(localStorage.getItem(k)===null)localStorage.setItem(k,v);localStorage.setItem("kurari-boat-data-labo-private","sentinel");},values);
+ await ctx.route("**/data/races/today.generated.json*",r=>r.fulfill({json:fixture}));
+ await ctx.route("**/scripts/debug/today.generated.local.json*",r=>r.fulfill({json:fixture}));
+ await ctx.route("**/data/races/keirin-jp-entries.generated.json*",r=>r.fulfill({json:{date,venues:[]}}));
+ await page.goto(base+"#prediction-page");
+ await page.getByRole("button",{name:/^1Rの素材をコピー$/}).first().waitFor({timeout:120000});
+ await page.getByText("作業データの日次整理（JST 02:00）",{exact:true}).click();
+ await page.getByText("IndexedDB移行準備（初回のみ・切替なし）",{exact:true}).click();
+ await page.getByRole("button",{name:"移行前の件数・容量を確認"}).click();
+ await page.getByText("正式 0件 ／ 成績 0件 ／ 参考履歴 1件",{exact:true}).waitFor();
+ await page.getByLabel(/他の競輪タブを閉じ/).check();
+ page.once("dialog",d=>d.accept());await page.getByRole("button",{name:"確認済み原本をコピー（切替・削除なし）"}).click();
+ await page.getByRole("status").filter({hasText:"COPY_VERIFIED"}).waitFor({timeout:30000});
+ assert.equal(await page.evaluate(k=>localStorage.getItem(k),fence),null);
+ page.once("dialog",d=>d.accept());await page.getByRole("button",{name:"試験専用：保存先切替"}).click();
+ await page.getByRole("button",{name:/^1Rの素材をコピー$/}).first().waitFor({timeout:120000});
+ await page.waitForFunction(k=>/^[a-f0-9]{64}$/.test(localStorage.getItem(k)??""),fence);
+ const read=()=>page.evaluate(async k=>{const api=await import("/src/lib/predictionIndexedDbRepository.ts");return (await api.readActiveProductionRepository(localStorage,localStorage.getItem(k))).snapshot;},fence);
+ const before=await read();assert.equal(before.references.length,1);
+ const newRaw=[`【${date} ${venue} 1R】`,"date: "+date,"venue: "+venue,"race: 1R","raceSelectGrade: C","purchaseDecision: SKIP","purchasePoints: 0","investmentYen: 0","【出走表】","TEST_ONLY","【並び】","TEST_ONLY","【展開】","■参考分析（購入・正式成績対象外）","参考本線候補: 判定不能","参考別展開候補: 判定不能","【買い目】","なし","【影目】","なし","【設計メモ】","projectRuleVersion: v1.3","analysisStatus: PARTIAL","analysisTimeClass: POST_START_REFERENCE","evaluationEligibility: REFERENCE_ONLY","analysisGrade: C","DB_ACCESS: DB_PARTIAL","oddsQuality: ASOF_UNVERIFIED","weatherApplicability: UNKNOWN","predictionStatus: HOLD","candidateCount: 0","reasonCodes: TEST_ONLY","purchaseFinalizedAt: null"].join("\n");
+ const draft=page.getByPlaceholder(/ここにGPTの予想文を貼り付け/);
+ await draft.fill(newRaw);await page.getByRole("button",{name:"判定・保存",exact:true}).click();
+ await page.getByRole("status").filter({hasText:"Web内に保存しました"}).waitFor({timeout:45000});
+ const after=await read();assert.equal(after.references.length,2);assert.equal(after.references[1].raw,newRaw);
+ assert.deepEqual(await page.evaluate(keys=>keys.map(k=>localStorage.getItem(k)),[sk,rk,ref,"kurari-boat-data-labo-private"]),["{}","{}",values[ref],"sentinel"]);
+ await page.reload();await page.getByRole("button",{name:/^1Rの素材をコピー$/}).first().waitFor({timeout:120000});
+ assert.deepEqual(await read(),after);
+ // Simulate an obsolete tab changing the original source, then reload: no fallback.
+ await page.evaluate(k=>localStorage.setItem(k,"[]"),ref);await page.reload();
+ await page.getByRole("alert").filter({hasText:"保存・出力を停止しました"}).waitFor({timeout:30000});
+ assert.equal(await page.evaluate(k=>localStorage.getItem(k),ref),"[]");
+ assert.match(await page.evaluate(k=>localStorage.getItem(k),fence),/^[a-f0-9]{64}$/);
+ assert.deepEqual(errors,[]);
+ console.log("STEP05_D05B_CUTOVER_REHEARSAL_PASS",JSON.stringify({copyVerified:true,activated:true,referenceAppend:true,reload:true,legacyUnchangedBeforeConflict:true,divergenceBlocked:true}));
+}finally{await ctx.close();await browser.close();}
