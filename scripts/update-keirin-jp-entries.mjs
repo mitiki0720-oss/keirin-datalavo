@@ -455,29 +455,44 @@ async function fetchRace(raceNumber, raceMeta) {
     return createErrorRace(raceNumber, "encParaR missing");
   }
 
-  const entryData = await fetchJson(
-    buildJsonUrl(raceParameter, "JSJ006"),
-  );
+  const entryUrl = buildJsonUrl(raceParameter, "JSJ006");
+  const entryData = await fetchJson(entryUrl);
+  const entryFetchedAt = new Date().toISOString();
   const detailResponse = await fetchJson(buildJsonUrl(raceParameter, "JSJ001"));
   const detailData = detailResponse?.C0201data ?? {};
 
   let lineupData = null;
+  let lineupFetchedAt = null;
+  const lineupUrl = buildJsonUrl(raceParameter, "JSJ005");
 
   try {
-    lineupData = await fetchJson(
-      buildJsonUrl(raceParameter, "JSJ005"),
-    );
+    lineupData = await fetchJson(lineupUrl);
+    lineupFetchedAt = new Date().toISOString();
   } catch {
     lineupData = null;
   }
 
-  return createRaceEntry(
+  const race = createRaceEntry(
     raceNumber,
     raceMeta,
     entryData,
     lineupData,
     detailData,
   );
+  // Per-race acquisition metadata, not a later global snapshot timestamp.
+  // A preserved earlier race retains its original observation unchanged.
+  if (lineupFetchedAt && race.officialLineup.positions.length) {
+    race.officialLineup.evidence = {
+      date: normalizeDate(detailData.selKaisai),
+      venueCode: clean(detailData.selKjyoCd),
+      raceNo: raceNumber,
+      entryUrl: entryUrl.toString(),
+      entryFetchedAt,
+      lineupUrl: lineupUrl.toString(),
+      lineupFetchedAt,
+    };
+  }
+  return race;
 }
 
 async function fetchVenue(venue) {

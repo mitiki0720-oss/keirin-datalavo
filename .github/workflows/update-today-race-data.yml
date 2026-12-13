@@ -239,6 +239,11 @@ jobs:
           );
           NODE
 
+      - name: Report lineup evidence for every venue and race
+        if: steps.write_window.outputs.run_update == 'true'
+        continue-on-error: true
+        run: node scripts/check-lineup-daily-quality.mjs
+
       - name: Archive Review official results
         id: review_official_archive
         if: steps.write_window.outputs.run_update == 'true' && (github.event.schedule == '47 14 * * *' || github.event.schedule == '53 14 * * *')
