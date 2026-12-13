@@ -31,6 +31,12 @@ function validReport(r,meta,now) {
     !r.counts||!Number.isInteger(r.officialCount)||!r.rows.every(x=>raceKey(x?.key)&&typeof x.identity==="boolean"&&
       Number.isInteger(x.riderCount)&&x.riderCount>=0&&["VERIFIED_KDREAMS","VERIFIED_CROSS_SOURCE","HOLD_EVIDENCE","HOLD_NOT_ACQUIRED","GIRLS_EXCLUDED","EXCLUDED_OPERATION"].includes(x.status))||
     new Set(r.rows.map(x=>x.key)).size!==r.rows.length) return false;
+  if(r.queueObservation!==undefined){
+    const q=r.queueObservation;
+    if(q!==null&&(q?.schema!=="queue-observation-v1"||typeof q.complete!=="boolean"||!Array.isArray(q.stale)||!Array.isArray(q.terminal)||!Array.isArray(q.errors)||
+      !q.terminal.every(id=>Number.isSafeInteger(id)&&id>0)||!q.stale.every(x=>Number.isSafeInteger(x?.id)&&x.id>0&&Number.isInteger(x.ageMinutes)&&x.ageMinutes>=1440&&typeof x.conflict==="boolean")||
+      new Set(q.stale.map(x=>x.id)).size!==q.stale.length||q.stale.some(x=>q.terminal.includes(x.id))))return false;
+  }
   const c=r.counts, rows=r.rows;
   // Legacy reports can be read, but a wrong-day feed can never identify current-day R incidents.
   if(r.scopeState!==undefined&&!["CURRENT_DAY","WAITING_INITIAL","DATE_MISMATCH"].includes(r.scopeState))return false;
@@ -47,6 +53,7 @@ function validReport(r,meta,now) {
 function familyOf(code) {
   if(["SCHEDULE_HEARTBEAT_MISSING","SCHEDULE_HEARTBEAT_STOPPED","SCHEDULE_SUCCESS_STALE"].includes(code)) return "SCHEDULE_HEARTBEAT";
   if(["NEAR_START_LINEUP_HOLD","PAST_START_EVIDENCE_HOLD","LINEUP_QUALITY_REGRESSION"].includes(code))return "LINEUP_EVIDENCE";
+  if(["STALE_QUEUED_RUN_HOLD","QUEUE_STATE_CONFLICT"].includes(code))return "UPDATER_QUEUE";
   if(code.startsWith("PUBLIC_READBACK_"))return "PUBLIC_READBACK";
   if(["UPDATE_RUN_FAILED","UPDATE_RUN_STALLED"].includes(code))return "UPDATE_RUN";
   if(["SCHEDULE_FAILED","SCHEDULE_STALLED","RUNNER_START_DELAY"].includes(code))return "SCHEDULE_RUN";
@@ -59,10 +66,10 @@ function collect(r) {
     if(scoped(code,key)&&(r.feedDate!==r.date||(r.entriesDate!==undefined&&r.entriesDate!==r.date)||(r.scopeState&&r.scopeState!=="CURRENT_DAY")))continue;
     const family=familyOf(code), date=scoped(code,key)?r.date:null;
     // Run IDs and timestamps are evidence, not incident identity.
-    const scope=date?String(key??"unknown"):family==="PUBLIC_READBACK"?String(key??"unknown"):"global";
+    const scope=date?String(key??"unknown"):family==="PUBLIC_READBACK"||family==="UPDATER_QUEUE"?String(key??"unknown"):"global";
     const id=[family,date??"system",scope].join(":");
     const old=result.get(id), row=r.rows.find(x=>x.key===key);
-    const x=old??{id,family,date,scope,severity,codes:[],label:row?clean(row.venue)+" "+row.raceNo+"R":clean(scope),detail:[]};
+    const x=old??{id,family,date,scope,severity,codes:[],label:family==="UPDATER_QUEUE"?"更新Run "+clean(scope):family==="QUEUE_INSPECTION_UNAVAILABLE"?"待機Run全件監視":row?clean(row.venue)+" "+row.raceNo+"R":clean(scope),detail:[]};
     if(level(severity)>level(x.severity))x.severity=severity;
     if(!x.codes.includes(code))x.codes.push(code);
     if(detail!=null)x.detail.push(clean(detail));
@@ -77,6 +84,8 @@ function trustworthyData(r) {
 }
 function canRecover(x,r) {
   if(x.family==="MONITOR_HEALTH")return true;
+  if(x.family==="UPDATER_QUEUE")return r.queueObservation?.complete===true&&r.queueObservation.terminal.includes(Number(x.scope));
+  if(x.family==="QUEUE_INSPECTION_UNAVAILABLE")return r.queueObservation?.complete===true;
   if(r.feedDate!==r.date||(r.entriesDate!==undefined&&r.entriesDate!==r.date)||(r.scopeState&&r.scopeState!=="CURRENT_DAY"))return false;
   if(x.family==="PUBLIC_READBACK")return r.publicReadback.some(p=>p.key===x.scope&&p.status==="MATCH"&&p.date===r.date);
   if(x.family==="BASELINE_UNAVAILABLE_OR_INCOMPLETE")return r.baselineCompared===true&&trustworthyData(r);
@@ -165,7 +174,7 @@ export function buildQualityMessage(events,{report,meta,now}) {
   const names={OPEN:"異常発生",ESCALATED:"重大化",CONTINUING:"異常継続",RECOVERED:"復旧確認"};
   const text=["【KURARI DATA LAVO｜運用品質通知】","取得・監視・公開状態のみ。的中通知・予想評価ではありません。",
     "通知時刻: "+new Date(now.getTime()+9*hour).toISOString().replace("Z","+09:00")+" (JST)",...(report?.counts?["監視時刻: "+new Date(finiteTime(report.observedAt)+9*hour).toISOString().replace("Z","+09:00")+" (JST)",(report.feedDate!==report.date||(report.scopeState&&report.scopeState!=="CURRENT_DAY")?"当日R監査: 未実施（開催日不一致・初回更新待ち）":"参考監視集計: "+report.counts.races+"R / PASS "+report.counts.pass+" / HOLD "+report.counts.hold)]:[]),
-    ...events.map(e=>"["+names[e.type]+"] "+e.severity+" "+clean(e.label)+" "+e.codes.join(",")+(e.date?" / "+e.date:"")),
+    ...events.map(e=>"["+names[e.type]+"] "+e.severity+" "+clean(e.label)+" "+e.codes.join(",")+(e.date?" / "+e.date:"")+(e.id.startsWith("UPDATER_QUEUE:")?" / "+e.detail.map(clean).join(" / "):"")),
     ...(meta?.id?["監視ログ: https://github.com/mitiki0720-oss/keirin-datalavo/actions/runs/"+Number(meta.id)]:[]),
     "復旧は該当監視項目に限定。未解決HOLDの解除を意味しません。"].join("\n");
   if(text.length>39000)throw Error("Quality alert message too long; refuse partial delivery");

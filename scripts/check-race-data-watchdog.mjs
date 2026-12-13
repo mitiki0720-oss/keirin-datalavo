@@ -22,7 +22,7 @@ let api={};
 try { api=parse(read(process.argv[2]??".tmp/race-watchdog-runs.json")); } catch(e) { console.warn("Run history unavailable:",e.message); }
 const now=new Date();
 const report=inspectRaceWatchdog({now,feed:parse(feedRaw),entries:parse(entriesRaw),previousFeed,previousEntries,
-  updaterYaml:read(".github/workflows/update-today-race-data.yml"),runs:api.runs,workflowState:api.state});
+  updaterYaml:read(".github/workflows/update-today-race-data.yml"),runs:api.runs,workflowState:api.state,queueObservation:api.queueObservation??null});
 report.baselineCommit=baselineCommit;
 report.commit=git("rev-parse","HEAD");
 report.sourceSha256={feed:sha(feedRaw),entries:sha(entriesRaw)};
