@@ -1,6 +1,6 @@
 {
   "schema": "quality-alert-ledger-v1",
-  "lastReportAt": "2026-12-13T07:35:45.276Z",
+  "lastReportAt": "2026-12-13T08:04:16.851Z",
   "incidents": {
     "FEED_STALE:system:global": {
       "id": "FEED_STALE:system:global",
@@ -34,12 +34,12 @@
       ],
       "label": "global",
       "detail": [
-        "111"
+        "140"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T06:36:46.950Z",
       "lastNoticeAt": "2026-12-13T07:37:15.832Z",
-      "lastSeenAt": "2026-12-13T07:39:02.263Z"
+      "lastSeenAt": "2026-12-13T08:06:23.084Z"
     },
     "LINEUP_EVIDENCE:2026-12-13:28|1": {
       "id": "LINEUP_EVIDENCE:2026-12-13:28|1",
@@ -55,7 +55,7 @@
       "status": "active",
       "firstSeenAt": "2026-12-13T01:30:29.868Z",
       "lastNoticeAt": "2026-12-13T07:37:15.832Z",
-      "lastSeenAt": "2026-12-13T07:39:02.263Z"
+      "lastSeenAt": "2026-12-13T08:06:23.084Z"
     },
     "PUBLIC_READBACK:system:feed": {
       "id": "PUBLIC_READBACK:system:feed",
@@ -68,11 +68,10 @@
       ],
       "label": "feed",
       "detail": [],
-      "status": "resolved",
-      "firstSeenAt": "2026-12-13T07:37:15.832Z",
-      "lastNoticeAt": "2026-12-13T07:39:02.263Z",
-      "lastSeenAt": "2026-12-13T07:37:15.832Z",
-      "closedAt": "2026-12-13T07:39:02.263Z"
+      "status": "active",
+      "firstSeenAt": "2026-12-13T08:06:23.084Z",
+      "lastNoticeAt": "2026-12-13T08:06:23.084Z",
+      "lastSeenAt": "2026-12-13T08:06:23.084Z"
     },
     "PUBLIC_READBACK:system:entries": {
       "id": "PUBLIC_READBACK:system:entries",
@@ -85,11 +84,10 @@
       ],
       "label": "entries",
       "detail": [],
-      "status": "resolved",
-      "firstSeenAt": "2026-12-13T07:37:15.832Z",
-      "lastNoticeAt": "2026-12-13T07:39:02.263Z",
-      "lastSeenAt": "2026-12-13T07:37:15.832Z",
-      "closedAt": "2026-12-13T07:39:02.263Z"
+      "status": "active",
+      "firstSeenAt": "2026-12-13T08:06:23.084Z",
+      "lastNoticeAt": "2026-12-13T08:06:23.084Z",
+      "lastSeenAt": "2026-12-13T08:06:23.084Z"
     },
     "UPDATER_QUEUE:system:45414870392": {
       "id": "UPDATER_QUEUE:system:45414870392",
@@ -103,13 +101,13 @@
       ],
       "label": "更新Run 45414870392",
       "detail": [
-        "26945分 / queued",
+        "26973分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-13T07:37:15.832Z",
-      "lastSeenAt": "2026-12-13T07:39:02.263Z"
+      "lastSeenAt": "2026-12-13T08:06:23.084Z"
     },
     "UPDATER_QUEUE:system:34748581842": {
       "id": "UPDATER_QUEUE:system:34748581842",
@@ -123,13 +121,13 @@
       ],
       "label": "更新Run 34748581842",
       "detail": [
-        "130964分 / queued",
+        "130993分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-13T07:37:15.832Z",
-      "lastSeenAt": "2026-12-13T07:39:02.263Z"
+      "lastSeenAt": "2026-12-13T08:06:23.084Z"
     }
   },
   "deliveries": {
@@ -1317,6 +1315,37 @@
         }
       ],
       "completedAt": "2026-12-13T07:39:05.306Z"
+    },
+    "49085095013:1": {
+      "id": "49085095013:1",
+      "status": "reserved",
+      "reservedAt": "2026-12-13T08:06:23.084Z",
+      "events": [
+        {
+          "id": "PUBLIC_READBACK:system:feed",
+          "type": "OPEN",
+          "severity": "WARNING",
+          "codes": [
+            "PUBLIC_READBACK_DIFFERENT"
+          ],
+          "label": "feed",
+          "date": null,
+          "scope": "feed",
+          "detail": []
+        },
+        {
+          "id": "PUBLIC_READBACK:system:entries",
+          "type": "OPEN",
+          "severity": "WARNING",
+          "codes": [
+            "PUBLIC_READBACK_DIFFERENT"
+          ],
+          "label": "entries",
+          "date": null,
+          "scope": "entries",
+          "detail": []
+        }
+      ]
     }
   }
 }
