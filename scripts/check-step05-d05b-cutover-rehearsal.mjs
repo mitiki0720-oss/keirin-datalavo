@@ -113,4 +113,39 @@ try{
    assert.deepEqual(await p.evaluate(keys=>keys.map(k=>localStorage.getItem(k)),[sk,rk,ref,"kurari-boat-data-labo-private"]),["{}","{}",values[ref],"sentinel"]);
    console.log("STEP05_D05B_INTERRUPTED_ACTIVATION_PASS",JSON.stringify({fenceRetained:true,noReceipt:true,changedSourceBlocked:true,explicitResume:true,originalUnchanged:true}));
  }finally{await recoveryCtx.close();}
+ const conflictCtx=await browser.newContext({viewport:{width:1440,height:900}});
+ try{
+   const p=await conflictCtx.newPage();await p.clock.setFixedTime(new Date(date+"T11:00:00+09:00"));
+   const originalResult={...target,investment:0,hitStatus:"pending"};
+   const oldValues={...values,[rk]:JSON.stringify({TEST_ONLY:originalResult})};
+   await conflictCtx.addInitScript(values=>{for(const [k,v] of Object.entries(values))if(localStorage.getItem(k)===null)localStorage.setItem(k,v);},oldValues);
+   await conflictCtx.route("**/data/races/today.generated.json*",r=>r.fulfill({json:fixture}));
+   await conflictCtx.route("**/scripts/debug/today.generated.local.json*",r=>r.fulfill({json:fixture}));
+   await conflictCtx.route("**/data/races/keirin-jp-entries.generated.json*",r=>r.fulfill({json:{date,venues:[]}}));
+   await p.goto(base+"#prediction-page");await p.getByRole("button",{name:/^1Rの素材をコピー$/}).first().waitFor({timeout:120000});
+   const seed=await p.evaluate(async()=>{const a=await import("/src/lib/predictionIndexedDbRepository.ts");const preview=await a.previewProductionCandidate(localStorage);await a.copyLegacyIntoProductionCandidate(localStorage,preview.sha256,true);return preview.sha256;});
+   const inspectOld=()=>p.evaluate(async()=>{const name="kurari-keirin-prediction-v1";const db=await new Promise((resolve,reject)=>{const q=indexedDB.open(name);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});try{return await new Promise((resolve,reject)=>{const tx=db.transaction(["meta","formalSlots","results","referenceHistory"],"readonly"),m=tx.objectStore("meta").getAll(),s=tx.objectStore("formalSlots").getAll(),r=tx.objectStore("results").getAll(),h=tx.objectStore("referenceHistory").getAll();tx.oncomplete=()=>resolve([m.result,s.result,r.result,h.result]);tx.onabort=()=>reject(tx.error);});}finally{db.close();}});
+   const oldSnapshot=await inspectOld();
+   const newResult={...originalResult,hitStatus:"miss",payout:0};
+   const updated={...oldValues,[rk]:JSON.stringify({TEST_ONLY:newResult})};
+   await p.evaluate(({rk,value})=>localStorage.setItem(rk,value),{rk,value:updated[rk]});
+   // A protected reference change cannot create a fresh candidate.
+   const refused=await p.evaluate(async({ref,value})=>{const a=await import("/src/lib/predictionIndexedDbRepository.ts");localStorage.setItem(ref,"[]");const preview=await a.previewProductionCandidate(localStorage);const report=await a.inspectProductionCandidateConflict(localStorage,preview.sha256);let blocked=false;try{await a.copySeparateProductionCandidate(localStorage,preview.sha256,report.previousHash,true);}catch(e){blocked=e.message==="PROTECTED_ORIGINAL_CONFLICT";}localStorage.setItem(ref,value);return {blocked,canCopy:report.canCopy};},{ref,value:oldValues[ref]});
+   assert.deepEqual(refused,{blocked:true,canCopy:false});
+   await p.getByText("作業データの日次整理（JST 02:00）",{exact:true}).click();await p.getByText("IndexedDB移行準備（初回のみ・切替なし）",{exact:true}).click();
+   await p.getByRole("button",{name:"移行前の件数・容量を確認"}).click();await p.getByText("正式 0件 ／ 成績 1件 ／ 参考履歴 1件",{exact:true}).waitFor();
+   await p.getByLabel(/他の競輪タブを閉じ/).check();p.once("dialog",d=>d.accept());await p.getByRole("button",{name:"確認済み原本をコピー（切替・削除なし）"}).click();
+   await p.getByText("差分領域: 成績",{exact:true}).waitFor();
+   p.once("dialog",d=>d.accept());await p.getByRole("button",{name:"旧候補を保持して別候補にコピー（切替・削除なし）"}).click();
+   await p.getByRole("status").filter({hasText:"COPY_VERIFIED（別候補・旧候補保持）"}).waitFor();
+   assert.deepEqual(await inspectOld(),oldSnapshot);assert.equal(await p.evaluate(k=>localStorage.getItem(k),fence),null);
+   const nav=p.waitForEvent("framenavigated",{predicate:f=>f===p.mainFrame(),timeout:60000});p.once("dialog",d=>d.accept());await p.getByRole("button",{name:"試験専用：保存先切替"}).click();await nav;await p.waitForLoadState("domcontentloaded");await p.getByRole("button",{name:/^1Rの素材をコピー$/}).first().waitFor({timeout:120000});
+   const readNew=()=>p.evaluate(async k=>{const a=await import("/src/lib/predictionIndexedDbRepository.ts");return a.readActiveProductionRepository(localStorage,localStorage.getItem(k));},fence);
+   const active=await readNew();assert.notEqual(await p.evaluate(k=>localStorage.getItem(k),fence),seed);assert.match(active.databaseName,/-candidate-[a-f0-9]{64}$/);assert.deepEqual(active.snapshot.results.TEST_ONLY,newResult);
+   const append=await p.evaluate(async record=>{const a=await import("/src/lib/predictionUiQaSource.ts");return a.appendPredictionQaReference(record);},{...history,raw:raw+" NEW"});
+   assert.equal(append,"saved");const after=await readNew();assert.equal(after.snapshot.references.length,2);
+   await p.reload();await p.getByRole("button",{name:/^1Rの素材をコピー$/}).first().waitFor({timeout:120000});assert.deepEqual(await readNew(),after);assert.deepEqual(await inspectOld(),oldSnapshot);
+   assert.deepEqual(await p.evaluate(keys=>keys.map(k=>localStorage.getItem(k)),[sk,rk,ref]),[updated[sk],updated[rk],updated[ref]]);
+   console.log("STEP05_F07_SEPARATE_CANDIDATE_PASS");
+ }finally{await conflictCtx.close();}
 }finally{await ctx.close();await browser.close();}
