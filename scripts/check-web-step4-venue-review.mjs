@@ -17,32 +17,35 @@ test("no evaluated numeric records is unknown, not zero percent",()=>{
  assert.equal(api.aggregateNumericReview([{hasPrediction:true,numericPerformance:{status:"not-recorded"}}]).hitRate,undefined);
  assert.equal(api.aggregateNumericReview([{hasPrediction:true,numericPerformance:{status:"pending"}}]).hitRate,undefined);
 });
-test("venue cards use group-specific metrics and separate three modes",()=>{
+test("venue cards use one selected mode, group-local metrics and stable geometry",()=>{
  const start=source.indexOf('const numeric = aggregateNumericReview(group.races);');
  const stop=source.indexOf(': filteredReviewFileGroups.map',start);
  assert(start>=0&&stop>start);
  const block=source.slice(start,stop);
- assert.match(block,/aria-label="会場別3方式成績"/);
- assert.match(block,/tone="purchase" label="買い目"/);
- assert.match(block,/tone="shadow" label="影目"/);
- assert.match(block,/tone="numeric" label="数値予想"/);
- assert.match(block,/numeric\.evaluated \?/);
- assert.match(block,/numeric\.hitRate/);
- assert.match(block,/numeric\["not-recorded"\]/);
- assert.doesNotMatch(block,/todaySummary\.numeric/);
+ assert.match(source,/useState<"purchase"\|"shadow"\|"numeric">\("purchase"\)/);
+ assert.match(source,/name="review-venue-mode"/);
+ assert.match(source,/name="review-venue-scope"/);
+ assert.match(block,/venueCardMode==="purchase"\?<\/>|venueCardMode==="purchase"\?<\>/);
+ assert.match(block,/referenceMode\?reference.simulation\[virtualMode\]:simulation\[virtualMode\]/);
+ assert.match(block,/justifyContent:"flex-start"/);
+ assert.match(block,/flexDirection:"column"/);
+ assert.match(block,/repeat\(2,minmax\(0,1fr\)\)/);
+ assert.doesNotMatch(block,/todaySummary\.numeric|<ReviewSimulationMetrics compact/);
 });
-test("financial cards display all four paper values independently and distinguish actual purchases",()=>{
+test("financial card keeps all four purchase values and independent virtual values",()=>{
  const start=source.indexOf('aria-label="会場別予想収支"');
- const block=source.slice(start,source.indexOf(">影目・仮想収支（通常予想）",start));
+ const block=source.slice(start,source.indexOf("</button>",start));
  assert.match(block,/label="予想投資".*formatYen\(money\.investment\)/);
  assert.match(block,/label="予想払戻".*formatYen\(money\.payout\)/);
  assert.match(block,/label="予想収支".*formatProfit\(money\.profit\)/);
  assert.match(block,/label="予想回収率".*formatRate\(money\.roi\)/);
- assert.doesNotMatch(block,/numeric\./);
+ assert.match(block,/virtualPrefix\+"仮想投資"/);
+ assert.match(block,/virtualPrefix\+"仮想払戻"/);
+ assert.match(block,/virtualPrefix\+"仮想収支"/);
+ assert.match(block,/virtualPrefix\+"仮想回収率"/);
  assert.match(block,/実投票の証明ではありません/);
  assert.match(source,/const showPaperMoney=formalMoney\|\|refMoney\|\|allSkip/);
  assert.match(source,/const useReferenceMoney=!formalMoney&&refMoney/);
- assert.match(block,/auto-fit,minmax\(min\(100%, 125px\),1fr\)/);
 });
 test("metric component wraps without truncation and keeps adaptive font",()=>{
  const block=source.slice(source.indexOf("function ReviewVenueMetric("),source.indexOf("export default function ReviewPage"));
@@ -79,8 +82,7 @@ test("independent paper money: distinct saved combinations, 100 yen, hits and mi
 test("three method UI keeps actual and reference separate",()=>{
  assert.match(source,/summary=\{todaySummary.simulation.shadow\}/);
  assert.match(source,/summary=\{todaySummary.simulation.numeric\}/);
- assert.match(source,/summary=\{simulation.shadow\}/);
- assert.match(source,/summary=\{simulation.numeric\}/);
+ assert.match(source,/referenceMode\?reference.simulation\[virtualMode\]:simulation\[virtualMode\]/);
  assert.match(source,/参考原文・仮想比較（正式成績対象外）/);
  assert.match(source,/eligible\?official:\{state:"excluded"\}/);
  assert.match(source,/参考別展開候補は金額計算しません/);

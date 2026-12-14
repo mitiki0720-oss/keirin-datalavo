@@ -136,11 +136,17 @@ try{
  const money=page.locator('[aria-label="会場別予想収支"]').filter({has:page.locator('[data-review-metric-value="予想払戻"]',{hasText:"1,234,567円"})}).first();
  await money.waitFor({timeout:30000});
  assert.equal(await money.locator('[data-review-metric-value="予想払戻"]').innerText(),"1,234,567円");
- const card=money.locator("..");
+ const card=page.locator('[data-review-venue-card="TEST_ONLY"]');
  assert.match(await card.locator('[aria-label="会場別3方式成績"]').innerText(),/1\/1R/);
+ const mode=page.getByRole("group",{name:"全会場の予想方式"});
+ assert.equal(await card.locator('[aria-label="影目仮想成績"]').count(),0);
+ await mode.getByRole("radio",{name:"影目",exact:true}).check();
+ assert.equal(await card.locator('[aria-label="会場別予想収支"]').count(),0);
  const shadowMoney=card.locator('[aria-label="影目仮想成績"]'),numericMoney=card.locator('[aria-label="数値仮想成績"]');
  assert.equal(await shadowMoney.locator('[data-review-metric-value="影目仮想投資"]').innerText(),"100円");
  assert.equal(await shadowMoney.locator('[data-review-metric-value="影目仮想払戻"]').innerText(),"0円");
+ await mode.getByRole("radio",{name:"数値予想",exact:true}).check();
+ assert.equal(await shadowMoney.count(),0);
  assert.equal(await numericMoney.locator('[data-review-metric-value="数値仮想投資"]').innerText(),"1,000円");
  assert.equal(await numericMoney.locator('[data-review-metric-value="数値仮想払戻"]').innerText(),"1,234,567円");
  for(const w of [1024,800]){
@@ -149,6 +155,7 @@ try{
    assert(await el.evaluate(e=>e.scrollWidth<=e.clientWidth+1&&getComputedStyle(e).textOverflow!=="ellipsis"));
   }
  }
+ await mode.getByRole("radio",{name:"買い目",exact:true}).check();
  await money.scrollIntoViewIfNeeded();await shot(page,"synthetic-large-money");assert.deepEqual(errors,[]);
  await ctx.close();passed++;console.log("PASS synthetic large-money and numeric result (browser fixture only)");
 
@@ -181,7 +188,13 @@ try{
   for(const metric of ["予想投資","予想払戻","予想収支"])assert.equal(await mixCard.locator('[data-review-metric-value="'+metric+'"]').innerText(),"0円");
   assert.equal(await mixCard.locator('[data-review-metric-value="買い目"]').innerText(),"4/4R");
   assert.match(await mixCard.innerText(),/参考一致率 100\.0%/);
-  assert.match(await mixCard.innerText(),/参考 0\/4R/);
+  const mixMode=mixPage.getByRole("group",{name:"全会場の予想方式"});
+  await mixMode.getByRole("radio",{name:"影目",exact:true}).check();
+  await mixPage.getByRole("radio",{name:"参考原文（正式成績外）",exact:true}).check();
+  assert.match(await mixCard.innerText(),/候補一致 0\/4R/);
+  assert.equal(await mixPage.locator('[data-review-venue-mode="shadow"]').count(),2);
+  assert.equal(await mixPage.locator('[data-review-venue-card] [aria-label="会場別予想収支"]').count(),0);
+  await mixMode.getByRole("radio",{name:"買い目",exact:true}).check();
   assert.equal(await mixCard.locator('[data-review-metric-value="予想回収率"]').innerText(),"対象外");
   assert.match(await mixCard.innerText(),/実投票の証明ではありません/);
   await mixCard.click();
@@ -223,6 +236,16 @@ try{
   assert.equal(await otherCard.locator('[data-review-metric-value="予想払戻"]').innerText(),"1,234,567円");
   assert.equal(await otherCard.locator('[data-review-metric-value="予想収支"]').innerText(),"+1,233,767円");
   assert.match(await otherCard.innerText(),/参考原文・確定分/);
+  for(const width of [1920,1440,1024,800]){
+   await mixPage.setViewportSize({width,height:900});
+   for(const m of ["買い目","影目","数値予想"]){
+    await mixMode.getByRole("radio",{name:m,exact:true}).check();
+    const boxes=await mixPage.locator("[data-review-venue-card]").evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect(),h=e.firstElementChild.getBoundingClientRect();return {topGap:h.top-r.top,height:r.height,width:r.width,scroll:e.scrollWidth,client:e.clientWidth,metrics:e.querySelectorAll("[data-review-metric-value]").length}}));
+    assert.equal(boxes.length,2);
+    assert(boxes.every(x=>x.topGap>=0&&x.topGap<30&&x.height<650&&x.scroll<=x.client+1&&x.metrics===6),JSON.stringify(boxes));
+   }
+  }
+  await mixMode.getByRole("radio",{name:"買い目",exact:true}).check();
   for(let n=8;n<=12;n++)assert.equal(await chips.locator('[data-review-race-status="'+n+'"]').innerText(),n+"R · 予想未保存");
   await mixCard.click();
   assert.equal(await chips.locator("[data-review-race-status]").count(),7);
