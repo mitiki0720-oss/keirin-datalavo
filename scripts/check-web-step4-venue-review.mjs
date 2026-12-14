@@ -206,3 +206,44 @@ test("STEP06: execute actual result export with mixed local archive, pending and
  assert.match(output,/予想保存区分: 正式HOLD・参考原本保存済み・正式成績外\n結果確定ステータス: pending/);
  assert.match(buildResultCopy(group,{},feed,refs,true),/予想保存区分: 参考保管領域読取不能・保存状態未確認/);
 });
+
+
+test("STEP06-C: restored actual December 14 historical official snapshot, seven venues and all 72 result TXT sections",async()=>{
+ const {createHash}=await import("node:crypto");
+ const raw=await readFile("public/data/review-page/official-results/2026-12-14.generated.json");
+ const hash=createHash("sha1").update("blob "+raw.length+"\0").update(raw).digest("hex");
+ assert.equal(hash,"aa8ab749865f66d48bb1ca4a763510634b777fac");
+ const snapshot=JSON.parse(raw.toString("utf8")),date="2026-12-14",before=JSON.stringify(snapshot);
+ assert.equal(snapshot.date,date);assert.equal(snapshot.source.provider,"KEIRIN.JP");
+ assert.equal(snapshot.raceCount,72);assert.equal(snapshot.confirmedRaceCount,71);assert.equal(snapshot.cancelledRaceCount,1);
+ assert.equal(snapshot.errorCount,0);
+ globalThis.__reviewHistoryTestGlob=()=>({});
+ const actual=await build({stdin:{contents:source+'\nexport {buildVenueGroups,attachReviewOfficialRefundEvidence,buildReviewOfficialResultsFeed,simulationOfficial};',resolveDir:process.cwd()+"/src/pages",sourcefile:"ReviewPage.tsx",loader:"tsx"},bundle:true,platform:"node",format:"esm",write:false,define:{"import.meta.env.BASE_URL":'"/keirin-datalavo/"',"import.meta.env.DEV":"false","import.meta.glob":"__reviewHistoryTestGlob"}});
+ const review=await import("data:text/javascript;base64,"+Buffer.from(actual.outputFiles[0].contents).toString("base64"));
+ const feed=review.attachReviewOfficialRefundEvidence(review.buildReviewOfficialResultsFeed(snapshot,date),snapshot);
+ const groups=review.buildVenueGroups(date,{},{},feed,{},[],[]);
+ assert.equal(groups.length,7);
+ const expected={"28":7,"31":11,"36":12,"38":9,"53":12,"61":9,"62":12};
+ const seen=[];
+ for(const group of groups){
+  const venue=feed.venues.find(v=>v.venue.replace(/競輪場|競輪/g,"")===group.venue.replace(/競輪場|競輪/g,""));
+  assert.ok(venue);
+  const count=expected[venue.venueCode];assert.equal(group.races.length,count);
+  assert.equal(group.races.filter(r=>review.isReviewResultMaterialReady(r)).length,count);
+  const txt=review.buildResultCopy(group,{},feed,[]);
+  assert.match(txt,new RegExp("結果資料収録R: "+count+"/"+count));
+  assert.deepEqual([...txt.matchAll(/^【(\d+)R】$/gm)].map(m=>Number(m[1])),Array.from({length:count},(_,i)=>i+1));
+  if(venue.venueCode==="31"){
+   assert.match(txt,/同着（公式成立組: 1-5-4 \/ 1-5-7）/);
+   assert.match(txt,/全返還/);
+   const tie=review.simulationOfficial(group.races.find(r=>r.raceNumber===7).feedRace);
+   assert.deepEqual(tie.winningCombinations,["1-5-4","1-5-7"]);
+   assert.equal(api.simulateReviewTickets([{betType:"3連単",combination:"1-5-4"},{betType:"3連単",combination:"1-5-7"}],tie).payout,4700);
+   assert.equal(review.simulationOfficial(group.races.find(r=>r.raceNumber===4).feedRace).state,"excluded");
+  }
+  seen.push([venue.venueCode,count]);
+ }
+ assert.equal(seen.reduce((n,v)=>n+v[1],0),72);
+ assert.equal(JSON.stringify(snapshot),before);
+ console.log("STEP06_C_HISTORICAL_72R_PASS",JSON.stringify({date,venues:seen,originalBlob:hash}));
+});
