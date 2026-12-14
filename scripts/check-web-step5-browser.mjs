@@ -143,7 +143,7 @@ try{
  assert.equal(await numericMoney.locator('[data-review-metric-value="数値仮想払戻"]').innerText(),"1,234,567円");
  for(const w of [1024,800]){
   await page.setViewportSize({width:w,height:900});
-  for(const el of await money.locator("[data-review-metric-value]").all()){
+  for(const el of await card.locator("[data-review-metric-value]").all()){
    assert(await el.evaluate(e=>e.scrollWidth<=e.clientWidth+1&&getComputedStyle(e).textOverflow!=="ellipsis"));
   }
  }

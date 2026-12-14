@@ -33,7 +33,7 @@ test("venue cards use group-specific metrics and separate three modes",()=>{
 });
 test("financial cards display all four paper values independently and distinguish actual purchases",()=>{
  const start=source.indexOf('aria-label="会場別予想収支"');
- const block=source.slice(start,source.indexOf("</button>",start));
+ const block=source.slice(start,source.indexOf(">影目・仮想収支（通常予想）",start));
  assert.match(block,/label="予想投資".*formatYen\(money\.investment\)/);
  assert.match(block,/label="予想払戻".*formatYen\(money\.payout\)/);
  assert.match(block,/label="予想収支".*formatProfit\(money\.profit\)/);
@@ -82,4 +82,6 @@ test("three method UI keeps actual and reference separate",()=>{
  assert.match(source,/summary=\{simulation.shadow\}/);
  assert.match(source,/summary=\{simulation.numeric\}/);
  assert.match(source,/参考原文・仮想比較（正式成績対象外）/);
+ assert.match(source,/eligible\?official:\{state:"excluded"\}/);
+ assert.match(source,/参考別展開候補は金額計算しません/);
 });

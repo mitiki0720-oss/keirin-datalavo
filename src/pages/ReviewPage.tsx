@@ -2084,8 +2084,11 @@ function getReviewSimulations(races:readonly VenueReviewRace[]){
  for(const race of races){
   if(!race.hasPrediction)continue;
   const c=race.performance.classification,official=simulationOfficial(race.feedRace);
-  if(c.status==="classified"&&c.purchaseDecision!=="hold"&&!c.warnings.includes("manual-investment-skip-conflict"))
-    shadow.push(simulateReviewTickets(c.shadowTickets,official));
+  if(c.status==="classified"&&c.purchaseDecision!=="hold"&&!c.warnings.includes("manual-investment-skip-conflict")){
+    const raw=race.predictionText.normalize("NFKC");
+    const eligible=race.saveState==="validated"&&/^evaluationEligibility:\s*PRE_ELIGIBLE\s*$/m.test(raw)&&/^analysisTimeClass:\s*PRE_START\s*$/m.test(raw);
+    shadow.push(simulateReviewTickets(c.shadowTickets,eligible?official:{state:"excluded"}));
+  }
   const status=race.numericPerformance?.status;
   if(status==="hit"||status==="miss"||status==="pending"||status==="excluded"){
    numeric.push(simulateReviewTickets(numericSimulationTickets(race.predictionText),status==="excluded"?{state:"excluded"}:status==="pending"?{state:"pending"}:official));
@@ -2667,15 +2670,16 @@ function SummaryChip({ label, value }: { label: string; value: string }) {
 function ReviewSimulationMetrics({summary,tone,compact=false,reference=false}:{summary:ReviewSimulationSummary;tone:"shadow"|"numeric";compact?:boolean;reference?:boolean}){
  const label=tone==="shadow"?"影目":"数値";
  const prefix=reference?"参考"+label:label;
- const money=(value:number)=>summary.settled?formatYen(value):"未確定";
+ const empty=summary.pending||summary.payoutPending?"未確定":"対象外";
+ const money=(value:number)=>summary.settled?formatYen(value):empty;
  const sub="1組100円・仮想";
  return <div aria-label={prefix+"仮想成績"} style={{display:"grid",gridTemplateColumns:compact?"repeat(2,minmax(0,1fr))":"repeat(auto-fit,minmax(min(100%, 116px),1fr))",gap:compact?"6px":"8px",minWidth:0}}>
   {!compact&&<><ReviewVenueMetric tone={tone} label={prefix+"予想R"} value={summary.predicted+"R"} sub="候補保存済みR" />
   <ReviewVenueMetric tone={tone} label={prefix+"結果確定R"} value={summary.settled+"R"} sub={summary.pending+"R 結果待ち / "+summary.payoutPending+"R 払戻待ち / "+summary.excluded+"R 対象外"} /></>}
-  <ReviewVenueMetric compact={compact} tone={tone} label={prefix+"的中"} value={summary.settled?summary.hit+"/"+summary.settled+"R":"未確定"} sub="仮想精算可能R" />
+  <ReviewVenueMetric compact={compact} tone={tone} label={prefix+"的中"} value={summary.settled?summary.hit+"/"+summary.settled+"R":empty} sub="仮想精算可能R" />
   <ReviewVenueMetric compact={compact} tone={tone} label={prefix+"仮想投資"} value={money(summary.investment)} sub={sub} />
   <ReviewVenueMetric compact={compact} tone={tone} label={prefix+"仮想払戻"} value={money(summary.payout)} sub={sub} />
-  <ReviewVenueMetric compact={compact} tone={tone} label={prefix+"仮想収支"} value={summary.settled?formatProfit(summary.profit):"未確定"} sub={sub} />
+  <ReviewVenueMetric compact={compact} tone={tone} label={prefix+"仮想収支"} value={summary.settled?formatProfit(summary.profit):empty} sub={sub} />
   <ReviewVenueMetric compact={compact} tone={tone} label={prefix+"的中率"} value={formatRate(summary.hitRate)} sub="仮想精算可能R母数" />
   <ReviewVenueMetric compact={compact} tone={tone} label={prefix+"仮想回収率"} value={formatRate(summary.roi)} sub="仮想払戻 ÷ 仮想投資" />
  </div>;
@@ -3641,7 +3645,7 @@ export default function ReviewPage() {
               <div style={{ marginBottom: "16px" }}>
                 <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.18em", color: "#7959c7", marginBottom: "6px" }}>SHADOW ANALYSIS</div>
                 <div style={{ fontSize: "24px", fontWeight: 900, color: "#251b42" }}>影目成績・影目の効果</div>
-                <div style={{ marginTop: "6px", fontSize: "11px", lineHeight: 1.6, color: "#736a83" }}>影目全組を1組100円で仮想精算。通常C/SKIPの影目も対象。実投資・実払戻・実収支には加えません。</div>
+                <div style={{ marginTop: "6px", fontSize: "11px", lineHeight: 1.6, color: "#736a83" }}>事前適格・検証済みの影目全組を1組100円で仮想精算。通常C/SKIPの影目も対象。実投資・実払戻・実収支には加えません。</div>
               </div>
               <ReviewSimulationMetrics tone="shadow" summary={todaySummary.simulation.shadow} />
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "10px",marginTop:"8px" }}>
@@ -3884,6 +3888,7 @@ export default function ReviewPage() {
               <ReviewSimulationMetrics compact tone="numeric" summary={simulation.numeric} />
               {(reference.simulation.shadow.predicted>0||reference.simulation.numeric.predicted>0)&&<div style={{marginTop:"10px",paddingTop:"8px",borderTop:"1px dashed #c4b5fd"}}>
                 <div style={{fontSize:"11px",fontWeight:900,color:"#7959c7",marginBottom:"5px"}}>参考原文・仮想比較（正式成績対象外）</div>
+                <div style={{fontSize:"10px",color:"#64748b",marginBottom:"5px"}}>原文の影目券面・数値上位組のみ。参考別展開候補は金額計算しません。</div>
                 {reference.simulation.shadow.predicted>0&&<ReviewSimulationMetrics compact reference tone="shadow" summary={reference.simulation.shadow} />}
                 {reference.simulation.numeric.predicted>0&&<ReviewSimulationMetrics compact reference tone="numeric" summary={reference.simulation.numeric} />}
               </div>}
