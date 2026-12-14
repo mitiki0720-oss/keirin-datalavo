@@ -58,3 +58,10 @@ test("deploy preserves upstream check and gates expensive work",()=>{
   }
   assert.match(d,/if: needs.build.outputs.run_followup == 'true'/);
 });
+
+
+test("STEP05-F release flag persists on every approved Pages build only",()=>{
+  const d=workflow("deploy");
+  assert.match(d,/name: Build for GitHub Pages\n[^]*?env:\n\s+VITE_PREDICTION_IDB_RELEASE: '1'\n\s+run: npm run build:github/);
+  assert.equal((d.match(/VITE_PREDICTION_IDB_RELEASE/g)||[]).length,1);
+});
