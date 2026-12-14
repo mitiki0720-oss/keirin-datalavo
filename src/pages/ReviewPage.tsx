@@ -2107,6 +2107,7 @@ function getReferenceCardCounts(group:VenueReviewGroup, records:readonly Predict
   const counts={main:{hit:0,total:0},alternate:{hit:0,total:0},numeric:{hit:0,total:0}};
   const referenceShadow:(SimulationRow|undefined)[]=[],referenceNumeric:(SimulationRow|undefined)[]=[];
   const zeroSkip=new Set<number>();
+  const heldRaces=new Set<number>();
   const paper={planned:0,plannedR:0,investment:0,payout:0,settledR:0,paidR:0,hitR:0};
   const diagnostics={saved:0,held:0,invalid:0,noShadow:0,numericUnavailable:0};
   const raceComparisons=new Map<number,{main:boolean|null;alternate:boolean|null;numeric:boolean|null;complete:boolean;hasCandidates:boolean}>();
@@ -2119,7 +2120,7 @@ function getReferenceCardCounts(group:VenueReviewGroup, records:readonly Predict
     const parsedReference=parseKeirinCanonicalPredictionBlock(r.raw);
     const official=simulationOfficial(feedRace);
     diagnostics.saved++;
-    if(parsedReference.holdStatus)diagnostics.held++;
+    if(parsedReference.holdStatus){diagnostics.held++;heldRaces.add(n);}
     if(!parsedReference.isValid)diagnostics.invalid++;
     if(parsedReference.isValid&&!parsedReference.holdStatus&&!parsedReference.shadowTickets.length)diagnostics.noShadow++;
     if(parsedReference.isValid&&!parsedReference.holdStatus&&!numericSimulationTickets(r.raw).length)diagnostics.numericUnavailable++;
@@ -2146,7 +2147,7 @@ function getReferenceCardCounts(group:VenueReviewGroup, records:readonly Predict
     }
     raceComparisons.set(n,matches);
   }
-  return {counts,zeroSkip,raceComparisons,paper,diagnostics,simulation:{shadow:aggregateReviewSimulation(referenceShadow),numeric:aggregateReviewSimulation(referenceNumeric)}};
+  return {counts,zeroSkip,heldRaces,raceComparisons,paper,diagnostics,simulation:{shadow:aggregateReviewSimulation(referenceShadow),numeric:aggregateReviewSimulation(referenceNumeric)}};
 }
 
 function getReviewPredictionExportText(race: Pick<VenueReviewRace, "predictionText" | "predictionJson">) {
@@ -3810,14 +3811,23 @@ export default function ReviewPage() {
           const numeric = aggregateNumericReview(group.races);
           const simulation=getReviewSimulations(group.races);
           const reference=getReferenceCardCounts(group,referenceArchive.records,normalReadyRaces);
-          const allSkip=predictionReadyCount>0&&coverage.savedRaceNumbers.every(n=>normalReadyRaces.includes(n)?group.races.some(r=>r.raceNumber===n&&r.performance.classification.explicitSkip):reference.zeroSkip.has(n));
           const normalZero=group.races.filter(r=>normalReadyRaces.includes(r.raceNumber)&&r.performance.classification.explicitSkip&&r.performance.classification.status==="classified");
+          const normalHeld=group.races.filter(r=>normalReadyRaces.includes(r.raceNumber)&&r.performance.classification.purchaseDecision==="hold");
+          const holdCount=normalHeld.length+reference.heldRaces.size;
+          const referenceSkipCount=[...reference.zeroSkip].filter(n=>!reference.heldRaces.has(n)).length;
+          const allSkip=predictionReadyCount>0&&holdCount===0&&coverage.savedRaceNumbers.every(n=>normalReadyRaces.includes(n)?normalZero.some(r=>r.raceNumber===n):reference.zeroSkip.has(n));
+          const zeroStateSub=[normalZero.length?`通常SKIP ${normalZero.length}R`:"",referenceSkipCount?`参考原文SKIP ${referenceSkipCount}R・正式成績外`:"",holdCount?`正式HOLD ${holdCount}R・正式成績外`:""].filter(Boolean).join(" ／ ");
+          const noPurchaseState=holdCount>0?(normalZero.length||referenceSkipCount?"SKIP・正式HOLD":"正式HOLD"):allSkip?"見送り":predictionReadyCount===0?"予想なし":"未確定";
           const formalMoney=performance.purchasedSettledRaceCount>0;
           const refMoney=reference.paper.paidR>0;
           const useReferenceMoney=!formalMoney&&refMoney;
           const showPaperMoney=formalMoney||refMoney||allSkip||normalZero.length>0||reference.zeroSkip.size>0;
           const money=useReferenceMoney?{investment:reference.paper.investment,payout:reference.paper.payout,profit:reference.paper.payout-reference.paper.investment,roi:reference.paper.investment>0?reference.paper.payout/reference.paper.investment*100:undefined}:{investment:performance.actualInvestment,payout:performance.actualPayout,profit:performance.actualProfit,roi:performance.actualRoi};
-          const moneySub=useReferenceMoney?"参考原文・確定分":formalMoney?"通常予想・確定分":allSkip?"全保存予想が見送り":"確認済み見送り分";
+          const moneySub=useReferenceMoney?"参考原文・確定分（正式成績外）":formalMoney?"通常予想・確定分":zeroStateSub||"購入なし・精算対象外";
+          const purchaseCandidateOnly=!formalMoney&&!refMoney&&reference.counts.main.total>0;
+          const purchaseLabel=formalMoney?"買い目":refMoney?"参考券面的中":purchaseCandidateOnly?"参考本線一致":"買い目";
+          const purchaseRateLabel=formalMoney?"買い目的中率":refMoney?"参考券面的中率":purchaseCandidateOnly?"参考本線一致率":"買い目的中率";
+          const purchaseEmptySub=holdCount>0?zeroStateSub:allSkip?"購入対象なし・通常／参考SKIP":"購入対象なし・未確定";
           const referenceValue=(v:{hit:number;total:number})=>v.total?`${v.hit}/${v.total}R`:"";
           const refSub=(v:{hit:number;total:number})=>v.total?`参考一致率 ${formatRate(v.hit/v.total*100)}`:"";
           const referenceLabel=(v:{hit:number;total:number})=>v.total?`参考 ${v.hit}/${v.total}R`:"";
@@ -3926,16 +3936,16 @@ export default function ReviewPage() {
 
               {venueCardMode==="purchase"?<>
                 <div aria-label="会場別3方式成績" style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:"6px",minWidth:0}}>
-                  <ReviewVenueMetric compact tone="purchase" label="買い目" value={performance.purchasedSettledRaceCount ? `${performance.purchaseHitCount}/${performance.purchasedSettledRaceCount}R` : refMoney?`${reference.paper.hitR}/${reference.paper.paidR}R`:referenceValue(reference.counts.main)|| (allSkip?"見送り":"未確定")} sub={performance.purchasedSettledRaceCount?[`予想一致率 ${formatRate(performance.actualHitRate)}`,referenceLabel(reference.counts.main)].filter(Boolean).join(" / "):refMoney?"参考券面・仮想精算":reference.counts.main.total?`${refSub(reference.counts.main)}・候補照合のみ`:allSkip?"購入対象なし":"購入対象なし・未確定"} />
-                  <ReviewVenueMetric compact tone="purchase" label="買い目的中率" value={performance.purchasedSettledRaceCount?formatRate(performance.actualHitRate):refMoney?formatRate(reference.paper.hitR/reference.paper.paidR*100):reference.counts.main.total?formatRate(reference.counts.main.hit/reference.counts.main.total*100):"対象外"} sub={performance.purchasedSettledRaceCount?"通常予想・確定R":refMoney?"参考券面・仮想精算":reference.counts.main.total?"参考本線一致率・購入なし":"購入対象なし・未確定"} />
+                  <ReviewVenueMetric compact tone="purchase" label={purchaseLabel} value={performance.purchasedSettledRaceCount ? `${performance.purchaseHitCount}/${performance.purchasedSettledRaceCount}R` : refMoney?`${reference.paper.hitR}/${reference.paper.paidR}R`:referenceValue(reference.counts.main)||noPurchaseState} sub={performance.purchasedSettledRaceCount?[`予想一致率 ${formatRate(performance.actualHitRate)}`,referenceLabel(reference.counts.main)].filter(Boolean).join(" / "):refMoney?"参考券面・仮想精算（正式成績外）":reference.counts.main.total?`${refSub(reference.counts.main)}・候補照合のみ・正式成績外`:purchaseEmptySub} />
+                  <ReviewVenueMetric compact tone="purchase" label={purchaseRateLabel} value={performance.purchasedSettledRaceCount?formatRate(performance.actualHitRate):refMoney?formatRate(reference.paper.hitR/reference.paper.paidR*100):reference.counts.main.total?formatRate(reference.counts.main.hit/reference.counts.main.total*100):"対象外"} sub={performance.purchasedSettledRaceCount?"通常予想・確定R":refMoney?"参考券面・仮想精算（正式成績外）":reference.counts.main.total?"参考本線一致率・購入なし・正式成績外":purchaseEmptySub} />
                 </div>
               <div aria-label="会場別予想収支" style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:"6px",marginTop:"6px",minWidth:0}}>
                 <ReviewVenueMetric compact tone="purchase" label="予想投資" value={showPaperMoney ? formatYen(money.investment) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
                 <ReviewVenueMetric compact tone="purchase" label="予想払戻" value={showPaperMoney ? formatYen(money.payout) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
                 <ReviewVenueMetric compact tone="purchase" label="予想収支" value={showPaperMoney ? formatProfit(money.profit) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
-                <ReviewVenueMetric compact tone="purchase" label="予想回収率" value={money.roi===undefined?"対象外":formatRate(money.roi)} sub={money.roi===undefined?"投資0円・未確定":moneySub} />
+                <ReviewVenueMetric compact tone="purchase" label="予想回収率" value={money.roi===undefined?"対象外":formatRate(money.roi)} sub={money.roi===undefined?(showPaperMoney?moneySub:"精算未確定"):moneySub} />
               </div>
-              <div style={{fontSize:"10px",color:"#64748b",marginTop:"6px"}}>予想上の確定集計分。実投票の証明ではありません。{formalMoney&&refMoney? ` 参考原文別計：投資 ${formatYen(reference.paper.investment)}／払戻 ${formatYen(reference.paper.payout)}／収支 ${formatProfit(reference.paper.payout-reference.paper.investment)}／回収率 ${formatRate(reference.paper.payout/reference.paper.investment*100)}。`:""}{reference.paper.plannedR>reference.paper.settledR&&reference.paper.planned>reference.paper.investment?` 参考原文の未精算予定額 ${formatYen(reference.paper.planned-reference.paper.investment)}。`:""}</div>
+              <div style={{fontSize:"10px",color:"#64748b",marginTop:"6px"}}>予想上の集計分。実投票の証明ではありません。{zeroStateSub&&<div data-review-purchase-scope>{zeroStateSub}</div>}{formalMoney&&refMoney? ` 参考原文別計：投資 ${formatYen(reference.paper.investment)}／払戻 ${formatYen(reference.paper.payout)}／収支 ${formatProfit(reference.paper.payout-reference.paper.investment)}／回収率 ${formatRate(reference.paper.payout/reference.paper.investment*100)}。`:""}{reference.paper.plannedR>reference.paper.settledR&&reference.paper.planned>reference.paper.investment?` 参考原文の未精算予定額 ${formatYen(reference.paper.planned-reference.paper.investment)}。`:""}</div>
 
               </>:<>
                 <div aria-label="会場別3方式成績" style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:"6px",minWidth:0}}>
