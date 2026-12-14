@@ -1,6 +1,6 @@
 {
   "schema": "quality-alert-ledger-v1",
-  "lastReportAt": "2026-12-14T05:06:29.993Z",
+  "lastReportAt": "2026-12-14T05:08:18.730Z",
   "incidents": {
     "FEED_STALE:system:global": {
       "id": "FEED_STALE:system:global",
@@ -105,13 +105,13 @@
       ],
       "label": "更新Run 45414870392",
       "detail": [
-        "28235分 / queued",
+        "28237分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
-      "lastNoticeAt": "2026-12-14T03:09:03.647Z",
-      "lastSeenAt": "2026-12-14T05:08:42.539Z"
+      "lastNoticeAt": "2026-12-14T05:10:22.157Z",
+      "lastSeenAt": "2026-12-14T05:10:22.157Z"
     },
     "UPDATER_QUEUE:system:34748581842": {
       "id": "UPDATER_QUEUE:system:34748581842",
@@ -125,13 +125,13 @@
       ],
       "label": "更新Run 34748581842",
       "detail": [
-        "132255分 / queued",
+        "132257分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
-      "lastNoticeAt": "2026-12-14T03:09:03.647Z",
-      "lastSeenAt": "2026-12-14T05:08:42.539Z"
+      "lastNoticeAt": "2026-12-14T05:10:22.157Z",
+      "lastSeenAt": "2026-12-14T05:10:22.157Z"
     },
     "BASELINE_UNAVAILABLE_OR_INCOMPLETE:system:global": {
       "id": "BASELINE_UNAVAILABLE_OR_INCOMPLETE:system:global",
@@ -2580,6 +2580,45 @@
         }
       ],
       "completedAt": "2026-12-14T05:08:45.251Z"
+    },
+    "49217156129:1": {
+      "id": "49217156129:1",
+      "status": "reserved",
+      "reservedAt": "2026-12-14T05:10:22.157Z",
+      "events": [
+        {
+          "id": "UPDATER_QUEUE:system:45414870392",
+          "type": "CONTINUING",
+          "severity": "CRITICAL",
+          "codes": [
+            "STALE_QUEUED_RUN_HOLD",
+            "QUEUE_STATE_CONFLICT"
+          ],
+          "label": "更新Run 45414870392",
+          "date": null,
+          "scope": "45414870392",
+          "detail": [
+            "28237分 / queued",
+            "通常キャンセル拒否記録 49059168804 / ジョブ0件"
+          ]
+        },
+        {
+          "id": "UPDATER_QUEUE:system:34748581842",
+          "type": "CONTINUING",
+          "severity": "CRITICAL",
+          "codes": [
+            "STALE_QUEUED_RUN_HOLD",
+            "QUEUE_STATE_CONFLICT"
+          ],
+          "label": "更新Run 34748581842",
+          "date": null,
+          "scope": "34748581842",
+          "detail": [
+            "132257分 / queued",
+            "通常キャンセル拒否記録 49059168804 / ジョブ0件"
+          ]
+        }
+      ]
     }
   }
 }
