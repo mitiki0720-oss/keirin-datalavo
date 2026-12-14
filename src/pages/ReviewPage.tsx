@@ -4270,6 +4270,7 @@ export default function ReviewPage() {
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" }}>
   <button
+    data-review-result-copy="clipboard"
     disabled={!selectedResultCopy.trim()}
     onClick={async () => {
       try {
@@ -4307,6 +4308,7 @@ export default function ReviewPage() {
   </button>
 
   <button
+    data-review-result-copy="txt"
     disabled={!selectedResultCopy.trim()}
     onClick={async () => {
       if (!selectedDisplayVenueSlug) {

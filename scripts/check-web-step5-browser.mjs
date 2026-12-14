@@ -225,15 +225,18 @@ try{
   const file=await download;
   assert.match(file.suggestedFilename(),/test-mixed-predictions\.txt$/);
   assert.equal(await readFile(await file.path(),"utf8"),unifiedCopy);
-  await mixArea.getByRole("button",{name:"コピー",exact:true}).last().click();
-  await mixPage.waitForFunction(async()=> (await navigator.clipboard.readText()).includes("【Review結果まとめ】"),{},{timeout:20000});
+  await mixPage.evaluate(()=>navigator.clipboard.writeText("STEP05_D_SENTINEL"));
+  await mixArea.locator('[data-review-result-copy="clipboard"]').click();
+  await mixPage.waitForFunction(async()=> (await navigator.clipboard.readText()).includes("対象会場: TEST_MIXED"),{},{timeout:20000});
   const resultCopy=await mixPage.evaluate(()=>navigator.clipboard.readText());
-  assert.equal([...resultCopy.matchAll(/^予想保存区分: 正式HOLD・参考原本保存済み・正式成績外$/gm)].length,4);
+  const resultScopeLines=resultCopy.split(/\r?\n/).filter(line=>/^(対象会場|対象R|予想保存区分|最終判定|参考原本照合)/.test(line));
+  console.log("STEP05_D_RESULT_SCOPE",JSON.stringify(resultScopeLines));
+  assert.equal([...resultCopy.matchAll(/^予想保存区分: 正式HOLD・参考原本保存済み・正式成績外\r?$/gm)].length,4,JSON.stringify(resultScopeLines));
   assert.equal([...resultCopy.matchAll(/^予想保存区分: 通常予想保存済み$/gm)].length,3);
   assert.doesNotMatch(resultCopy,/予想未保存 \/ 的中・収支未判定/);
   assert.equal([...resultCopy.matchAll(/^参考原本照合（正式成績外・金額加算なし）: 本線=一致/gm)].length,4);
   const resultDownload=mixPage.waitForEvent("download",{timeout:20000});
-  await mixArea.getByRole("button",{name:"TXT",exact:true}).last().click();
+  await mixArea.locator('[data-review-result-copy="txt"]').click();
   const resultFile=await resultDownload;
   assert.match(resultFile.suggestedFilename(),/test-mixed-results\.txt$/);
   assert.equal(await readFile(await resultFile.path(),"utf8"),resultCopy);
@@ -270,8 +273,9 @@ try{
   }
   await mixMode.getByRole("radio",{name:"買い目",exact:true}).check();
   for(let n=8;n<=12;n++)assert.equal(await chips.locator('[data-review-race-status="'+n+'"]').innerText(),n+"R · 予想未保存");
-  await mixArea.getByRole("button",{name:"コピー",exact:true}).last().click();
-  await mixPage.waitForFunction(async()=> (await navigator.clipboard.readText()).includes("対象会場: "+"TEST_OTHER"),{},{timeout:20000});
+  await mixPage.evaluate(()=>navigator.clipboard.writeText("STEP05_D_SENTINEL_OTHER"));
+  await mixArea.locator('[data-review-result-copy="clipboard"]').click();
+  await mixPage.waitForFunction(async()=> (await navigator.clipboard.readText()).includes("対象会場: TEST_OTHER"),{},{timeout:20000});
   const otherResults=await mixPage.evaluate(()=>navigator.clipboard.readText());
   assert.equal([...otherResults.matchAll(/^予想保存区分: 予想未保存$/gm)].length,5);
   assert.equal([...otherResults.matchAll(/^予想保存区分: 参考原本保存済み・正式成績外$/gm)].length,4);
