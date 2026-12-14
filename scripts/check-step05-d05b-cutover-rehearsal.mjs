@@ -28,6 +28,20 @@ try{
  await page.getByLabel(/他の競輪タブを閉じ/).check();
  page.once("dialog",d=>d.accept());await page.getByRole("button",{name:"確認済み原本をコピー（切替・削除なし）"}).click();
  await page.getByRole("status").filter({hasText:"COPY_VERIFIED"}).waitFor({timeout:30000});
+ await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+ assert(await page.getByRole("button",{name:"試験専用：保存先切替"}).isVisible());
+ await page.evaluate(k=>{const original=localStorage.getItem(k);localStorage.setItem(k,original.replace("000123","000124"));window.dispatchEvent(new Event("kurari:prediction-slots-updated"));},ref);
+ await page.getByRole("status").filter({hasText:"保存状態が変化した可能性"}).waitFor();
+ assert.equal(await page.getByRole("button",{name:"試験専用：保存先切替"}).count(),0);
+ assert.equal(await page.evaluate(k=>localStorage.getItem(k),fence),null);
+ // Restore only the synthetic fixture, not a user record; reverify the existing candidate.
+ await page.evaluate(({ref,raw})=>localStorage.setItem(ref,raw),{ref,raw:values[ref]});
+ await page.getByRole("button",{name:"移行前の件数・容量を確認"}).click();
+ await page.getByText("正式 0件 ／ 成績 0件 ／ 参考履歴 1件",{exact:true}).waitFor();
+ await page.getByLabel(/他の競輪タブを閉じ/).check();
+ page.once("dialog",d=>d.accept());await page.getByRole("button",{name:"確認済み原本をコピー（切替・削除なし）"}).click();
+ await page.getByRole("status").filter({hasText:"COPY_VERIFIED"}).waitFor({timeout:30000});
+ console.log("STEP05_F07_NOTIFICATION_GUARD_PASS");
  assert.equal(await page.evaluate(k=>localStorage.getItem(k),fence),null);
  const navigated=page.waitForEvent("framenavigated",{predicate:f=>f===page.mainFrame(),timeout:60000});
  page.once("dialog",d=>d.accept());await page.getByRole("button",{name:"試験専用：保存先切替"}).click();

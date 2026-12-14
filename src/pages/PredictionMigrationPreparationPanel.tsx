@@ -1,14 +1,27 @@
 import {useEffect,useRef,useState} from "react";
 import {predictionReleaseRehearsal,predictionActivationEnabled,predictionBackendIsActive} from "../lib/predictionUiQaSource";
 import type {previewProductionCandidate} from "../lib/predictionIndexedDbRepository";
+import {getJstOperationalDate,PREDICTION_SLOT_STORAGE_KEY,PREDICTION_RESULT_STORAGE_KEY,PREDICTION_RETENTION_ENABLED,PREDICTION_RETENTION_JOURNAL} from "../lib/predictionRetention";
+import {PREDICTION_REFERENCE_ARCHIVE_KEY} from "../lib/predictionReferenceArchive";
+// Compare exact values, not lengths/counts. Focus/pageshow and unrelated
+// storage events are refresh hints, not evidence that originals changed.
+const guardedKeys=[PREDICTION_SLOT_STORAGE_KEY,PREDICTION_RESULT_STORAGE_KEY,PREDICTION_REFERENCE_ARCHIVE_KEY,
+  PREDICTION_RETENTION_ENABLED,PREDICTION_RETENTION_JOURNAL,"kurari-data-labo-prediction-backend-v1"];
+function captureGuard(){return [getJstOperationalDate(),...guardedKeys.map(k=>window.localStorage.getItem(k))];}
+function guardMatches(before:(string|null)[]|null){
+  if(!before)return false;
+  try{return captureGuard().every((v,i)=>v===before[i]);}catch{return false;}
+}
 type Preview=Awaited<ReturnType<typeof previewProductionCandidate>>;
 // D05a candidate copy only. This panel does not enable IDB for daily work.
 // Deliberate manual entry; no automatic migration on page load.
 export function PredictionMigrationPreparationPanel(){
   const [preview,setPreview]=useState<Preview|null>(null),[confirmed,setConfirmed]=useState(false),
     [working,setWorking]=useState(false),[status,setStatus]=useState(""),[copiedHash,setCopiedHash]=useState<string|null>(null);
-  const version=useRef(0),busy=useRef(false);
+  const version=useRef(0),busy=useRef(false),guard=useRef<(string|null)[]|null>(null);
   function invalidate(){
+    if(!guard.current||guardMatches(guard.current))return;
+    guard.current=null;
     version.current++;setPreview(null);setConfirmed(false);setCopiedHash(null);
     setStatus("保存状態が変化した可能性があります。再確認してください。");
   }
@@ -21,23 +34,27 @@ export function PredictionMigrationPreparationPanel(){
   },[]);
   async function inspect(){
     if(busy.current)return;busy.current=true;setWorking(true);setPreview(null);setConfirmed(false);
-    const token=++version.current;setStatus("");
+    const token=++version.current;setStatus("");setCopiedHash(null);guard.current=null;
     try{
+      guard.current=captureGuard();
       if(!navigator.locks?.request||!crypto.subtle||!indexedDB)throw Error("BROWSER_UNSUPPORTED");
       const api=await import("../lib/predictionIndexedDbRepository");
       const value=await api.previewProductionCandidate(window.localStorage);
-      if(token===version.current)setPreview(value);
+      if(token===version.current&&guardMatches(guard.current))setPreview(value);
+      else if(token===version.current)invalidate();
     }catch(e){if(token===version.current)setStatus("移行前確認を停止: "+(e instanceof Error?e.message:"UNKNOWN"));}
     finally{busy.current=false;setWorking(false);}
   }
   async function copy(){
     if(busy.current||!confirmed||!preview)return;
+    if(!guardMatches(guard.current)){invalidate();return;}
     if(!window.confirm("競輪の保存原本をIndexedDB候補領域へコピーします。保存先切替・元原本削除は行いません。実行しますか？"))return;
+    if(!guardMatches(guard.current)){invalidate();return;}
     busy.current=true;setWorking(true);setConfirmed(false);const token=version.current;setStatus("");
     try{
       const api=await import("../lib/predictionIndexedDbRepository");
       const out=await api.copyLegacyIntoProductionCandidate(window.localStorage,preview.sha256,true);
-      if(token!==version.current){setStatus("コピー結果の現時点での一致を再確認してください。保存先は未切替です。");return;}
+      if(token!==version.current||!guardMatches(guard.current)){invalidate();setStatus("コピー結果の現時点での一致を再確認してください。保存先は未切替です。");return;}
       setCopiedHash(out.sha256);
       setStatus("COPY_VERIFIED（取得時点）: "+out.counts.join(" / ")+"件。保存先は未切替・削除可能0件。");
     }catch(e){setStatus("コピー完了を確認できません: "+(e instanceof Error?e.message:"UNKNOWN")+"。原本は保持・保存先は未切替です。");}
@@ -45,7 +62,9 @@ export function PredictionMigrationPreparationPanel(){
   }
   async function activate(){
     if(!predictionActivationEnabled||!copiedHash||busy.current)return;
+    if(!guardMatches(guard.current)){invalidate();return;}
     if(!window.confirm((predictionReleaseRehearsal?"試験専用：":"初回のみ：")+"コピー済み候補へ保存先を切り替えます。元原本は削除しません。"))return;
+    if(!guardMatches(guard.current)){invalidate();return;}
     busy.current=true;setWorking(true);
     try{const api=await import("../lib/predictionIndexedDbRepository");await api.activateProductionCandidateForRehearsal(window.localStorage,copiedHash,true);window.location.reload();}
     catch(e){setStatus("切替未確認・保存停止: "+(e instanceof Error?e.message:"UNKNOWN"));if(window.localStorage.getItem("kurari-data-labo-prediction-backend-v1")!==null)window.location.reload();}
