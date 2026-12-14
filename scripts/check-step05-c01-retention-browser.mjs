@@ -37,6 +37,8 @@ try {
     const before=new Date("2026-12-14T01:59:50+09:00");
     await page.clock.install({time:new Date(before.getTime()-1000)});await page.clock.pauseAt(before);
     await page.addInitScript(({seed,at})=>{
+      if(sessionStorage.getItem('TEST_ONLY_weather_seeded'))return;
+      sessionStorage.setItem('TEST_ONLY_weather_seeded','yes');
       for(const [k,v] of Object.entries(seed))localStorage.setItem(k,v);
       const fixture=JSON.stringify({fetchedAt:at,data:{weather:"TEST_ONLY"}});
       for(const [d,t] of [["2026-12-12","10:00"],["2026-12-13","10:00"],["2026-12-14","10:00"],["current","current"]])sessionStorage.setItem("kurari-weather-v2:TEST_ONLY::"+d+"::"+t,fixture);
@@ -47,8 +49,11 @@ try {
     const keys=()=>page.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith("kurari-weather-v2:TEST_ONLY::")).sort());
     assert.equal(await page.evaluate(()=>sessionStorage.getItem("kurari-weather-v2:TEST_ONLY::2026-12-12::10:00")),null);
     assert.deepEqual(await keys(),["kurari-weather-v2:TEST_ONLY::2026-12-12::11:00","kurari-weather-v2:TEST_ONLY::2026-12-13::10:00","kurari-weather-v2:TEST_ONLY::current::current"]);
+    // App reloads at 02:00. Wait for its actual navigation before inspecting.
+    const reloaded=page.waitForEvent("framenavigated",{predicate:frame=>frame===page.mainFrame(),timeout:30000});
     await page.clock.fastForward(10000);
-    await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+    await reloaded;
+    await page.waitForLoadState("load");
     assert.equal(await page.evaluate(()=>sessionStorage.getItem("kurari-weather-v2:TEST_ONLY::2026-12-13::10:00")),null);
     assert.deepEqual(await keys(),["kurari-weather-v2:TEST_ONLY::2026-12-12::11:00"]);
     assert.deepEqual(await page.evaluate(keys=>Object.fromEntries(keys.map(k=>[k,localStorage.getItem(k)])),Object.keys(seed)),seed);
