@@ -166,3 +166,15 @@ test("STEP05-C: first/second place dead heat enumerate rank permutations, not du
  assert.equal(api.rankedWinningCombinations(rows([1,2,2,3])),undefined);
  assert.match(source,/indices.join\(" \/ "\)/);
 });
+
+test("STEP05-D: result export carries saved scope through preview, refresh, pending and conflict paths",()=>{
+ assert.match(source,/referenceRecords: readonly PredictionReferenceRecord\[\] = \[\],\s*referenceReadError = false/);
+ for(const label of ["正式HOLD・参考原本保存済み・正式成績外","参考原本保存済み・正式成績外","通常予想保存済み","参考保管領域読取不能・保存状態未確認"])assert.ok(source.includes(label));
+ assert.match(source,/scopeLine,"結果確定ステータス: 公式結果資料あり/);
+ assert.match(source,/scopeLine,"結果確定ステータス: "\+getReviewResultStatusLabel/);
+ assert.match(source,/lines.push\(scopeLine\)/);
+ assert.match(source,/参考原本照合（正式成績外・金額加算なし）/);
+ assert.match(source,/buildResultCopy\(freshGroup,reviewWeatherActualMap,matchingLatestFeed,selectedReferenceRecords,referenceArchive.error\)/);
+ assert.match(source,/buildResultCopy\(fresh,reviewWeatherActualMap,latest,selectedReferenceRecords,referenceArchive.error\)/);
+ assert.match(source,/buildVenueGroups\(selectedDate,slotMap,resultMap,latest,raceResultSnapshotMap,reviewFileGroups,referenceArchive.records\)/);
+});

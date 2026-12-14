@@ -2422,11 +2422,26 @@ function findReviewFeedRace(
   return venue?.races?.find((item) => item.raceNo === race.raceNumber);
 }
 
+// Export provenance separately from official-result readiness and formal settlement.
 export function buildResultCopy(
   group: VenueReviewGroup,
   reviewWeatherActualMap: ReviewWeatherActualMap = {},
   latestFeed?: PredictionTodayFeed | null,
+  referenceRecords: readonly PredictionReferenceRecord[] = [],
+  referenceReadError = false,
 ) {
+  const latestReference=new Map<number,PredictionReferenceRecord>();
+  for(const record of selectPredictionReferenceRecords(referenceRecords,group.date,group.venue)){
+    const previous=latestReference.get(record.raceNumber);
+    if(!previous||Date.parse(record.savedAt)>=Date.parse(previous.savedAt))latestReference.set(record.raceNumber,record);
+  }
+  const referenceComparison=getReferenceCardCounts(group,referenceRecords,group.races.filter(r=>r.hasPrediction).map(r=>r.raceNumber)).raceComparisons;
+  const savedScope=(race:VenueReviewRace)=>{
+    if(race.hasPrediction)return {label:race.performance.classification.purchaseDecision==="hold"?"正式HOLD・通常保存原本あり・正式成績外":"通常予想保存済み",referenceOnly:false};
+    const record=latestReference.get(race.raceNumber);
+    if(record)return {label:parseKeirinCanonicalPredictionBlock(record.raw).holdStatus?"正式HOLD・参考原本保存済み・正式成績外":"参考原本保存済み・正式成績外",referenceOnly:true};
+    return {label:referenceReadError?"参考保管領域読取不能・保存状態未確認":"予想未保存",referenceOnly:false};
+  };
   const resultRaces = [...group.races].sort((a,b)=>a.raceNumber-b.raceNumber);
   if (resultRaces.length === 0) return "";
 
@@ -2450,10 +2465,12 @@ export function buildResultCopy(
   ];
 
   resultRaces.forEach((race) => {
+    const scope=savedScope(race);
+    const scopeLine="予想保存区分: "+scope.label;
     const conflict=getReviewConflictMaterial(race.feedRace);
     if(conflict){
       lines.push("====================",`【${race.raceNumber}R】`,"【結果判定】",`日付: ${race.date}`,`会場: ${race.venue}`,`R: ${race.raceNumber}R`,
-        "結果確定ステータス: 公式結果資料あり／公式差分・精算保留","最終判定: 精算・的中判定保留","3連単照合キー: 判定保留","投資・払戻・収支・回収率: 未判定",
+        scopeLine,"結果確定ステータス: 公式結果資料あり／公式差分・精算保留","最終判定: 精算・的中判定保留","3連単照合キー: 判定保留","投資・払戻・収支・回収率: 未判定",
         "【公式結果の変更証拠】",`conflictId: ${conflict.conflictId}`,`変更項目: ${conflict.changedFields.join(", ")}`,`初回検知: ${conflict.firstDetectedAt}`,`最終観測: ${conflict.lastObservedAt}`,`evidenceSha256: ${conflict.evidenceSha256}`,
         "下記は公式取得値の更新候補と旧版。正式採用未承認・精算対象外。");
       const observationLines=(observation:ReviewConflictObservation)=>{
@@ -2478,7 +2495,7 @@ export function buildResultCopy(
     }
     if(!isResultReviewReady(race)) {
       lines.push("====================",`【${race.raceNumber}R】`,"【結果判定】",`日付: ${race.date}`,`会場: ${race.venue}`,`R: ${race.raceNumber}R`,
-        "結果確定ステータス: "+getReviewResultStatusLabel(race.feedRace),"最終判定: 結果未取得／精算保留","3連単照合キー: 未取得","投資・払戻・収支・回収率: 未判定",
+        scopeLine,"結果確定ステータス: "+getReviewResultStatusLabel(race.feedRace),"最終判定: 結果未取得／精算保留","3連単照合キー: 未取得","投資・払戻・収支・回収率: 未判定",
         "【実際の結果】","着順: 未取得","【全着順】","全着順: 未取得","【払戻】","3連単: 未取得","2車単: 未取得",
         "【天気・風 / WEATHER ACTUAL】","実気象: 未取得","【source】","結果source: 未確認",`保留理由: ${race.feedRace?.resultNote||getReviewResultStatusLabel(race.feedRace)}`,"====================","");
       return;
@@ -2505,7 +2522,7 @@ export function buildResultCopy(
     const resultOrderLabel = getReviewResultOrderLabel(race.feedRace, resultOrder);
     const deadHeat=simulationOfficial(race.feedRace).winningCombinations;
     const hitStatusLabel = refund ? getReviewRefundLabel(resolvedMetrics) : race.feedRace?.result?.reviewSettlementEligible === false && !deadHeat ? "公式結果あり・購入／影目照合保留" : !race.hasPrediction
-      ? "予想未保存 / 的中・収支未判定"
+      ? scope.referenceOnly ? scope.label+"／通常精算対象外" : referenceReadError ? "保存状態未確認／的中・収支未判定" : "予想未保存 / 的中・収支未判定"
       : isReviewAllRefundRace(race.feedRace)
       ? REVIEW_ALL_REFUND_HIT_LABEL
       : resolvedMetrics.classification.purchaseDecision === "hold" ? "予想保留・通常精算対象外"
@@ -2557,6 +2574,7 @@ export function buildResultCopy(
     lines.push(`race_id: ${race.resultRecord?.raceId || "未取得"}`);
     lines.push(`レース名: ${race.feedRace?.title ?? group.title ?? "未取得"}`);
     lines.push(`発走: ${race.feedRace?.time ?? "未取得"}`);
+    lines.push(scopeLine);
     lines.push("結果確定ステータス: " + resultStatusLabel);
     lines.push(`最終判定: ${hitStatusLabel}`);
     lines.push("的中券種: " + hitBetTypeLabel);
@@ -2575,6 +2593,11 @@ export function buildResultCopy(
     lines.push(`購入/影目分類source: ${resolvedMetrics.classification.source}`);
     lines.push("投資・払戻・収支の記載は記録ベースであり実投票の証拠ではない。影目・数値比較は加算しない。");
     lines.push("数値比較結果（Web参考）: "+(race.numericPerformance?.status??"not-recorded"));
+    if(scope.referenceOnly){
+      const matches=referenceComparison.get(race.raceNumber);
+      const comparisonLabel=(value:boolean|null|undefined)=>value===true?"一致":value===false?"不一致":"判定保留／候補なし";
+      lines.push("参考原本照合（正式成績外・金額加算なし）: 本線="+comparisonLabel(matches?.main)+" / 別展開="+comparisonLabel(matches?.alternate)+" / 数値="+comparisonLabel(matches?.numeric));
+    }
     if(race.numericPerformance?.status==="hit") {
       const top=reviewRefundObject(race.predictionJson?.numericComparison)?.top;
       const actual=race.feedRace?.result?.payout3tan?.combination;
@@ -3208,7 +3231,7 @@ export default function ReviewPage() {
     () => {
       if (isLocalReviewSelected) {
         const structuredCopy = selectedVenueGroup
-          ? buildResultCopy(selectedVenueGroup, reviewWeatherActualMap, selectedFeed)
+          ? buildResultCopy(selectedVenueGroup, reviewWeatherActualMap, selectedFeed, selectedReferenceRecords, referenceArchive.error)
           : "";
         const fileCopy = selectedReviewFileGroup?.resultText ?? "";
         return structuredCopy || fileCopy;
@@ -3222,10 +3245,12 @@ export default function ReviewPage() {
             selectedFileFallbackVenueGroup,
             reviewWeatherActualMap,
             selectedFeed,
+            selectedReferenceRecords,
+            referenceArchive.error,
           )
         : fileResultText;
     },
-    [isLocalReviewSelected, reviewWeatherActualMap, selectedFileFallbackVenueGroup, selectedReviewFileGroup, selectedVenueGroup, selectedFeed],
+    [isLocalReviewSelected, reviewWeatherActualMap, selectedFileFallbackVenueGroup, selectedReviewFileGroup, selectedVenueGroup, selectedFeed, selectedReferenceRecords, referenceArchive.error],
   );
 
   const selectedReviewReadiness = useMemo(() => {
@@ -4254,11 +4279,11 @@ export default function ReviewPage() {
         if (matchingLatestFeed) setTodayFeed(matchingLatestFeed);
 
         if (matchingLatestFeed && isLocalReviewSelected && selectedVenueGroup) {
-          const freshGroup = buildVenueGroups(selectedDate,slotMap,resultMap,matchingLatestFeed,raceResultSnapshotMap,reviewFileGroups)
+          const freshGroup = buildVenueGroups(selectedDate,slotMap,resultMap,matchingLatestFeed,raceResultSnapshotMap,reviewFileGroups,referenceArchive.records)
             .find(group=>normalizeVenueName(group.venue)===normalizeVenueName(selectedVenueGroup.venue));
-          if (freshGroup) copyValue = buildResultCopy(freshGroup,reviewWeatherActualMap,matchingLatestFeed);
+          if (freshGroup) copyValue = buildResultCopy(freshGroup,reviewWeatherActualMap,matchingLatestFeed,selectedReferenceRecords,referenceArchive.error);
         } else if (!copyValue.trim() && selectedFileFallbackVenueGroup) {
-          copyValue = buildResultCopy(selectedFileFallbackVenueGroup, reviewWeatherActualMap, selectedFeed);
+          copyValue = buildResultCopy(selectedFileFallbackVenueGroup, reviewWeatherActualMap, selectedFeed, selectedReferenceRecords, referenceArchive.error);
         }
 
         await copyText(copyValue);
@@ -4293,8 +4318,8 @@ export default function ReviewPage() {
         const latest=await fetchReviewTodayFeed("no-store").catch(()=>null);
         if(latest?.date===selectedDate){
           setTodayFeed(latest);
-          const fresh=buildVenueGroups(selectedDate,slotMap,resultMap,latest,raceResultSnapshotMap,reviewFileGroups).find(group=>normalizeVenueName(group.venue)===normalizeVenueName(selectedVenueGroup.venue));
-          if(fresh)value=buildResultCopy(fresh,reviewWeatherActualMap,latest);
+          const fresh=buildVenueGroups(selectedDate,slotMap,resultMap,latest,raceResultSnapshotMap,reviewFileGroups,referenceArchive.records).find(group=>normalizeVenueName(group.venue)===normalizeVenueName(selectedVenueGroup.venue));
+          if(fresh)value=buildResultCopy(fresh,reviewWeatherActualMap,latest,selectedReferenceRecords,referenceArchive.error);
         }
       }
       downloadTextFile(
