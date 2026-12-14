@@ -518,7 +518,7 @@ export function evaluateReviewRacePerformance(input: {
       ? Number(input.manualActualInvestment)
       : calculatedInvestment;
   const multi = input.officialSettlement?.winningCombinations ? input.officialSettlement : undefined;
-  if (multi && (!officialWinningPayouts(multi,"3連単") || [...classification.purchaseTickets,...classification.shadowTickets].some(t=>!officialWinningPayouts(multi,t.betType)) || classification.warnings.length || (input.manualActualInvestment!==undefined && input.manualActualInvestment!==calculatedInvestment))) return { ...base, status:"pending" };
+  if (multi && (!officialWinningPayouts(multi,"3連単") || [...classification.purchaseTickets,...classification.shadowTickets].some(t=>!officialWinningPayouts(multi,t.betType)) || classification.warnings.length || new Set(reviewTicketKeys([...classification.purchaseTickets,...classification.shadowTickets])).size!==classification.purchaseTickets.length+classification.shadowTickets.length || (input.manualActualInvestment!==undefined && input.manualActualInvestment!==calculatedInvestment))) return { ...base, status:"pending", classification:{...classification,warnings:[...classification.warnings,"settlement-dead-heat-unverified"]} };
   const matches=(ticket:ReviewTicket)=>multi?Boolean(officialWinningPayouts(multi,ticket.betType)?.some(r=>r.combination===ticket.combination)):ticketMatchesResult(ticket,input.resultOrder??"");
   const matchedPurchaseTickets = classification.purchaseTickets.filter(matches);
   const matchedShadowTickets = matchedPurchaseTickets.length === 0 ? classification.shadowTickets.filter(matches) : [];

@@ -2578,8 +2578,9 @@ export function buildResultCopy(
     if(race.numericPerformance?.status==="hit") {
       const top=reviewRefundObject(race.predictionJson?.numericComparison)?.top;
       const actual=race.feedRace?.result?.payout3tan?.combination;
-      const index=Array.isArray(top)&&actual?top.findIndex(row=>reviewRefundObject(row)?.combination===actual):-1;
-      lines.push("数値比較の一致順位（Web参考）: "+(index>=0?String(index+1):"未取得"));
+      const winning=deadHeat??(actual?[actual]:[]);
+      const indices=Array.isArray(top)?top.flatMap((row,index)=>winning.some(combo=>reviewRefundObject(row)?.combination===combo)?[index+1]:[]):[];
+      lines.push("数値比較の一致順位（Web参考）: "+(indices.length?indices.join(" / "):"未取得"));
     }
     if (resolvedMetrics.shadowOnlyHit) {
       lines.push(`影目参考払戻（実収支対象外）: ${formatYen(resolvedMetrics.shadowReferencePayout)}`);

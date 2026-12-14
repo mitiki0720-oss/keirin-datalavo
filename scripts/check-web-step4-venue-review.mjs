@@ -157,3 +157,12 @@ test("STEP05-C: verified dead heat settles each distinct winning ticket and coun
  assert.equal(api.verifiedDeadHeat(rows.map((r,i)=>i===3?{...r,registrationNo:rows[2].registrationNo}:r),payouts),undefined);
  assert.equal(api.simulateReviewTickets([ticket("1-5-4")],{state:"excluded"}).status,"excluded");
 });
+
+test("STEP05-C: first/second place dead heat enumerate rank permutations, not duplicate payout rows",()=>{
+ const rows=(ranks)=>ranks.map((rank,i)=>({carNo:String(i+1),rank:String(rank),registrationNo:String(i+1).padStart(6,"0"),status:""}));
+ assert.deepEqual(api.rankedWinningCombinations(rows([1,1,3,4])),["1-2-3","2-1-3"]);
+ assert.deepEqual(api.rankedWinningCombinations(rows([1,2,2,4])),["1-2-3","1-3-2"]);
+ assert.deepEqual(api.rankedWinningCombinations(rows([1,1,1,4])),["1-2-3","1-3-2","2-1-3","2-3-1","3-1-2","3-2-1"]);
+ assert.equal(api.rankedWinningCombinations(rows([1,2,2,3])),undefined);
+ assert.match(source,/indices.join\(" \/ "\)/);
+});
