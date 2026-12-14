@@ -63,7 +63,7 @@ export function evaluate(input){
   if(inWindow&&key==="feed"&&ms-t>=45*MIN)add("CRITICAL","FEED_STALE",key,facts[key].ageMinutes);
   if(inWindow&&key==="results"&&ms-t>=90*MIN)add("WARNING","RESULTS_AGE_WARNING",key,facts[key].ageMinutes);
   if(inWindow&&key==="entries"){
-   const due=["06:17","07:13","08:13","10:13","12:17","14:13","15:17","17:13","18:17","20:13","21:17"].map(x=>at(day,x)).filter(x=>x+25*MIN<=ms).at(-1);
+   const due=["06:17","07:13","08:13","10:13","12:17","14:13","15:17","17:13","18:17","20:13","21:17","23:47"].map(x=>at(day,x)).filter(x=>x+25*MIN<=ms).at(-1);
    if(due!==undefined&&t<due)add("WARNING","ENTRIES_CHECKPOINT_STALE",key,new Date(due).toISOString());
   }
  }
@@ -88,7 +88,16 @@ export function evaluate(input){
   // failure can be an intentionally reported CRITICAL: never call it a monitor outage solely by conclusion.
   if(latest?.conclusion==="failure")add("WARNING","MONITOR_REPORTED_FAILURE","monitor",latest.id);
  }
- if(re){const latest=re.find(x=>x.status==="completed");facts.recovery={latestCompletedId:latest?.id??null,conclusion:latest?.conclusion??null};}
+ if(re){
+  const latest=re.find(x=>x.status==="completed");
+  facts.recovery={latestCompletedId:latest?.id??null,latestCompletedAt:latest?.updated_at??null,conclusion:latest?.conclusion??null};
+  // The first controller slot is 06:43 JST. Allow a full interval and 15 minutes grace.
+  // A failed completed run is evidence of execution, not successful recovery.
+  if(ms>=at(day,"07:58")&&inWindow&&(!latest||date(timestamp(latest.updated_at))!==day||ms-timestamp(latest.updated_at)>=75*MIN))
+    add("CRITICAL","RECOVERY_HEARTBEAT_STALE","recovery",latest?.id??null);
+  if(inWindow&&latest&&date(timestamp(latest.updated_at))===day&&latest.conclusion!=="success")
+    add("WARNING","RECOVERY_REPORTED_FAILURE","recovery",latest.id);
+ }
  const queuedIds=new Set(),known=[];
  if(q){
   if(src.queued.body.total_count!==q.length||q.some(x=>x.status!=="queued"))add("CRITICAL","QUEUE_LIST_INCOMPLETE","queued");
