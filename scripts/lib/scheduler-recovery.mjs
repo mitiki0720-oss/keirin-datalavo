@@ -72,9 +72,10 @@ export function planSchedulerRecovery({now=new Date(),feed,entries,results,runs,
   if(feedAt>ms||entryAt>ms||resultAt>ms) return finish("FUTURE_TIMESTAMP_HOLD");
   const sameDay=feed?.date===date&&entries?.date===date&&results?.date===date;
   const feedFresh=sameDay&&Array.isArray(feed?.venues)&&feed.venues.length>0&&Number.isFinite(feedAt)&&dateOf(feedAt)===date&&ms-feedAt<45*MINUTE;
-  const entryDue=["06:17","07:13","08:13","15:17"].map(t=>at(date,t)).filter(t=>t+15*MINUTE<=ms).at(-1);
+  // Same acquisition checkpoints and grace as the internal and external watchdogs.
+  const entryDue=["06:17","07:13","08:13","10:13","12:17","14:13","15:17","17:13","18:17","20:13","21:17","23:47"].map(t=>at(date,t)).filter(t=>t+25*MINUTE<=ms).at(-1);
   const entryFresh=entries?.date===date&&entries?.source?.provider==="KEIRIN.JP"&&Array.isArray(entries?.venues)&&entries.venues.length>0&&Number.isFinite(entryAt)&&dateOf(entryAt)===date&&(entryDue===undefined||entryAt>=entryDue);
-  const resultFresh=results?.date===date&&results?.source?.provider==="KEIRIN.JP"&&Array.isArray(results?.venues)&&results.venues.length>0&&Number.isFinite(resultAt)&&dateOf(resultAt)===date;
+  const resultFresh=results?.date===date&&results?.source?.provider==="KEIRIN.JP"&&Array.isArray(results?.venues)&&results.venues.length>0&&Number.isFinite(resultAt)&&dateOf(resultAt)===date&&ms-resultAt<90*MINUTE;
   const facts={latestRunId:latest?.id??null,latestRunEvent:latest?.event??null,feedAt:iso(feedAt),entryAt:iso(entryAt),resultAt:iso(resultAt),entryDue:iso(entryDue??NaN),feedFresh,entryFresh,resultFresh};
   if(feedFresh&&entryFresh&&resultFresh) return finish("SNAPSHOTS_FRESH",facts);
   return finish("CURRENT_DAY_REFRESH_NEEDED",{...facts,dispatch:true,requestedPhase:"auto",targetDate:date});
