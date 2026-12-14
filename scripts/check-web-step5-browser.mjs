@@ -136,6 +136,11 @@ try{
  assert.equal(await money.locator('[data-review-metric-value="予想払戻"]').innerText(),"1,234,567円");
  const card=money.locator("..");
  assert.match(await card.locator('[aria-label="会場別3方式成績"]').innerText(),/1\/1R/);
+ const shadowMoney=card.locator('[aria-label="影目仮想成績"]'),numericMoney=card.locator('[aria-label="数値仮想成績"]');
+ assert.equal(await shadowMoney.locator('[data-review-metric-value="影目仮想投資"]').innerText(),"100円");
+ assert.equal(await shadowMoney.locator('[data-review-metric-value="影目仮想払戻"]').innerText(),"0円");
+ assert.equal(await numericMoney.locator('[data-review-metric-value="数値仮想投資"]').innerText(),"1,000円");
+ assert.equal(await numericMoney.locator('[data-review-metric-value="数値仮想払戻"]').innerText(),"1,234,567円");
  for(const w of [1024,800]){
   await page.setViewportSize({width:w,height:900});
   for(const el of await money.locator("[data-review-metric-value]").all()){
