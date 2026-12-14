@@ -3644,7 +3644,7 @@ export default function ReviewPage() {
             <article style={{ borderRadius: "30px", border: "1px solid rgba(216,205,244,0.96)", background: "linear-gradient(145deg, rgba(251,248,255,0.98), rgba(246,249,255,0.98))", padding: "22px", boxShadow: "0 18px 38px rgba(50,35,95,0.05)" }}>
               <div style={{ marginBottom: "16px" }}>
                 <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.18em", color: "#7959c7", marginBottom: "6px" }}>SHADOW ANALYSIS</div>
-                <div style={{ fontSize: "24px", fontWeight: 900, color: "#251b42" }}>影目成績・影目の効果</div>
+                <div style={{ fontSize: "24px", fontWeight: 900, color: "#251b42" }}>影目の効果</div>
                 <div style={{ marginTop: "6px", fontSize: "11px", lineHeight: 1.6, color: "#736a83" }}>事前適格・検証済みの影目全組を1組100円で仮想精算。通常C/SKIPの影目も対象。実投資・実払戻・実収支には加えません。</div>
               </div>
               <ReviewSimulationMetrics tone="shadow" summary={todaySummary.simulation.shadow} />

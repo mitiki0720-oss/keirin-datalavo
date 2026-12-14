@@ -97,6 +97,8 @@ try{
   assert.equal(await page.getByText("会場別・R別 研究評価",{exact:true}).count(),0);
   assert.equal(await page.getByText("実購入成績",{exact:true}).count(),1);
   assert.equal(await page.getByText("影目の効果",{exact:true}).count(),1);
+  await page.locator('[aria-label="影目仮想成績"]').first().waitFor();
+  await page.locator('[aria-label="数値仮想成績"]').first().waitFor();
   await page.locator('[aria-label="会場別予想収支"]').first().waitFor({timeout:60000});
   assert(await page.locator('[aria-label="会場別3方式成績"]').count()>0);
   const cards=page.locator("#review-venue-cards"), exportArea=page.locator("#review-export-material");
