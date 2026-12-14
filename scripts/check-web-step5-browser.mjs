@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {chromium} from "playwright";
 import {build} from "esbuild";
 import {mkdir,readFile} from "node:fs/promises";
+import {setTimeout as sleep} from "node:timers/promises";
 const base=process.env.WEB_TEST_ROOT??"http://127.0.0.1:4173/keirin-datalavo/";
 const origin=new URL(base).origin;
 const browser=await chromium.launch({headless:true});
@@ -19,6 +20,18 @@ assert.equal(comparison.status,"AVAILABLE");
 const combo=comparison.top[0].combination;
 const raw=[`【${date} TEST_ONLY 1R】`,`date: ${date}`,"venue: TEST_ONLY","race: 1R","raceSelectGrade: A","purchaseDecision: BUY","purchasePoints: 1","investmentYen: 100","【出走表】","TEST_ONLY","【並び】","TEST_ONLY","【展開】","TEST_ONLY","【買い目】",`01 | 3連単 | ${combo} | TEST_ONLY`,"【影目】","02 | 3連単 | 1-2-3 | TEST_ONLY","【設計メモ】","projectRuleVersion: v1.2","analysisStatus: COMPLETE","analysisTimeClass: PRE_START","evaluationEligibility: PRE_ELIGIBLE","analysisGrade: A","DB_ACCESS: DB_READ_OK","oddsQuality: UNAVAILABLE","weatherApplicability: UNKNOWN","predictionStatus: READY","candidateCount: 2","reasonCodes: TEST_ONLY",...api.numericMemoLines(comparison)].join("\n");
 const finish=[...combo.split("-"),...riders.map(r=>r.carNo).filter(c=>!combo.split("-").includes(c))].map((c,i)=>({rank:String(i+1),carNo:c,name:"TEST_ONLY",registrationNo:riders.find(r=>r.carNo===c).registrationNo,status:""}));
+// Wait on the runner clock, not an async in-page predicate or the frozen fixture clock.
+// Return the exact clipboard read that satisfied the condition, avoiding a second read race.
+async function waitForClipboardText(page, marker, timeout=20000){
+ const deadline=Date.now()+timeout;
+ let value="";
+ do{
+  value=await page.evaluate(()=>navigator.clipboard.readText());
+  if(value.includes(marker))return value;
+  await sleep(100);
+ }while(Date.now()<deadline);
+ assert.fail("Clipboard did not contain "+marker+"; last value="+JSON.stringify(value.slice(0,400)));
+}
 let passed=0;
 const shot=async(page,name)=>{if(process.env.WEB_TEST_SHOTS){await mkdir(process.env.WEB_TEST_SHOTS,{recursive:true});await page.screenshot({path:process.env.WEB_TEST_SHOTS+"/"+name+".png",fullPage:false});}};
 try{
@@ -227,8 +240,7 @@ try{
   assert.equal(await readFile(await file.path(),"utf8"),unifiedCopy);
   await mixPage.evaluate(()=>navigator.clipboard.writeText("STEP05_D_SENTINEL"));
   await mixArea.locator('[data-review-result-copy="clipboard"]').click();
-  await mixPage.waitForFunction(async()=> (await navigator.clipboard.readText()).includes("対象会場: TEST_MIXED"),{},{timeout:20000});
-  const resultCopy=await mixPage.evaluate(()=>navigator.clipboard.readText());
+  const resultCopy=await waitForClipboardText(mixPage,"対象会場: TEST_MIXED");
   const resultScopeLines=resultCopy.split(/\r?\n/).filter(line=>/^(対象会場|対象R|予想保存区分|最終判定|参考原本照合)/.test(line));
   console.log("STEP05_D_RESULT_SCOPE",JSON.stringify(resultScopeLines));
   console.log("STEP05_D_RESULT_PREFIX",JSON.stringify({length:resultCopy.length,lf:resultCopy.split("\n").length-1,cr:resultCopy.split("\r").length-1,prefix:resultCopy.slice(0,2200)}));
@@ -276,8 +288,7 @@ try{
   for(let n=8;n<=12;n++)assert.equal(await chips.locator('[data-review-race-status="'+n+'"]').innerText(),n+"R · 予想未保存");
   await mixPage.evaluate(()=>navigator.clipboard.writeText("STEP05_D_SENTINEL_OTHER"));
   await mixArea.locator('[data-review-result-copy="clipboard"]').click();
-  await mixPage.waitForFunction(async()=> (await navigator.clipboard.readText()).includes("対象会場: TEST_OTHER"),{},{timeout:20000});
-  const otherResults=await mixPage.evaluate(()=>navigator.clipboard.readText());
+  const otherResults=await waitForClipboardText(mixPage,"対象会場: TEST_OTHER");
   assert.equal([...otherResults.matchAll(/^予想保存区分: 予想未保存$/gm)].length,5);
   assert.equal([...otherResults.matchAll(/^予想保存区分: 参考原本保存済み・正式成績外$/gm)].length,4);
   assert.match(otherResults,/予想保存区分: 正式HOLD・参考原本保存済み・正式成績外\n結果確定ステータス: pending\n最終判定: 結果未取得／精算保留/);
