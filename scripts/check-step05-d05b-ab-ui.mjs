@@ -88,6 +88,8 @@ try{
    assert.equal(s.slots[key].predictionText,purchaseRaw);assert.equal(s.slots[key].saveState,"validated");
    assert.equal(s.slots[key].saveEvidence.oddsSnapshotMatched,true);assert.equal(s.slots[key].predictionJson.numericComparison.sourceStatus,"MATERIAL_MATCHED");
    assert(Date.parse(s.slots[key].idbQaFinalPairReadbackAt)<Date.parse(s.slots[key].saveEvidence.deadlineJst));
+   const evidence=s.slots[key].idbPublicationEvidence;
+   assert.equal(evidence.source,"BROWSER_LOCAL_OBSERVATION");assert(Date.parse(evidence.authorizedAt)<Date.parse(evidence.deadlineAt));assert(Date.parse(evidence.commitObservedAt)>=Date.parse(evidence.authorizedAt));assert(Date.parse(evidence.readbackObservedAt)>=Date.parse(evidence.commitObservedAt));
    assert.equal(s.results[key].investment,count*100);assert.equal(s.results[key].hitStatus,"pending");
    settled=true;await page.clock.setFixedTime(new Date(date+"T12:30:00+09:00"));await page.reload();
    const expectedStatus=grade==="A"?"hit":"miss",expectedPayout=grade==="A"?5000:0;

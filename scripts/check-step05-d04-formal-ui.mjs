@@ -57,6 +57,8 @@ try{
  await page.waitForFunction(async raw=>(await navigator.clipboard.readText()).includes(raw),raw,{timeout:30000});
  const copied=await page.evaluate(()=>navigator.clipboard.readText());assert.match(copied,/recordedSaveState: validated/);
  assert(copied.includes("recordedIdbFinalPairReadbackAt: "+JSON.stringify(slot.idbQaFinalPairReadbackAt)));
+ assert.equal(slot.idbPublicationEvidence.source,"BROWSER_LOCAL_OBSERVATION");
+ assert(copied.includes("recordedIdbPublicationEvidence: "+JSON.stringify(slot.idbPublicationEvidence)));
  const download=page.waitForEvent("download",{timeout:30000});await area.getByRole("button",{name:"TXT",exact:true}).first().click();
  assert.equal(await readFile(await (await download).path(),"utf8"),copied);
  // Existing confirmed clear path, then submit a distinct claimed pre-start

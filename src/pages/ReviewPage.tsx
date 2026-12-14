@@ -39,6 +39,7 @@ import { isPredictionSlotCleared, visiblePredictionRecords, type PredictionSlotS
 import { getJstOperationalDate, PREDICTION_RETENTION_EVENT } from "../lib/predictionRetention";
 type PredictionSlotRecord = {
   idbQaFinalPairReadbackAt?: string;
+  idbPublicationEvidence?: unknown;
   predictionClearedAt?: string;
   saveState?: PredictionSlotSaveState;
   saveEvidence?: LocalPaperSaveEvidence;
@@ -345,6 +346,7 @@ type ReviewFileCardMetrics = {
 
 type VenueReviewRace = {
   idbQaFinalPairReadbackAt?: string;
+  idbPublicationEvidence?: unknown;
   venue: string;
   date: string;
   raceNumber: number;
@@ -711,6 +713,7 @@ function normalizeReviewPredictionSlotRecord(record: Partial<PredictionSlotRecor
     saveState: record.saveState,
     saveEvidence: record.saveEvidence,
     idbQaFinalPairReadbackAt: record.idbQaFinalPairReadbackAt,
+    idbPublicationEvidence: record.idbPublicationEvidence,
     recordedSavedAt: record.recordedSavedAt !== undefined ? record.recordedSavedAt : record.savedAt && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/u.test(record.savedAt) && Number.isFinite(Date.parse(record.savedAt)) ? record.savedAt : null,
     savedAt: getReviewFallbackSavedAt(date, record.savedAt),
   };
@@ -2256,6 +2259,7 @@ function buildVenueGroups(
       saveState: slot?.saveState,
       saveEvidence: slot?.saveEvidence,
       idbQaFinalPairReadbackAt: slot?.idbQaFinalPairReadbackAt,
+      idbPublicationEvidence: slot?.idbPublicationEvidence,
       predictionSummary: slot ? extractPredictionSummary(slot.predictionText) : "",
       feedRace,
       resultRecord,
@@ -2303,7 +2307,7 @@ function buildVenueGroups(
 }
 
 // Export persisted metadata separately from GPT text; no reconstructed timestamps or seals.
-export function buildReviewStoredPredictionEvidence(race: Pick<VenueReviewRace,"raceKey"|"recordedSavedAt"|"saveState"|"saveEvidence"|"predictionJson"|"idbQaFinalPairReadbackAt">) {
+export function buildReviewStoredPredictionEvidence(race: Pick<VenueReviewRace,"raceKey"|"recordedSavedAt"|"saveState"|"saveEvidence"|"predictionJson"|"idbQaFinalPairReadbackAt"|"idbPublicationEvidence">) {
   const comparison=race.predictionJson?.numericComparison;
   const numeric=reviewRefundObject(comparison);
   return ["■Web保存証拠（予想原文とは別・独立封印ではない）",
@@ -2313,6 +2317,7 @@ export function buildReviewStoredPredictionEvidence(race: Pick<VenueReviewRace,"
     "recordedCutoffJst: "+(race.saveEvidence?.deadlineJst??"未取得"),
     "recordedSaveEvidence: "+(race.saveEvidence?JSON.stringify(race.saveEvidence):"未取得"),
     ...(typeof race.idbQaFinalPairReadbackAt==="string"?["recordedIdbFinalPairReadbackAt: "+JSON.stringify(race.idbQaFinalPairReadbackAt)]:[]),
+    ...(race.idbPublicationEvidence!==undefined?["recordedIdbPublicationEvidence: "+JSON.stringify(race.idbPublicationEvidence)]:[]),
     "recordedNumericComparison: "+(comparison?JSON.stringify(comparison):"未取得"),
     "recordedNumericSourceStatus: "+(numeric?.status==="AVAILABLE" && typeof numeric.sourceStatus==="string"?numeric.sourceStatus:"未取得／対象外"),
     "■Web保存証拠終了"];

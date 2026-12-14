@@ -192,12 +192,12 @@ export async function saveRepositoryPreparedFormal(input:{
     if(before.revision!==expectedRevision)return blocked("REVISION_CONFLICT");
     if(!validTarget(target,key)||!gate())return blocked("COMMIT_GUARD_BLOCKED");
     if(Object.entries(before.slots).some(([k,v])=>k===key||identity(v,target)))return blocked("EXISTING_SLOT_PROTECTED");
-    if(before.revision>Number.MAX_SAFE_INTEGER-3)return blocked("REVISION_EXHAUSTED");
+    if(before.revision>Number.MAX_SAFE_INTEGER-4)return blocked("REVISION_EXHAUSTED");
     const a=adapter(before),out=prepare(a);
     if(out.status!=="saved")return blocked("PREPARE_"+out.status);
     const prepared=a.next(),slot=prepared.slots[key];
     if(!validTarget(slot,key)||!identity(slot,target)||slot.saveState!=="validated"||typeof slot.predictionText!=="string"||!slot.predictionText.trim()
-      ||Object.hasOwn(slot,"idbQaPendingPair")||Object.hasOwn(slot,"idbQaDurableAt"))return blocked("INVALID_PREPARED_SLOT");
+      ||Object.hasOwn(slot,"idbQaPendingPair")||Object.hasOwn(slot,"idbQaDurableAt")||Object.hasOwn(slot,"idbQaFinalPairReadbackAt")||Object.hasOwn(slot,"idbPublicationEvidence"))return blocked("INVALID_PREPARED_SLOT");
     const without=(m:Dict)=>Object.fromEntries(Object.entries(m).filter(([k])=>k!==key));
     if(!equal(without(prepared.slots),without(before.slots))||!equal(without(prepared.results),without(before.results))
       ||!equal(prepared.references,before.references))return blocked("UNEXPECTED_PREPARED_DELTA");
@@ -222,12 +222,37 @@ export async function saveRepositoryPreparedFormal(input:{
     if(!equal(pairReadback,paired))throw Error("IDB_PAIR_READBACK_MISMATCH");
     const pairConfirmedAt=new Date().toISOString();
     if(!gate()||Date.parse(pairConfirmedAt)>=deadlineMs)return {status:"committed-needs-review",revision:paired.revision,reason:"PAIR_AFTER_CUTOFF"};
-    // Only publish the already committed and verified pair. This last write
-    // changes visibility and records the actual pre-cutoff pair readback clock;
-    // it never changes the original raw, ticket plan or result candidate.
-    const published:Snapshot={revision:paired.revision+1,slots:{...prepared.slots,[key]:{...slot,idbQaDurableAt:durableAt,idbQaFinalPairReadbackAt:pairConfirmedAt}},results:prepared.results,references:prepared.references};
-    await commit(db,pairReadback,published,gate);
-    if(!equal(await read(db),published))throw Error("IDB_PUBLICATION_READBACK_MISMATCH");
+    // Authorize the immutable publication write strictly before cutoff. Keep
+    // the slot pending until its actual commit/readback observation is durable.
+    let authorizedAt:string|undefined;
+    const publication:Snapshot={revision:paired.revision+1,slots:{...paired.slots,[key]:{...(paired.slots[key] as Dict),
+      idbQaFinalPairReadbackAt:pairConfirmedAt}},results:paired.results,references:paired.references};
+    await commit(db,pairReadback,publication,()=>{
+      if(!gate())return false;
+      authorizedAt=new Date().toISOString();
+      return Date.parse(authorizedAt)>=Date.parse(pairConfirmedAt)&&Date.parse(authorizedAt)<deadlineMs;
+    });
+    const commitObservedAt=new Date().toISOString();
+    const publicationReadback=await read(db);
+    if(!equal(publicationReadback,publication))throw Error("IDB_PUBLICATION_READBACK_MISMATCH");
+    const readbackObservedAt=new Date().toISOString();
+    if(!authorizedAt||Date.parse(commitObservedAt)<Date.parse(authorizedAt)||Date.parse(readbackObservedAt)<Date.parse(commitObservedAt))
+      return {status:"committed-needs-review",revision:publication.revision,reason:"PUBLICATION_CLOCK_INCONSISTENT"};
+    // Evidence-only receipt: no new plan or result candidate after cutoff.
+    // If interrupted, existing pending guards hide both rows; no auto-promotion.
+    const evidence={version:1,source:"BROWSER_LOCAL_OBSERVATION",deadlineAt:new Date(deadlineMs).toISOString(),
+      authorizedAt,commitObservedAt,readbackObservedAt,
+      timing:Date.parse(readbackObservedAt)<deadlineMs?"READBACK_BEFORE_CUTOFF":"READBACK_AT_OR_AFTER_CUTOFF"};
+    const published:Snapshot={revision:publication.revision+1,slots:{...prepared.slots,[key]:{...slot,
+      idbQaDurableAt:durableAt,idbQaFinalPairReadbackAt:pairConfirmedAt,idbPublicationEvidence:evidence}},results:prepared.results,references:prepared.references};
+    try{
+      await commit(db,publicationReadback,published,()=>getJstOperationalDate()===target.date&&Date.now()>=Date.parse(readbackObservedAt)&&authorize());
+    }catch(error){
+      const after=await read(db);
+      if(!equal(after,publication))throw error;
+      return {status:"committed-needs-review",revision:publication.revision,reason:"PUBLICATION_EVIDENCE_NOT_SAVED"};
+    }
+    if(!equal(await read(db),published))throw Error("IDB_PUBLICATION_EVIDENCE_READBACK_MISMATCH");
     return {status:"saved",revision:published.revision};
   },databaseName,databaseName===PRODUCTION_CANDIDATE_DB);
 }
