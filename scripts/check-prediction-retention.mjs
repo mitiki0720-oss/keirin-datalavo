@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {getJstOperationalDate,nextJstRetentionBoundary,previewPredictionRetention,runPredictionRetention,
   predictionRetentionEnabled,predictionRetentionBlocked,pauseLegacyPredictionRetention,pruneExpiredSessionWorkData,applyPredictionStorageDelta,
-  canApplyPredictionSnapshot,withPredictionWriteLock,PREDICTION_SLOT_STORAGE_KEY as sk,PREDICTION_RESULT_STORAGE_KEY as rk,
+  canApplyPredictionSnapshot,withPredictionWriteLock,prunePredictionWeatherSessionCache,predictionWeatherCacheDayMatch,PREDICTION_SLOT_STORAGE_KEY as sk,PREDICTION_RESULT_STORAGE_KEY as rk,
   PREDICTION_RETENTION_JOURNAL as jk,DAILY_WORK_METRICS_KEY as mk,DAILY_WORK_HITS_KEY as hk,
   DAILY_WORK_FAVORITE_CACHE_KEY as fk} from "../src/lib/predictionRetention.ts";
 
@@ -113,4 +113,23 @@ test("Web Lock is still used and cannot be bypassed after enabling cleanup",asyn
     Object.defineProperty(globalThis,"navigator",{configurable:true,value:{}});c.values.set("kurari-data-labo-prediction-retention-enabled-v1","true");
     await assert.rejects(withPredictionWriteLock(()=>456));
   } finally {if(descriptor) Object.defineProperty(globalThis,"navigator",descriptor);else delete globalThis.navigator;delete globalThis.window;}
+});
+
+test("v2 weather cache only keeps the operational day; 02:00 boundary, all other keys untouched",()=>{
+  const c=memory();
+  const key=(d,time="10:00")=>"kurari-weather-v2:TEST_ONLY::"+d+"::"+time;
+  const fixture=at=>JSON.stringify({fetchedAt:at.getTime(),data:{weather:"TEST_ONLY"}});
+  const oldValue=fixture(before),newValue=fixture(after);
+  const oldKey=key(old),today=key(day),future=key("2026-12-10"),current=key("current","current"),bad=key(old,"11:00");
+  const draft="kurari-data-labo-unsaved-prediction-draft",memo="kq_venue_memo_iwakitaira",boat="kurari-boat-data-labo-prediction-records";
+  for(const [k,v] of [[oldKey,oldValue],[today,newValue],[future,newValue],[current,oldValue],[bad,"broken"],[draft,"draft"],[memo,"memo"],[boat,"boat"]])c.values.set(k,v);
+  const protectedKeys=[sk,rk,bad,draft,memo,boat],protectedValues=protectedKeys.map(k=>c.store.getItem(k));
+  assert.equal(predictionWeatherCacheDayMatch("TEST_ONLY::"+old+"::10:00",before.getTime(),getJstOperationalDate(before)),true);
+  assert.equal(predictionWeatherCacheDayMatch("TEST_ONLY::"+old+"::9:00",before.getTime(),getJstOperationalDate(before)),true);
+  assert.equal(predictionWeatherCacheDayMatch("TEST_ONLY::"+old+"::10:00",before.getTime(),getJstOperationalDate(after)),false);
+  assert.equal(prunePredictionWeatherSessionCache(c.store,day),3);
+  assert.equal(c.store.getItem(oldKey),null);assert.equal(c.store.getItem(future),null);assert.equal(c.store.getItem(current),null);assert.equal(c.store.getItem(today),newValue);
+  c.values.set(current,newValue);assert.equal(prunePredictionWeatherSessionCache(c.store,day),0);assert.equal(c.store.getItem(current),newValue);
+  assert.deepEqual(protectedKeys.map(k=>c.store.getItem(k)),protectedValues);
+  assert.equal(predictionWeatherCacheDayMatch("TEST_ONLY::2026-02-30::10:00",after.getTime(),day),null);
 });

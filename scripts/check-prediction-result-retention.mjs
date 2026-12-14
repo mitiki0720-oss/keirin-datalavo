@@ -25,7 +25,11 @@ test("all app date transitions use JST 02:00, not device midnight",async()=>{
   const app=await readFile("src/App.tsx","utf8"),page=await readFile("src/pages/PageImplementations.tsx","utf8");
   assert(app.includes("nextJstRetentionBoundary()"));assert(!app.includes("setHours(24"));
   assert(app.includes("const getDateKey = () => getJstOperationalDate()"));assert.equal(api.TODAY,day);
-  assert(page.includes("if (isDailyWorkDate(options.isoDate) && options.isoDate < getJstOperationalDate()) return data;"));
+  assert(page.includes("const requestDay=getJstOperationalDate();"));
+  assert(page.includes("const cacheableRequest=options.isoDate==null||options.isoDate===requestDay;"));
+  assert(page.includes("if (!cacheableRequest || getJstOperationalDate()!==requestDay || predictionWeatherCacheDayMatch(cacheKey,cacheEntry.fetchedAt,requestDay)!==true) return data;"));
+  assert(page.includes("prunePredictionWeatherCaches(nextDate);"));
+  assert(page.includes("prunePredictionWeatherSessionCache(window.sessionStorage,day)"));
   assert(page.includes("PREDICTION_SLOT_DRAFT_SESSION_KEY"));assert(page.includes('window.addEventListener("beforeunload", preserveDraft)'));
 });
 test("ordinary read does not delete history; daily writer rejects expired reintroduction",async()=>{
