@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-14T12:03:37.373Z",
+  "generatedAt": "2026-12-14T12:33:31.169Z",
   "source": {
     "provider": "KEIRIN.JP",
     "listType": "JSJ048",
@@ -18,8 +18,8 @@
         "url": "https://keirin.jp/pc/json?kaisaibikbn=0&kanyusyaflg=false&shccp=0&dispid=PJ0326&type=JSJ048"
       }
     ],
-    "fetchStartedAt": "2026-12-14T12:02:43.101Z",
-    "fetchCompletedAt": "2026-12-14T12:03:37.373Z"
+    "fetchStartedAt": "2026-12-14T12:32:29.250Z",
+    "fetchCompletedAt": "2026-12-14T12:33:31.169Z"
   },
   "date": "2026-12-14",
   "venues": [
@@ -5753,82 +5753,374 @@
         },
         {
           "raceNumber": 2,
-          "resultStatus": "pending",
-          "operationStatus": "pending",
-          "raceEnded": false,
+          "resultStatus": "confirmed",
+          "operationStatus": "finished",
+          "raceEnded": true,
           "raceButtonActive": true,
           "resultCode": 0,
-          "resultVisible": false,
-          "lastUpdateTime": "2026/12/14 11:45 更新",
+          "resultVisible": true,
+          "lastUpdateTime": "2026/12/14 21:08 更新",
           "weatherActual": {
-            "condition": "",
-            "windSpeedMps": null
+            "condition": "雨",
+            "windSpeedMps": 2
           },
-          "finishOrder": [],
-          "kimarite": "",
-          "secondKimarite": "",
+          "finishOrder": [
+            {
+              "rank": "1",
+              "carNo": "1",
+              "name": "坂本 敏也",
+              "registrationNo": "014276",
+              "gap": "",
+              "agari": "12.3",
+              "kimarite": "逃げ",
+              "mark": "HB",
+              "status": ""
+            },
+            {
+              "rank": "2",
+              "carNo": "5",
+              "name": "亀井 宏佳",
+              "registrationNo": "012858",
+              "gap": "1 車身",
+              "agari": "12.3",
+              "kimarite": "マーク",
+              "mark": "",
+              "status": ""
+            },
+            {
+              "rank": "3",
+              "carNo": "2",
+              "name": "丸山 勝也",
+              "registrationNo": "013713",
+              "gap": "3/4車輪",
+              "agari": "12.2",
+              "kimarite": "",
+              "mark": "",
+              "status": ""
+            },
+            {
+              "rank": "4",
+              "carNo": "4",
+              "name": "畠山 裕行",
+              "registrationNo": "013470",
+              "gap": "3/4車身",
+              "agari": "12.2",
+              "kimarite": "",
+              "mark": "",
+              "status": ""
+            },
+            {
+              "rank": "5",
+              "carNo": "6",
+              "name": "川口 秀人",
+              "registrationNo": "011427",
+              "gap": "1車身1/2",
+              "agari": "12.2",
+              "kimarite": "",
+              "mark": "",
+              "status": ""
+            },
+            {
+              "rank": "6",
+              "carNo": "3",
+              "name": "工藤 考生",
+              "registrationNo": "014067",
+              "gap": "3 車身",
+              "agari": "12.5",
+              "kimarite": "",
+              "mark": "",
+              "status": ""
+            },
+            {
+              "rank": "7",
+              "carNo": "7",
+              "name": "梶應 弘樹",
+              "registrationNo": "011431",
+              "gap": "大差",
+              "agari": "",
+              "kimarite": "",
+              "mark": "",
+              "status": ""
+            }
+          ],
+          "kimarite": "逃げ",
+          "secondKimarite": "マーク",
           "sLeaderCarNo": "",
-          "hLeaderCarNo": "",
-          "bLeaderCarNo": "",
+          "hLeaderCarNo": "1",
+          "bLeaderCarNo": "1",
           "payouts": {
-            "bracketQuinella": [],
-            "bracketExacta": [],
-            "quinella": [],
-            "exacta": [],
-            "trio": [],
-            "trifecta": [],
-            "wide": []
-          },
-          "payout2tan": null,
-          "payout3tan": null,
-          "quality": {
-            "finishOrderCount": 0,
-            "hasFinishOrder": false,
-            "hasTrifecta": false,
-            "warnings": [
-              "finish order missing",
-              "trifecta payout missing"
+            "bracketQuinella": [
+              {
+                "combination": "",
+                "payoutYen": null,
+                "payoutDisplay": "【未発売】",
+                "popularity": null
+              }
+            ],
+            "bracketExacta": [
+              {
+                "combination": "",
+                "payoutYen": null,
+                "payoutDisplay": "【未発売】",
+                "popularity": null
+              }
+            ],
+            "quinella": [
+              {
+                "combination": "1=5",
+                "payoutYen": 140,
+                "payoutDisplay": "140",
+                "popularity": 1
+              }
+            ],
+            "exacta": [
+              {
+                "combination": "1-5",
+                "payoutYen": 200,
+                "payoutDisplay": "200",
+                "popularity": 1
+              }
+            ],
+            "trio": [
+              {
+                "combination": "1=2=5",
+                "payoutYen": 140,
+                "payoutDisplay": "140",
+                "popularity": 1
+              }
+            ],
+            "trifecta": [
+              {
+                "combination": "1-5-2",
+                "payoutYen": 260,
+                "payoutDisplay": "260",
+                "popularity": 1
+              }
+            ],
+            "wide": [
+              {
+                "combination": "1=5",
+                "payoutYen": 110,
+                "payoutDisplay": "110",
+                "popularity": 2
+              },
+              {
+                "combination": "1=2",
+                "payoutYen": 100,
+                "payoutDisplay": "100",
+                "popularity": 1
+              },
+              {
+                "combination": "2=5",
+                "payoutYen": 140,
+                "payoutDisplay": "140",
+                "popularity": 3
+              }
             ]
+          },
+          "payout2tan": {
+            "combination": "1-5",
+            "payoutYen": 200,
+            "payoutDisplay": "200",
+            "popularity": 1
+          },
+          "payout3tan": {
+            "combination": "1-5-2",
+            "payoutYen": 260,
+            "payoutDisplay": "260",
+            "popularity": 1
+          },
+          "quality": {
+            "finishOrderCount": 7,
+            "hasFinishOrder": true,
+            "hasTrifecta": true,
+            "warnings": []
           }
         },
         {
           "raceNumber": 3,
-          "resultStatus": "pending",
-          "operationStatus": "pending",
-          "raceEnded": false,
+          "resultStatus": "confirmed",
+          "operationStatus": "finished",
+          "raceEnded": true,
           "raceButtonActive": true,
           "resultCode": 0,
-          "resultVisible": false,
-          "lastUpdateTime": "2026/12/14 11:45 更新",
+          "resultVisible": true,
+          "lastUpdateTime": "2026/12/14 21:29 更新",
           "weatherActual": {
-            "condition": "",
-            "windSpeedMps": null
+            "condition": "雨",
+            "windSpeedMps": 1.5
           },
-          "finishOrder": [],
-          "kimarite": "",
-          "secondKimarite": "",
+          "finishOrder": [
+            {
+              "rank": "1",
+              "carNo": "5",
+              "name": "伊藤 翼",
+              "registrationNo": "014382",
+              "gap": "",
+              "agari": "12.3",
+              "kimarite": "差し",
+              "mark": "",
+              "status": ""
+            },
+            {
+              "rank": "2",
+              "carNo": "3",
+              "name": "中野 良",
+              "registrationNo": "013521",
+              "gap": "1/2車身",
+              "agari": "11.7",
+              "kimarite": "差し",
+              "mark": "",
+              "status": ""
+            },
+            {
+              "rank": "3",
+              "carNo": "4",
+              "name": "町田 勝志",
+              "registrationNo": "013037",
+              "gap": "3/4車輪",
+              "agari": "12.2",
+              "kimarite": "",
+              "mark": "",
+              "status": ""
+            },
+            {
+              "rank": "4",
+              "carNo": "1",
+              "name": "本間 慎吾",
+              "registrationNo": "014158",
+              "gap": "1/4車輪",
+              "agari": "11.9",
+              "kimarite": "",
+              "mark": "",
+              "status": ""
+            },
+            {
+              "rank": "5",
+              "carNo": "7",
+              "name": "森 佑樹",
+              "registrationNo": "014407",
+              "gap": "1/8車輪",
+              "agari": "12.5",
+              "kimarite": "",
+              "mark": "HB",
+              "status": ""
+            },
+            {
+              "rank": "6",
+              "carNo": "6",
+              "name": "重 一徳",
+              "registrationNo": "011451",
+              "gap": "4 車身",
+              "agari": "12.4",
+              "kimarite": "",
+              "mark": "",
+              "status": ""
+            },
+            {
+              "rank": "7",
+              "carNo": "2",
+              "name": "松本 一志",
+              "registrationNo": "015482",
+              "gap": "5 車身",
+              "agari": "13.0",
+              "kimarite": "",
+              "mark": "",
+              "status": ""
+            }
+          ],
+          "kimarite": "差し",
+          "secondKimarite": "差し",
           "sLeaderCarNo": "",
-          "hLeaderCarNo": "",
-          "bLeaderCarNo": "",
+          "hLeaderCarNo": "7",
+          "bLeaderCarNo": "7",
           "payouts": {
-            "bracketQuinella": [],
-            "bracketExacta": [],
-            "quinella": [],
-            "exacta": [],
-            "trio": [],
-            "trifecta": [],
-            "wide": []
-          },
-          "payout2tan": null,
-          "payout3tan": null,
-          "quality": {
-            "finishOrderCount": 0,
-            "hasFinishOrder": false,
-            "hasTrifecta": false,
-            "warnings": [
-              "finish order missing",
-              "trifecta payout missing"
+            "bracketQuinella": [
+              {
+                "combination": "",
+                "payoutYen": null,
+                "payoutDisplay": "【未発売】",
+                "popularity": null
+              }
+            ],
+            "bracketExacta": [
+              {
+                "combination": "",
+                "payoutYen": null,
+                "payoutDisplay": "【未発売】",
+                "popularity": null
+              }
+            ],
+            "quinella": [
+              {
+                "combination": "3=5",
+                "payoutYen": 1440,
+                "payoutDisplay": "1,440",
+                "popularity": 6
+              }
+            ],
+            "exacta": [
+              {
+                "combination": "5-3",
+                "payoutYen": 2140,
+                "payoutDisplay": "2,140",
+                "popularity": 11
+              }
+            ],
+            "trio": [
+              {
+                "combination": "3=4=5",
+                "payoutYen": 2610,
+                "payoutDisplay": "2,610",
+                "popularity": 10
+              }
+            ],
+            "trifecta": [
+              {
+                "combination": "5-3-4",
+                "payoutYen": 7450,
+                "payoutDisplay": "7,450",
+                "popularity": 20
+              }
+            ],
+            "wide": [
+              {
+                "combination": "3=5",
+                "payoutYen": 570,
+                "payoutDisplay": "570",
+                "popularity": 8
+              },
+              {
+                "combination": "4=5",
+                "payoutYen": 850,
+                "payoutDisplay": "850",
+                "popularity": 9
+              },
+              {
+                "combination": "3=4",
+                "payoutYen": 1730,
+                "payoutDisplay": "1,730",
+                "popularity": 16
+              }
             ]
+          },
+          "payout2tan": {
+            "combination": "5-3",
+            "payoutYen": 2140,
+            "payoutDisplay": "2,140",
+            "popularity": 11
+          },
+          "payout3tan": {
+            "combination": "5-3-4",
+            "payoutYen": 7450,
+            "payoutDisplay": "7,450",
+            "popularity": 20
+          },
+          "quality": {
+            "finishOrderCount": 7,
+            "hasFinishOrder": true,
+            "hasTrifecta": true,
+            "warnings": []
           }
         },
         {
@@ -6073,9 +6365,9 @@
         }
       ],
       "raceCount": 9,
-      "confirmedRaceCount": 1,
+      "confirmedRaceCount": 3,
       "partialRaceCount": 0,
-      "pendingRaceCount": 8,
+      "pendingRaceCount": 6,
       "errorCount": 0,
       "cancelledRaceCount": 0
     },
@@ -6094,7 +6386,7 @@
           "raceButtonActive": true,
           "resultCode": 0,
           "resultVisible": true,
-          "lastUpdateTime": "2026/12/14 15:56 更新",
+          "lastUpdateTime": "2026/12/14 21:07 更新",
           "weatherActual": {
             "condition": "曇",
             "windSpeedMps": 0.5
@@ -6280,7 +6572,7 @@
           "raceButtonActive": true,
           "resultCode": 0,
           "resultVisible": true,
-          "lastUpdateTime": "2026/12/14 16:18 更新",
+          "lastUpdateTime": "2026/12/14 21:07 更新",
           "weatherActual": {
             "condition": "曇",
             "windSpeedMps": 1.1
@@ -6466,7 +6758,7 @@
           "raceButtonActive": true,
           "resultCode": 0,
           "resultVisible": true,
-          "lastUpdateTime": "2026/12/14 16:46 更新",
+          "lastUpdateTime": "2026/12/14 21:07 更新",
           "weatherActual": {
             "condition": "曇",
             "windSpeedMps": 0.5
@@ -6652,7 +6944,7 @@
           "raceButtonActive": true,
           "resultCode": 0,
           "resultVisible": true,
-          "lastUpdateTime": "2026/12/14 17:08 更新",
+          "lastUpdateTime": "2026/12/14 21:07 更新",
           "weatherActual": {
             "condition": "曇",
             "windSpeedMps": 0.7
@@ -6838,7 +7130,7 @@
           "raceButtonActive": true,
           "resultCode": 0,
           "resultVisible": true,
-          "lastUpdateTime": "2026/12/14 17:35 更新",
+          "lastUpdateTime": "2026/12/14 21:07 更新",
           "weatherActual": {
             "condition": "曇",
             "windSpeedMps": 0.5
@@ -7024,7 +7316,7 @@
           "raceButtonActive": true,
           "resultCode": 0,
           "resultVisible": true,
-          "lastUpdateTime": "2026/12/14 18:03 更新",
+          "lastUpdateTime": "2026/12/14 21:07 更新",
           "weatherActual": {
             "condition": "曇",
             "windSpeedMps": 0.4
@@ -7210,7 +7502,7 @@
           "raceButtonActive": true,
           "resultCode": 0,
           "resultVisible": true,
-          "lastUpdateTime": "2026/12/14 18:26 更新",
+          "lastUpdateTime": "2026/12/14 21:07 更新",
           "weatherActual": {
             "condition": "曇",
             "windSpeedMps": 0.6
@@ -7396,7 +7688,7 @@
           "raceButtonActive": true,
           "resultCode": 0,
           "resultVisible": true,
-          "lastUpdateTime": "2026/12/14 18:52 更新",
+          "lastUpdateTime": "2026/12/14 21:07 更新",
           "weatherActual": {
             "condition": "曇",
             "windSpeedMps": 0.9
@@ -7582,7 +7874,7 @@
           "raceButtonActive": true,
           "resultCode": 0,
           "resultVisible": true,
-          "lastUpdateTime": "2026/12/14 19:20 更新",
+          "lastUpdateTime": "2026/12/14 21:07 更新",
           "weatherActual": {
             "condition": "曇",
             "windSpeedMps": 0.7
@@ -7768,7 +8060,7 @@
           "raceButtonActive": true,
           "resultCode": 0,
           "resultVisible": true,
-          "lastUpdateTime": "2026/12/14 19:43 更新",
+          "lastUpdateTime": "2026/12/14 21:07 更新",
           "weatherActual": {
             "condition": "曇",
             "windSpeedMps": 0.4
@@ -7954,7 +8246,7 @@
           "raceButtonActive": true,
           "resultCode": 0,
           "resultVisible": true,
-          "lastUpdateTime": "2026/12/14 20:10 更新",
+          "lastUpdateTime": "2026/12/14 21:07 更新",
           "weatherActual": {
             "condition": "曇",
             "windSpeedMps": 0.5
@@ -8140,7 +8432,7 @@
           "raceButtonActive": true,
           "resultCode": 0,
           "resultVisible": true,
-          "lastUpdateTime": "2026/12/14 20:40 更新",
+          "lastUpdateTime": "2026/12/14 21:07 更新",
           "weatherActual": {
             "condition": "曇",
             "windSpeedMps": 0.4
@@ -8521,42 +8813,188 @@
         },
         {
           "raceNumber": 2,
-          "resultStatus": "pending",
-          "operationStatus": "pending",
-          "raceEnded": false,
+          "resultStatus": "confirmed",
+          "operationStatus": "finished",
+          "raceEnded": true,
           "raceButtonActive": true,
           "resultCode": 0,
-          "resultVisible": false,
-          "lastUpdateTime": "2026/12/14 19:11 更新",
+          "resultVisible": true,
+          "lastUpdateTime": "2026/12/14 21:18 更新",
           "weatherActual": {
-            "condition": "",
-            "windSpeedMps": null
+            "condition": "雨",
+            "windSpeedMps": 0.7
           },
-          "finishOrder": [],
-          "kimarite": "",
-          "secondKimarite": "",
+          "finishOrder": [
+            {
+              "rank": "1",
+              "carNo": "1",
+              "name": "高嶋 一朗",
+              "registrationNo": "011935",
+              "gap": "",
+              "agari": "12.4",
+              "kimarite": "差し",
+              "mark": "",
+              "status": ""
+            },
+            {
+              "rank": "2",
+              "carNo": "7",
+              "name": "岡田 浩太",
+              "registrationNo": "013212",
+              "gap": "3/4車輪",
+              "agari": "12.3",
+              "kimarite": "マーク",
+              "mark": "",
+              "status": ""
+            },
+            {
+              "rank": "3",
+              "carNo": "2",
+              "name": "佐野 多喜男",
+              "registrationNo": "013692",
+              "gap": "1 車輪",
+              "agari": "12.1",
+              "kimarite": "",
+              "mark": "",
+              "status": ""
+            },
+            {
+              "rank": "4",
+              "carNo": "5",
+              "name": "河合 康晴",
+              "registrationNo": "012439",
+              "gap": "3/4車輪",
+              "agari": "12.0",
+              "kimarite": "",
+              "mark": "",
+              "status": ""
+            },
+            {
+              "rank": "5",
+              "carNo": "3",
+              "name": "友永 龍介",
+              "registrationNo": "014884",
+              "gap": "1/4車輪",
+              "agari": "12.6",
+              "kimarite": "",
+              "mark": "HB",
+              "status": ""
+            },
+            {
+              "rank": "6",
+              "carNo": "4",
+              "name": "齋藤 輝彦",
+              "registrationNo": "014301",
+              "gap": "1/4車輪",
+              "agari": "12.3",
+              "kimarite": "",
+              "mark": "",
+              "status": ""
+            },
+            {
+              "rank": "7",
+              "carNo": "6",
+              "name": "川添 輝彦",
+              "registrationNo": "011328",
+              "gap": "大差",
+              "agari": "14.0",
+              "kimarite": "",
+              "mark": "",
+              "status": ""
+            }
+          ],
+          "kimarite": "差し",
+          "secondKimarite": "マーク",
           "sLeaderCarNo": "",
-          "hLeaderCarNo": "",
-          "bLeaderCarNo": "",
+          "hLeaderCarNo": "3",
+          "bLeaderCarNo": "3",
           "payouts": {
-            "bracketQuinella": [],
-            "bracketExacta": [],
-            "quinella": [],
-            "exacta": [],
-            "trio": [],
-            "trifecta": [],
-            "wide": []
-          },
-          "payout2tan": null,
-          "payout3tan": null,
-          "quality": {
-            "finishOrderCount": 0,
-            "hasFinishOrder": false,
-            "hasTrifecta": false,
-            "warnings": [
-              "finish order missing",
-              "trifecta payout missing"
+            "bracketQuinella": [
+              {
+                "combination": "",
+                "payoutYen": null,
+                "payoutDisplay": "【未発売】",
+                "popularity": null
+              }
+            ],
+            "bracketExacta": [
+              {
+                "combination": "",
+                "payoutYen": null,
+                "payoutDisplay": "【未発売】",
+                "popularity": null
+              }
+            ],
+            "quinella": [
+              {
+                "combination": "1=7",
+                "payoutYen": 680,
+                "payoutDisplay": "680",
+                "popularity": 2
+              }
+            ],
+            "exacta": [
+              {
+                "combination": "1-7",
+                "payoutYen": 740,
+                "payoutDisplay": "740",
+                "popularity": 3
+              }
+            ],
+            "trio": [
+              {
+                "combination": "1=2=7",
+                "payoutYen": 3190,
+                "payoutDisplay": "3,190",
+                "popularity": 8
+              }
+            ],
+            "trifecta": [
+              {
+                "combination": "1-7-2",
+                "payoutYen": 6890,
+                "payoutDisplay": "6,890",
+                "popularity": 15
+              }
+            ],
+            "wide": [
+              {
+                "combination": "1=7",
+                "payoutYen": 250,
+                "payoutDisplay": "250",
+                "popularity": 3
+              },
+              {
+                "combination": "1=2",
+                "payoutYen": 220,
+                "payoutDisplay": "220",
+                "popularity": 2
+              },
+              {
+                "combination": "2=7",
+                "payoutYen": 1060,
+                "payoutDisplay": "1,060",
+                "popularity": 14
+              }
             ]
+          },
+          "payout2tan": {
+            "combination": "1-7",
+            "payoutYen": 740,
+            "payoutDisplay": "740",
+            "popularity": 3
+          },
+          "payout3tan": {
+            "combination": "1-7-2",
+            "payoutYen": 6890,
+            "payoutDisplay": "6,890",
+            "popularity": 15
+          },
+          "quality": {
+            "finishOrderCount": 7,
+            "hasFinishOrder": true,
+            "hasTrifecta": true,
+            "warnings": []
           }
         },
         {
@@ -8841,9 +9279,9 @@
         }
       ],
       "raceCount": 9,
-      "confirmedRaceCount": 1,
+      "confirmedRaceCount": 2,
       "partialRaceCount": 0,
-      "pendingRaceCount": 8,
+      "pendingRaceCount": 7,
       "errorCount": 0,
       "cancelledRaceCount": 0
     },
@@ -11097,13 +11535,13 @@
   ],
   "venueCount": 7,
   "raceCount": 72,
-  "confirmedRaceCount": 55,
+  "confirmedRaceCount": 58,
   "partialRaceCount": 0,
-  "pendingRaceCount": 17,
+  "pendingRaceCount": 14,
   "errorCount": 0,
   "cancelledRaceCount": 1,
   "conflictRaceCount": 0,
-  "verifiedConfirmedRaceCount": 55,
+  "verifiedConfirmedRaceCount": 58,
   "officialResultConflictRegistry": [
     {
       "schemaVersion": 1,
