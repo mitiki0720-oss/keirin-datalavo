@@ -158,11 +158,50 @@ export async function archiveReviewOfficialResults({ date, resultFile = RESULT_F
   return { status, output, date, ...summary, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
+// Rollover is independent of the final/backfill cron. Never replace a prior archive.
+// A not-yet-complete or conflicting snapshot is preserved separately, not selected
+// as the canonical Review result and not counted as a settled result.
+export async function preserveReviewArchiveBeforeRollover({ currentDate, resultFile=RESULT_FILE,
+  entriesFile=ENTRIES_FILE, outputRoot=OUTPUT_ROOT, evidenceRoot="public/data/review-page/official-results-unresolved" }={}) {
+  const validDate=value=>typeof value==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
+  if(!validDate(currentDate))throw new Error("invalid rollover date");
+  const bytes=await readFile(resultFile);
+  const snapshot=JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/u,""));
+  const date=snapshot.date;
+  if(!validDate(date)||date>currentDate)throw new Error("invalid or future result snapshot");
+  if(date===currentDate)return {status:"same-day",date};
+  assertSource(snapshot,date,"rollover results","listType");
+  raceMap(snapshot,date,"rollover results");
+  const existingPath=path.join(outputRoot,date+".generated.json");
+  const existing=await readFile(existingPath).catch(error=>{if(error.code==="ENOENT")return null;throw error;});
+  if(existing?.equals(bytes))return {status:"already-preserved",date};
+  if(existing){
+    const original=JSON.parse(existing.toString("utf8").replace(/^\uFEFF/u,""));
+    assertSource(original,date,"existing archive","listType");
+    raceMap(original,date,"existing archive");
+    if(JSON.stringify(original.venues)===JSON.stringify(snapshot.venues))return {status:"existing-material-identical",date};
+  }
+  let reason;
+  try { return await archiveReviewOfficialResults({date,resultFile,entriesFile,outputRoot}); }
+  catch(error){reason=String(error.message??error);}
+  // Already published normalized source only; no private raw API response or
+  // browser predictions. Preserve exact bytes, including explicit pending states.
+  if(/encp=|encPara|touhyouLivePara|fnI91TdVAK41Vyxrjvt6v/iu.test(bytes.toString("utf8")))throw new Error("unsafe rollover source");
+  const sha256=createHash("sha256").update(bytes).digest("hex");
+  const output=path.join(evidenceRoot,date+"."+sha256+".generated.json");
+  await mkdir(evidenceRoot,{recursive:true});
+  try { await writeFile(output,bytes,{flag:"wx"}); }
+  catch(error){if(error.code!=="EEXIST")throw error;}
+  if(!(await readFile(output)).equals(bytes))throw new Error("rollover evidence readback mismatch");
+  return {status:"unresolved-evidence-preserved",date,output,sha256,reason};
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const date = process.argv.find((arg) => arg.startsWith("--expect-date="))?.slice("--expect-date=".length);
   const resultFile = process.argv.find((arg) => arg.startsWith("--file="))?.slice("--file=".length);
   const entriesFile = process.argv.find((arg) => arg.startsWith("--entries-file="))?.slice("--entries-file=".length);
-  archiveReviewOfficialResults({ date, resultFile, entriesFile })
+  const rolloverDate=process.argv.find(arg=>arg.startsWith("--rollover-before="))?.slice("--rollover-before=".length);
+  (rolloverDate ? preserveReviewArchiveBeforeRollover({currentDate:rolloverDate,resultFile,entriesFile}) : archiveReviewOfficialResults({ date, resultFile, entriesFile }))
     .then((result) => console.log(JSON.stringify(result)))
     .catch((error) => { console.error(error); process.exitCode = 1; });
 }
