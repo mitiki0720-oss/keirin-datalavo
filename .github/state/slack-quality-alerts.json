@@ -1,6 +1,6 @@
 {
   "schema": "quality-alert-ledger-v1",
-  "lastReportAt": "2026-12-14T11:20:07.830Z",
+  "lastReportAt": "2026-12-14T11:36:23.537Z",
   "incidents": {
     "FEED_STALE:system:global": {
       "id": "FEED_STALE:system:global",
@@ -32,11 +32,10 @@
       ],
       "label": "global",
       "detail": [],
-      "status": "resolved",
-      "firstSeenAt": "2026-12-14T10:38:54.552Z",
-      "lastNoticeAt": "2026-12-14T10:48:39.267Z",
-      "lastSeenAt": "2026-12-14T10:38:54.552Z",
-      "closedAt": "2026-12-14T10:48:39.267Z"
+      "status": "active",
+      "firstSeenAt": "2026-12-14T11:38:45.508Z",
+      "lastNoticeAt": "2026-12-14T11:38:45.508Z",
+      "lastSeenAt": "2026-12-14T11:38:45.508Z"
     },
     "LINEUP_EVIDENCE:2026-12-13:28|1": {
       "id": "LINEUP_EVIDENCE:2026-12-13:28|1",
@@ -101,13 +100,13 @@
       ],
       "label": "更新Run 45414870392",
       "detail": [
-        "28609分 / queued",
+        "28625分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
-      "lastNoticeAt": "2026-12-14T09:38:43.229Z",
-      "lastSeenAt": "2026-12-14T11:22:11.168Z"
+      "lastNoticeAt": "2026-12-14T11:38:45.508Z",
+      "lastSeenAt": "2026-12-14T11:38:45.508Z"
     },
     "UPDATER_QUEUE:system:34748581842": {
       "id": "UPDATER_QUEUE:system:34748581842",
@@ -121,13 +120,13 @@
       ],
       "label": "更新Run 34748581842",
       "detail": [
-        "132629分 / queued",
+        "132645分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
-      "lastNoticeAt": "2026-12-14T09:38:43.229Z",
-      "lastSeenAt": "2026-12-14T11:22:11.168Z"
+      "lastNoticeAt": "2026-12-14T11:38:45.508Z",
+      "lastSeenAt": "2026-12-14T11:38:45.508Z"
     },
     "BASELINE_UNAVAILABLE_OR_INCOMPLETE:system:global": {
       "id": "BASELINE_UNAVAILABLE_OR_INCOMPLETE:system:global",
@@ -3007,6 +3006,57 @@
         }
       ],
       "completedAt": "2026-12-14T10:48:41.137Z"
+    },
+    "49277214639:1": {
+      "id": "49277214639:1",
+      "status": "reserved",
+      "reservedAt": "2026-12-14T11:38:45.508Z",
+      "events": [
+        {
+          "id": "UPDATER_QUEUE:system:45414870392",
+          "type": "CONTINUING",
+          "severity": "CRITICAL",
+          "codes": [
+            "STALE_QUEUED_RUN_HOLD",
+            "QUEUE_STATE_CONFLICT"
+          ],
+          "label": "更新Run 45414870392",
+          "date": null,
+          "scope": "45414870392",
+          "detail": [
+            "28625分 / queued",
+            "通常キャンセル拒否記録 49059168804 / ジョブ0件"
+          ]
+        },
+        {
+          "id": "UPDATER_QUEUE:system:34748581842",
+          "type": "CONTINUING",
+          "severity": "CRITICAL",
+          "codes": [
+            "STALE_QUEUED_RUN_HOLD",
+            "QUEUE_STATE_CONFLICT"
+          ],
+          "label": "更新Run 34748581842",
+          "date": null,
+          "scope": "34748581842",
+          "detail": [
+            "132645分 / queued",
+            "通常キャンセル拒否記録 49059168804 / ジョブ0件"
+          ]
+        },
+        {
+          "id": "SCHEDULE_HEARTBEAT:system:global",
+          "type": "OPEN",
+          "severity": "WARNING",
+          "codes": [
+            "SCHEDULE_HEARTBEAT_MISSING"
+          ],
+          "label": "global",
+          "date": null,
+          "scope": "global",
+          "detail": []
+        }
+      ]
     }
   }
 }
