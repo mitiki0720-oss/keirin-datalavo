@@ -190,8 +190,14 @@ test("STEP06: execute actual result export with mixed local archive, pending and
  const result={status:"confirmed",reviewSettlementEligible:true,officialResultSource:"KEIRIN.JP",sourceType:"OFFICIAL",finishOrder:["1","2","3"],payout3tan:{betType:"3連単",combination:"1-2-3",payout:"1000円"}};
  const feed={date,venues:[{venue,venueCode:"99",races:[1,2,3,4,5].map(raceNo=>({raceNo,resultStatus:raceNo===2?"pending":"confirmed",result:raceNo===2?{status:"pending"}:result}))}]};
  const normal={raceKey:"normal:5",date,venue,raceNumber:5,predictionText:"買い目: 1-2-3",savedAt:date+"T00:00:00Z"};
- const group=buildVenueGroups(date,{"normal:5":normal},{},feed,{},[],refs)[0];
+ const groups=buildVenueGroups(date,{"normal:5":normal},{},feed,{},[],refs);
+ const group=groups.find(g=>g.venue===venue&&g.date===date);
+ assert.ok(group,"explicit test venue/date must exist");
+ assert.deepEqual(group.races.map(r=>r.raceNumber).sort((a,b)=>a-b),[1,2,3,4,5]);
+ assert.ok(groups.some(g=>g.venue==="OTHER"),"cross-venue isolation fixture must exist");
  const output=buildResultCopy(group,{},feed,refs);
+ assert.match(output,/^対象会場: TEST_SCOPE$/m);
+ assert.doesNotMatch(output,/^会場: OTHER$/m);
  console.log("STEP06_DIRECT_SCOPE",JSON.stringify(output.split("\n").filter(x=>x.startsWith("予想保存区分:"))));
  assert.equal(output.split("\n").filter(x=>x==="予想保存区分: 正式HOLD・参考原本保存済み・正式成績外").length,2,output);
  assert.equal(output.split("\n").filter(x=>x==="予想保存区分: 参考原本保存済み・正式成績外").length,1,output);
