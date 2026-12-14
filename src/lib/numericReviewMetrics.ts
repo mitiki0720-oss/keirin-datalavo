@@ -1,5 +1,6 @@
 import {parseNumericComparison, NUMERIC_METHOD} from "./numericPrediction.ts";
 import {isKeirinPredictionHeld} from "./keirinPredictionCanonicalFormat.ts";
+import {rankedWinningCombinations} from "./reviewSimulationMetrics.ts";
 
 export type NumericReviewStatus = "hit"|"miss"|"pending"|"excluded"|"unavailable"|"not-recorded";
 export type NumericReview = {status:NumericReviewStatus; reason?:string};
@@ -7,7 +8,7 @@ type ResultRow={rank?:string;carNo?:string;registrationNo?:string|number;status?
 export function evaluateNumericReview(input:{
  comparison?:unknown; predictionText?:string; validated:boolean; blocked:boolean; cancelled:boolean;
  official:boolean; confirmed:boolean; settlementEligible:boolean; finish?:readonly (string|ResultRow)[];
- resultCombination?:string;
+ resultCombination?:string; resultCombinations?:readonly string[];
 }):NumericReview {
  const result=(status:NumericReviewStatus,reason?:string):NumericReview=>({status,...(reason?{reason}:{})});
  if(input.comparison==null)return result("not-recorded");
@@ -27,8 +28,13 @@ export function evaluateNumericReview(input:{
  if(rows.length!==expected.length||rows.some(r=>typeof r==="string"||!r||String(r.status??"").trim()!==""))return result("excluded","RESULT_EXCEPTION_OR_ROSTER");
  const finish=rows as ResultRow[];
  const sorted=[...finish].sort((a,b)=>Number(a.rank)-Number(b.rank));
- if(sorted.some((r,i)=>r.rank!==String(i+1))||new Set(finish.map(r=>r.carNo)).size!==expected.length||
+ if((!input.resultCombinations&&sorted.some((r,i)=>r.rank!==String(i+1)))||new Set(finish.map(r=>r.carNo)).size!==expected.length||
  finish.some(r=>!expected.some(e=>e.carNo===r.carNo&&e.registrationNo===r.registrationNo)))return result("excluded","RESULT_ID_OR_RANK_CONFLICT");
+ if(input.resultCombinations){
+  const combos=rankedWinningCombinations(finish);
+  if(!combos||combos.length<2||JSON.stringify(combos)!==JSON.stringify([...input.resultCombinations].sort()))return result("excluded","RESULT_COMBINATION_CONFLICT");
+  return result(parsed.comparison.top.some(t=>combos.includes(t.combination))?"hit":"miss");
+ }
  const combo=sorted.slice(0,3).map(r=>r.carNo).join("-");
  if(combo!==input.resultCombination)return result("excluded","RESULT_COMBINATION_CONFLICT");
  return result(parsed.comparison.top.some(t=>t.combination===combo)?"hit":"miss");

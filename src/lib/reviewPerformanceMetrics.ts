@@ -1,5 +1,5 @@
 import { isKeirinPredictionHeld } from "./keirinPredictionCanonicalFormat.ts";
-import type { SimulationOfficial } from "./reviewSimulationMetrics.ts";
+import { officialWinningPayouts, type SimulationOfficial } from "./reviewSimulationMetrics.ts";
 
 export type ReviewTicketLike = {
   index?: unknown;
@@ -467,6 +467,10 @@ function currentSettlementReason(input: {
   if (input.manualActualInvestment !== undefined && input.manualActualInvestment !== purchase.length * 100)
     return "settlement-manual-investment-conflict";
   const official = input.officialSettlement;
+  if (official?.winningCombinations) {
+    const types = new Set<ReviewTicket["betType"]>(["3連単", ...[...classification.purchaseTickets, ...classification.shadowTickets].map(t=>t.betType)]);
+    return [...types].every(type=>officialWinningPayouts(official,type)) ? undefined : "settlement-official-payout-unverified";
+  }
   const combo = official?.combo ?? "";
   if (official?.state !== "confirmed" || !/^[1-9]-[1-9]-[1-9]$/.test(combo) ||
       new Set(combo.split("-")).size !== 3 || input.resultOrder !== combo) return "settlement-official-result-unverified";
@@ -513,16 +517,17 @@ export function evaluateReviewRacePerformance(input: {
     : Number.isFinite(input.manualActualInvestment) && Number(input.manualActualInvestment) >= 0
       ? Number(input.manualActualInvestment)
       : calculatedInvestment;
-  const matchedPurchaseTickets = classification.purchaseTickets.filter((ticket) => ticketMatchesResult(ticket, input.resultOrder ?? ""));
-  const matchedShadowTickets = matchedPurchaseTickets.length === 0
-    ? classification.shadowTickets.filter((ticket) => ticketMatchesResult(ticket, input.resultOrder ?? ""))
-    : [];
-  if ([...matchedPurchaseTickets, ...matchedShadowTickets].some((ticket) =>
+  const multi = input.officialSettlement?.winningCombinations ? input.officialSettlement : undefined;
+  if (multi && (!officialWinningPayouts(multi,"3連単") || [...classification.purchaseTickets,...classification.shadowTickets].some(t=>!officialWinningPayouts(multi,t.betType)) || classification.warnings.length || (input.manualActualInvestment!==undefined && input.manualActualInvestment!==calculatedInvestment))) return { ...base, status:"pending" };
+  const matches=(ticket:ReviewTicket)=>multi?Boolean(officialWinningPayouts(multi,ticket.betType)?.some(r=>r.combination===ticket.combination)):ticketMatchesResult(ticket,input.resultOrder??"");
+  const matchedPurchaseTickets = classification.purchaseTickets.filter(matches);
+  const matchedShadowTickets = matchedPurchaseTickets.length === 0 ? classification.shadowTickets.filter(matches) : [];
+  if (!multi && [...matchedPurchaseTickets, ...matchedShadowTickets].some((ticket) =>
     !Number.isFinite(input.payoutByBetType?.[ticket.betType]))) {
     return { ...base, status: "pending" };
   }
   const payoutFor = (ticket: ReviewTicket) => {
-    const payout = Number(input.payoutByBetType?.[ticket.betType]);
+    const payout = Number(multi?officialWinningPayouts(multi,ticket.betType)?.find(r=>r.combination===ticket.combination)?.amount:input.payoutByBetType?.[ticket.betType]);
     return Number.isFinite(payout) && payout >= 0 ? Math.round(payout * (unitStakeYen / 100)) : 0;
   };
   const actualPayout = matchedPurchaseTickets.reduce((sum, ticket) => sum + payoutFor(ticket), 0);

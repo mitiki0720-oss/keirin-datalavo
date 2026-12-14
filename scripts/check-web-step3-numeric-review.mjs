@@ -48,3 +48,12 @@ test("preview is below input; third review card wired to independent summary",as
  assert.match(r,/numericPerformance: evaluateNumericReview/);assert.match(r,/aggregateNumericReview\(groups\.flatMap/);
  assert.match(r,/aria-label="数値予想成績"/);assert.match(r,/todaySummary\.numeric\.hitRate/);
 });
+
+test("STEP05-C: numeric comparison checks every verified dead-heat combination once",()=>{
+ const c=hit.split("-"),other=riders.find(r=>!c.includes(r.carNo)).carNo;
+ const combos=[hit,c.slice(0,2).concat(other).join("-")].sort();
+ const rows=finishFor(hit);const otherIndex=rows.findIndex(r=>r.carNo===other);const moved=rows.splice(otherIndex,1)[0];rows.splice(3,0,moved);rows.forEach((r,i)=>r.rank=String(i===3?3:i+1));
+ assert.equal(api.evaluateNumericReview({...base,finish:rows,resultCombination:undefined,resultCombinations:combos}).status,"hit");
+ assert.equal(api.evaluateNumericReview({...base,finish:rows,resultCombination:undefined,resultCombinations:[hit]}).status,"excluded");
+ assert.equal(api.evaluateNumericReview({...base,finish:rows,resultCombinations:combos,cancelled:true}).status,"excluded");
+});

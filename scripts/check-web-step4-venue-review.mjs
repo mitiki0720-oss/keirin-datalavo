@@ -139,3 +139,21 @@ test("STEP04: HOLD, normal skip and reference-only comparison labels stay distin
  assert.match(source,/正式HOLD \$\{holdCount\}R・正式成績外/);
  assert.doesNotMatch(source,/全保存予想が見送り/);
 });
+
+test("STEP05-C: verified dead heat settles each distinct winning ticket and counts one race",()=>{
+ const rows=["1","5","4","7","6","3","2"].map((carNo,i)=>({carNo,rank:String(i===3?3:i+1),registrationNo:carNo.padStart(6,"0"),status:""}));
+ const payouts={"3連単":[{combination:"1-5-4",amount:3470},{combination:"1-5-7",amount:1230}],"2車単":[{combination:"1-5",amount:1420}]};
+ const official=api.verifiedDeadHeat(rows,payouts);assert.ok(official);
+ const ticket=c=>({betType:"3連単",combination:c});
+ for(const [combinations,expected] of [[["1-5-4","1-5-7"],4700],[["1-5-4"],3470],[["1-5-7"],1230],[["1-4-7"],0]]){
+  const sim=api.simulateReviewTickets(combinations.map(ticket),official);assert.equal(sim.status,"settled");assert.equal(sim.payout,expected);assert.equal(sim.investment,combinations.length*100);assert.equal(sim.hit,expected>0);
+  const raw=["projectRuleVersion: v1.3","analysisTimeClass: PRE_START","evaluationEligibility: PRE_ELIGIBLE","purchaseDecision: BUY","purchasePoints: "+combinations.length,"investmentYen: "+combinations.length*100,"【買い目】",...combinations.map((c,i)=>String(i+1).padStart(2,"0")+" | 3連単 | "+c+" | TEST"),"【影目】","なし","【設計メモ】"].join("\n");
+  const p=api.evaluateReviewRacePerformance({predictionText:raw,validatedPrediction:true,settled:true,resultOrder:"--",officialSettlement:official});assert.equal(p.actualPayout,expected);assert.equal(p.actualInvestment,combinations.length*100);assert.equal(p.matchedPurchaseTickets.length,expected?combinations.length:0);
+  const a=api.aggregateReviewPerformance([{hasPrediction:true,performance:p}]);assert.equal(a.purchasedSettledRaceCount,1);assert.equal(a.purchaseHitCount,expected>0?1:0);
+ }
+ assert.equal(api.simulateReviewTickets([{betType:"2車単",combination:"1-5"}],official).payout,1420);
+ for(const bad of [[payouts["3連単"][0]],[payouts["3連単"][0],payouts["3連単"][0]],[payouts["3連単"][0],{combination:"1-5-7",amount:0}],[payouts["3連単"][0],{combination:"1-4-7",amount:1230}]])assert.equal(api.verifiedDeadHeat(rows,{...payouts,"3連単":bad}),undefined);
+ assert.equal(api.verifiedDeadHeat(rows,{...payouts,"2車単":[]}),undefined);
+ assert.equal(api.verifiedDeadHeat(rows.map((r,i)=>i===3?{...r,registrationNo:rows[2].registrationNo}:r),payouts),undefined);
+ assert.equal(api.simulateReviewTickets([ticket("1-5-4")],{state:"excluded"}).status,"excluded");
+});
