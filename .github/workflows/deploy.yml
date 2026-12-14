@@ -84,6 +84,9 @@ jobs:
 
       - name: Build for GitHub Pages
         if: steps.publication_gate.outputs.run_followup == 'true'
+        # STEP05-F: owner approved; activation still requires explicit verified browser copy.
+        env:
+          VITE_PREDICTION_IDB_RELEASE: '1'
         run: npm run build:github
 
       - name: Write publication revision into built artifact

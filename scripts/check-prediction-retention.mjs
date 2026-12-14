@@ -18,7 +18,8 @@ function memory(slots={},results={},extra={}) {
     key:i=>[...values.keys()][i]??null,get length(){return values.size;}};
   return {values,store,faults,writes:()=>writes,snapshot:()=>JSON.stringify([...values])};
 }
-test("01:59:59 keeps previous operational day; 02:00 advances",()=>{
+test("00:00 and 01:59:59 keep previous operational day; 02:00 advances",()=>{
+  assert.equal(getJstOperationalDate(new Date("2026-12-09T00:00:00+09:00")),old);
   assert.equal(getJstOperationalDate(before),old);assert.equal(getJstOperationalDate(after),day);
   assert.equal(nextJstRetentionBoundary(before),after.getTime());assert.equal(nextJstRetentionBoundary(after),after.getTime()+86400000);
 });

@@ -7,7 +7,11 @@ const origin=new URL(base).origin;
 const browser=await chromium.launch({headless:true});
 const bundle=await build({stdin:{contents:'export * from "./src/lib/numericPrediction";',resolveDir:process.cwd(),loader:"ts"},bundle:true,platform:"node",format:"esm",write:false});
 const api=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
-const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+// Synthetic Review fixtures must follow the app's JST 02:00 boundary, not calendar midnight.
+const date=new Date(Date.now()+7*3600000).toISOString().slice(0,10);
+const replayFeed=JSON.parse(await readFile("public/data/races/today.generated.json","utf8"));
+assert.match(replayFeed.date,/^\d{4}-\d{2}-\d{2}$/);
+const replayClock=new Date(replayFeed.date+"T23:59:59+09:00");
 const raceId="99"+date.replaceAll("-","")+"010001";
 const riders=Array.from({length:7},(_,i)=>({carNo:String(i+1),registrationNo:String(i+1).padStart(6,"0"),score:String(80+i),supplementarySource:{name:"kdreams:racedetail",fetchedAt:date+"T00:00:00+09:00",url:"https://keirin.kdreams.jp/test/racedetail/"+raceId+"/"}}));
 const comparison=api.numericFromMaterial({date,start:"23:59",raceId,riders});
@@ -21,6 +25,8 @@ try{
  for(const width of [1920,1440,1024]){
   const ctx=await browser.newContext({viewport:{width,height:900},permissions:["clipboard-read","clipboard-write"]});
   const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+  // Checked-in actual feed replay: keep its real date and source timestamps.
+  await page.clock.setFixedTime(replayClock);
   await page.goto(base+"#prediction-page");
   // The visible copy control is the authoritative output (the old detailed textarea can be hidden).
   const single=page.getByRole("button",{name:/^\d+Rの素材をコピー$/}).first();
@@ -42,8 +48,7 @@ try{
   const targetText=await page.getByText("対象レース",{exact:true}).last().locator("..").innerText();
   const match=targetText.match(/([^\n]+) (\d+)R/);
   assert(match,"selected race label unavailable: "+targetText);
-  const data=JSON.parse(await readFile("public/data/races/today.generated.json","utf8"));
-  const selectedDate=data.date;
+  const selectedDate=replayFeed.date;
   const reference=[`【${selectedDate} ${match[1]} ${match[2]}R】`,`date: ${selectedDate}`,`venue: ${match[1]}`,`race: ${match[2]}R`,"raceSelectGrade: C","purchaseDecision: SKIP","purchasePoints: 0","investmentYen: 0","【出走表】","TEST_ONLY","【並び】","TEST_ONLY","【展開】","■参考分析（購入・正式成績対象外）","参考本線候補: 1-2-3","参考別展開候補: 3-2-1","TEST_ONLY","【買い目】","なし","【影目】","なし","【設計メモ】","projectRuleVersion: v1.3","analysisStatus: PARTIAL","analysisTimeClass: POST_START_REFERENCE","evaluationEligibility: REFERENCE_ONLY","analysisGrade: C","DB_ACCESS: DB_PARTIAL","oddsQuality: ASOF_UNVERIFIED","weatherApplicability: UNKNOWN","predictionStatus: HOLD","candidateCount: 0","reasonCodes: TEST_ONLY","purchaseFinalizedAt: null"].join("\n");
   const longReference=reference+"\n■QA\n"+JSON.stringify({longToken:"X".repeat(12000),numericTop:comparison.top});
   await draft.fill(longReference);
@@ -117,6 +122,7 @@ try{
  // Synthetic high-money fixture: browser-only routing and storage, no production writes.
  const ctx=await browser.newContext({viewport:{width:1024,height:900},locale:"ja-JP"});
  const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+ await page.clock.setFixedTime(new Date(date+"T23:59:59+09:00"));
  const key="prediction-slot:"+date+":TEST_ONLY:1";
  const record={raceKey:key,raceId,venue:"TEST_ONLY",date,raceNumber:1,savedAt:new Date().toISOString(),saveState:"validated",predictionText:raw,predictionJson:{tickets:[{index:"01",betType:"3連単",combination:combo},{index:"02",betType:"3連単",combination:"1-2-3"}],betPlan:{status:"structured",purchaseTicketIndices:["01"],shadowTicketIndices:["02"],purchaseDecision:"BUY",declaredPurchasePoints:1,declaredInvestmentYen:100,unitStakeYen:100},numericComparison:{...comparison,sourceStatus:"MATERIAL_MATCHED"}}};
  const result={status:"confirmed",reviewSettlementEligible:true,finishOrder:finish,payout3tan:{betType:"3連単",combination:combo,payout:"1234567"},officialResultSource:"KEIRIN.JP",sourceType:"OFFICIAL"};
@@ -143,6 +149,7 @@ try{
  {
   const mixCtx=await browser.newContext({viewport:{width:1440,height:900},permissions:["clipboard-read","clipboard-write"],acceptDownloads:true});
   const mixPage=await mixCtx.newPage(),mixErrors=[];mixPage.on("pageerror",e=>mixErrors.push(e.message));
+  await mixPage.clock.setFixedTime(new Date(date+"T23:59:59+09:00"));
   const mixedVenue="TEST_MIXED";
   const normalRecords=Object.fromEntries([5,6,7].map(n=>{
    const k="prediction-slot:"+date+":"+mixedVenue+":"+n;

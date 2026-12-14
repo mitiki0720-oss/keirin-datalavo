@@ -1,0 +1,71 @@
+import {useEffect,useRef,useState} from "react";
+import {predictionReleaseRehearsal,predictionActivationEnabled,predictionBackendIsActive} from "../lib/predictionUiQaSource";
+import type {previewProductionCandidate} from "../lib/predictionIndexedDbRepository";
+type Preview=Awaited<ReturnType<typeof previewProductionCandidate>>;
+// D05a candidate copy only. This panel does not enable IDB for daily work.
+// Deliberate manual entry; no automatic migration on page load.
+export function PredictionMigrationPreparationPanel(){
+  const [preview,setPreview]=useState<Preview|null>(null),[confirmed,setConfirmed]=useState(false),
+    [working,setWorking]=useState(false),[status,setStatus]=useState(""),[copiedHash,setCopiedHash]=useState<string|null>(null);
+  const version=useRef(0),busy=useRef(false);
+  function invalidate(){
+    version.current++;setPreview(null);setConfirmed(false);setCopiedHash(null);
+    setStatus("保存状態が変化した可能性があります。再確認してください。");
+  }
+  useEffect(()=>{
+    window.addEventListener("storage",invalidate);
+    window.addEventListener("kurari:prediction-slots-updated",invalidate);
+    window.addEventListener("kurari:prediction-retention-updated",invalidate);
+    return ()=>{window.removeEventListener("storage",invalidate);window.removeEventListener("kurari:prediction-slots-updated",invalidate);
+      window.removeEventListener("kurari:prediction-retention-updated",invalidate);version.current++;};
+  },[]);
+  async function inspect(){
+    if(busy.current)return;busy.current=true;setWorking(true);setPreview(null);setConfirmed(false);
+    const token=++version.current;setStatus("");
+    try{
+      if(!navigator.locks?.request||!crypto.subtle||!indexedDB)throw Error("BROWSER_UNSUPPORTED");
+      const api=await import("../lib/predictionIndexedDbRepository");
+      const value=await api.previewProductionCandidate(window.localStorage);
+      if(token===version.current)setPreview(value);
+    }catch(e){if(token===version.current)setStatus("移行前確認を停止: "+(e instanceof Error?e.message:"UNKNOWN"));}
+    finally{busy.current=false;setWorking(false);}
+  }
+  async function copy(){
+    if(busy.current||!confirmed||!preview)return;
+    if(!window.confirm("競輪の保存原本をIndexedDB候補領域へコピーします。保存先切替・元原本削除は行いません。実行しますか？"))return;
+    busy.current=true;setWorking(true);setConfirmed(false);const token=version.current;setStatus("");
+    try{
+      const api=await import("../lib/predictionIndexedDbRepository");
+      const out=await api.copyLegacyIntoProductionCandidate(window.localStorage,preview.sha256,true);
+      if(token!==version.current){setStatus("コピー結果の現時点での一致を再確認してください。保存先は未切替です。");return;}
+      setCopiedHash(out.sha256);
+      setStatus("COPY_VERIFIED（取得時点）: "+out.counts.join(" / ")+"件。保存先は未切替・削除可能0件。");
+    }catch(e){setStatus("コピー完了を確認できません: "+(e instanceof Error?e.message:"UNKNOWN")+"。原本は保持・保存先は未切替です。");}
+    finally{busy.current=false;setWorking(false);setPreview(null);}
+  }
+  async function activate(){
+    if(!predictionActivationEnabled||!copiedHash||busy.current)return;
+    if(!window.confirm((predictionReleaseRehearsal?"試験専用：":"初回のみ：")+"コピー済み候補へ保存先を切り替えます。元原本は削除しません。"))return;
+    busy.current=true;setWorking(true);
+    try{const api=await import("../lib/predictionIndexedDbRepository");await api.activateProductionCandidateForRehearsal(window.localStorage,copiedHash,true);window.location.reload();}
+    catch(e){setStatus("切替未確認・保存停止: "+(e instanceof Error?e.message:"UNKNOWN"));if(window.localStorage.getItem("kurari-data-labo-prediction-backend-v1")!==null)window.location.reload();}
+    finally{busy.current=false;setWorking(false);}
+  }
+  if(predictionBackendIsActive())return <div role="status">{predictionReleaseRehearsal?"試験接続：":""}IndexedDB稼働中（元原本は保持）</div>;
+  return <details style={{borderTop:"1px solid #e5e7eb",paddingTop:8}}>
+    <summary>IndexedDB移行準備（初回のみ・切替なし）</summary>
+    <p>日常操作では不要です。移行準備時だけ使用します。競輪の保存済み正式・成績・参考履歴の3領域をコピーします。未保存の貼付原文や他タブのドラフトは移行対象外です。</p>
+    <p>現在の保存先: localStorage（変更なし）。候補領域にコピーしても本番保存先は切り替わりません。既存候補と元原本が異なる場合は上書きせず停止します。</p>
+    <button type="button" disabled={working} onClick={()=>void inspect()}>移行前の件数・容量を確認</button>
+    {preview&&<section aria-label="移行前確認結果">
+      <div>正式 {preview.counts[0]}件 ／ 成績 {preview.counts[1]}件 ／ 参考履歴 {preview.counts[2]}件</div>
+      <div>保留状態の正式原本 {preview.pending}件（保護継続）</div>
+      <div>値の推定容量 {preview.sourceValueBytes.toLocaleString()}バイト（UTF-16換算）</div>
+      <small>これは取得時点の件数であり、保存適格性や完全な端末保全を保証しません。削除可能0件。</small>
+      <label style={{display:"block"}}><input type="checkbox" checked={confirmed} disabled={working} onChange={e=>setConfirmed(e.target.checked)}/> 他の競輪タブを閉じ、未保存原文を確認し、日常作業を停止したことを確認しました（自動検知ではありません）</label>
+      <button type="button" disabled={working||!confirmed} onClick={()=>void copy()}>確認済み原本をコピー（切替・削除なし）</button>
+    </section>}
+    {predictionActivationEnabled&&copiedHash&&<button type="button" disabled={working} onClick={()=>void activate()}>{predictionReleaseRehearsal?"試験専用：保存先切替":"初回のみ：保存先切替"}</button>}
+    {status&&<div role="status">{status}</div>}
+  </details>;
+}
