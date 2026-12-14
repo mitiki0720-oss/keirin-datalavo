@@ -52,3 +52,95 @@ test("old prediction still hits with numeric not recorded",()=>{
  assert.equal(r.status,"hit");assert.equal(r.numericStatus,"not-recorded");
  assert.match(api.buildSlackHitMessage(r),/数値予想: 未記録/);
 });
+
+
+ // STEP06-B: a third-place tie with two distinct official payouts.
+ function tieFixture(p=true,s=true,n=true) {
+  const {slot,info}=mk(p,s,n);
+  const result=info.race.result;
+  const order=result.finishOrder;
+  const first=order.slice(0,3).map(r=>r.carNo).join("-");
+  const second=[order[0].carNo,order[1].carNo,order[3].carNo].join("-");
+  const exacta=first.split("-").slice(0,2).join("-");
+  const finish=order.map((row,i)=>({...row,rank:String(i===3?3:i+1)}));
+  const payouts=[
+   {betType:"3連単",combination:first,payout:"3470円 (17)"},
+   {betType:"3連単",combination:second,payout:"1230円 (7)"},
+   {betType:"2車単",combination:exacta,payout:"1420円 (5)"}
+  ];
+  const race={...info.race,riders,result:{...result,finishOrder:finish,reviewSettlementEligible:false,payout3tan:null,payout2tan:payouts[2]},payouts};
+  return {slot,info:{...info,race},first,second,exacta};
+ }
+ function withPurchase(slot,winning) {
+  const fillers=calculateNumericDistribution(comp.input).map(x=>x.combination)
+    .filter(x=>!winning.includes(x));
+  // Keep exactly eight valid, unique tickets and avoid the other winning order.
+  const choices=[...winning,...fillers.filter(x=>!blockedFillers.has(x)).slice(0,8-winning.length)];
+  assert.equal(choices.length,8);
+  const raw=slot.predictionText.replace(/【買い目】\n[\s\S]*?\n【影目】/,
+    "【買い目】\n"+choices.map((c,i)=>String(i+1).padStart(2,"0")+" | 3連単 | "+c+" | TEST_ONLY").join("\n")+"\n【影目】");
+  return {...slot,predictionText:raw};
+ }
+ const blockedFillers=new Set();
+ test("STEP06-B: each official tie payout, shadow and numeric independent; stable one-race dedupe",()=>{
+  const {slot,info,first,second}=tieFixture();
+  blockedFillers.add(first);blockedFillers.add(second);
+  for(const [winning,expected] of [[[first,second],4700],[[first],3470],[[second],1230],[[],0]]){
+   const saved=withPurchase(slot,winning),before=JSON.stringify({saved,info});
+   const r=api.resolveSettledResult(saved,info);
+   assert.ok(r);
+   assert.equal(r.purchaseMatch,winning.length?"hit":"miss");
+   assert.equal(r.payout,expected);assert.equal(r.investment,800);
+   assert.equal(r.shadowMatch,"hit");assert.equal(r.referencePayout,1420);
+   assert.equal(r.numericStatus,"hit");
+   assert.equal(r.numericRank,comp.top.findIndex(t=>[first,second].includes(t.combination))+1);
+   assert.equal(r.resultOrder,[first,second].sort().join(" / "));
+   assert.equal(r.matchedTickets.filter(t=>t.section==="purchase").length,winning.length);
+   assert.equal(JSON.stringify({saved,info}),before);
+   const msg=api.buildSlackHitMessage(r);
+   assert.ok(msg.includes(first)&&msg.includes(second));
+   assert.match(msg,/影目: ◎ 一致/);
+   const prepared=api.prepareNotificationResult(r);
+   const reordered=api.prepareNotificationResult(api.resolveSettledResult(saved,{...info,race:{...info.race,payouts:[...info.race.payouts].reverse(),result:{...info.race.result,finishOrder:[...info.race.result.finishOrder].reverse()}}}));
+   assert.equal(reordered.raceNotificationKey,prepared.raceNotificationKey);
+   const initial=reserveNotifications({version:1,records:{}},[prepared,reordered],"tie-test");
+   assert.equal(initial.plan.results.length,1);
+   assert.equal(reserveNotifications(initial.ledger,[reordered],"tie-retry").plan.results.length,0);
+  }
+  blockedFillers.clear();
+ });
+ test("STEP06-B: numeric-only tie with no formal or shadow purchase",()=>{
+  const {slot,info}=tieFixture(false,false,true);
+  const r=api.resolveSettledResult(slot,info);
+  assert.equal(r?.hitSection,"numeric");assert.equal(r.numericStatus,"hit");
+  assert.equal(r.investment,0);assert.equal(r.payout,0);
+  assert.doesNotMatch(api.buildSlackHitMessage(r),/ticket:/);
+ });
+ test("STEP06-B: incomplete or conflicting tie remains held; no original mutation",()=>{
+  const {slot,info}=tieFixture();
+  const race=info.race;
+  const cases=[
+   {...race,payouts:race.payouts.slice(1)},
+   {...race,payouts:[...race.payouts,race.payouts[0]]},
+   {...race,payouts:race.payouts.map((r,i)=>i?r:{...r,payout:0})},
+   {...race,payouts:race.payouts.map((r,i)=>i?r:{...r,combination:"1-2-3"})},
+   {...race,payouts:race.payouts.slice(0,2)},
+   {...race,riders:race.riders.slice(1)},
+   {...race,result:{...race.result,finishOrder:race.result.finishOrder.map((r,i)=>i?r:{...r,registrationNo:"999999"})}},
+   {...race,result:{...race.result,sourceType:"OTHER"}},
+   {...race,result:{...race.result,reviewSettlementEligible:true}},
+   {...race,result:{...race.result,status:"pending"}},
+   {...race,reviewSettlementEligible:false},
+   {...race,officialResultDisplayOnly:true},
+   {...race,officialResultConflict:{status:"pending"}},
+   {...race,raceOperationStatus:"cancelled"},
+   {...race,reviewRefundEvidence:{}},
+   {...race,payouts:[...race.payouts,{betType:"3連単",combination:"返還",payout:"返還"}]}
+  ];
+  for(const [i,bad] of cases.entries())assert.equal(api.resolveSettledResult(slot,{...info,race:bad}),null,"unsafe result case "+i);
+  for(const bad of [
+   {...slot,saveState:"draft"},
+   {...slot,predictionText:slot.predictionText.replace("PRE_ELIGIBLE","REFERENCE_ONLY")},
+   {...slot,predictionText:slot.predictionText.replace("PRE_START","POST_START")}
+  ])assert.equal(api.resolveSettledResult(bad,info),null);
+ });
