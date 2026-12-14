@@ -128,3 +128,14 @@ test("STEP01 current-format settlement fails closed without changing originals o
  const mixed=api.aggregateReviewPerformance([hit,miss,run({manualActualInvestment:200})].map(performance=>({hasPrediction:true,performance})));
  assert.equal(mixed.purchasedSettledRaceCount,2);assert.equal(mixed.actualInvestment,200);assert.equal(mixed.actualPayout,4320);assert.equal(mixed.pendingCount,1);
 });
+
+test("STEP04: HOLD, normal skip and reference-only comparison labels stay distinct",()=>{
+ assert.match(source,/const holdCount=normalHeld.length\+reference.heldRaces.size/);
+ assert.match(source,/const allSkip=predictionReadyCount>0&&holdCount===0/);
+ assert.match(source,/reference.zeroSkip\].filter\(n=>!reference.heldRaces.has\(n\)\)/);
+ assert.match(source,/purchaseCandidateOnly\?"参考本線一致"/);
+ assert.match(source,/purchaseCandidateOnly\?"参考本線一致率"/);
+ assert.match(source,/refMoney\?"参考券面的中"/);
+ assert.match(source,/正式HOLD \$\{holdCount\}R・正式成績外/);
+ assert.doesNotMatch(source,/全保存予想が見送り/);
+});

@@ -186,7 +186,10 @@ try{
   await mixCard.getByText("予想 7/7",{exact:true}).waitFor({timeout:30000});
   assert.doesNotMatch(await mixCard.innerText(),/通常 3R|参考のみ 4R/);
   for(const metric of ["予想投資","予想払戻","予想収支"])assert.equal(await mixCard.locator('[data-review-metric-value="'+metric+'"]').innerText(),"0円");
-  assert.equal(await mixCard.locator('[data-review-metric-value="買い目"]').innerText(),"4/4R");
+  assert.equal(await mixCard.locator('[data-review-metric-value="参考本線一致"]').innerText(),"4/4R");
+  assert.equal(await mixCard.locator('[data-review-metric-value="参考本線一致率"]').innerText(),"100.0%");
+  assert.match(await mixCard.innerText(),/通常SKIP 3R.*正式HOLD 4R・正式成績外/s);
+  assert.doesNotMatch(await mixCard.innerText(),/全保存予想が見送り/);
   assert.match(await mixCard.innerText(),/参考一致率 100\.0%/);
   const mixMode=mixPage.getByRole("group",{name:"全会場の予想方式"});
   await mixMode.getByRole("radio",{name:"影目",exact:true}).check();
@@ -239,7 +242,8 @@ try{
   assert.equal(await otherCard.locator('[data-review-metric-value="予想払戻"]').innerText(),"1,234,567円");
   assert.equal(await otherCard.locator('[data-review-metric-value="予想収支"]').innerText(),"+1,233,767円");
   assert.match(await otherCard.innerText(),/参考原文・確定分/);
-  assert.equal(await otherCard.locator('[data-review-metric-value="買い目"]').innerText(),"1/1R");
+  assert.equal(await otherCard.locator('[data-review-metric-value="参考券面的中"]').innerText(),"1/1R");
+  assert.match(await otherCard.innerText(),/参考原文・確定分（正式成績外）/);
   await mixMode.getByRole("radio",{name:"影目",exact:true}).check();
   assert.match(await otherCard.innerText(),/通常予想なし/);
   await mixMode.getByRole("radio",{name:"買い目",exact:true}).check();
