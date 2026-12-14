@@ -3634,7 +3634,7 @@ async function geocodePredictionVenue(venueName: string) {
 export async function fetchPredictionVenueWeather(venueName: string, options: PredictionWeatherRequestOptions = {}): Promise<PredictionWeatherData> {
   const requestDay=getJstOperationalDate();
   if(weatherCacheOperationalDay!==requestDay)prunePredictionWeatherCaches(requestDay);
-  const cacheableRequest=options.isoDate===undefined||options.isoDate===requestDay;
+  const cacheableRequest=options.isoDate==null||options.isoDate===requestDay;
   const normalizedVenueName = normalizePredictionWeatherLookupName(venueName);
   const cacheKey = `${normalizedVenueName}::${options.isoDate ?? "current"}::${options.raceTime ?? "current"}`;
   const cached = predictionWeatherCache.get(cacheKey);
