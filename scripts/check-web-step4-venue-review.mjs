@@ -87,3 +87,14 @@ test("three method UI keeps actual and reference separate",()=>{
  assert.match(source,/eligible\?official:\{state:"excluded"\}/);
  assert.match(source,/参考別展開候補は金額計算しません/);
 });
+
+test("purchase supplemental counts and scope reasons are displayed independently",()=>{
+ assert.match(source,/aria-label="購入集計の内訳"/);
+ for(const label of ["購入不的中","購入結果・精算待ち","見送り・確定","購入分類不明"])assert.ok(source.includes('label="'+label+'"'));
+ assert.match(source,/通常予想なし・参考原文/);
+ assert.match(source,/参考原文なし/);
+ assert.match(source,/candidateOnly\?"参考照合のみ・正式成績外"/);
+ assert.match(source,/候補照合のみ・仮想金額なし/);
+ assert.match(source,/参考本線一致率・購入なし/);
+ assert.match(source,/reference.paper.hitR\/reference.paper.paidR\*100/);
+});

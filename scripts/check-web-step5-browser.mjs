@@ -192,6 +192,9 @@ try{
   await mixMode.getByRole("radio",{name:"影目",exact:true}).check();
   await mixPage.getByRole("radio",{name:"参考原文（正式成績外）",exact:true}).check();
   assert.match(await mixCard.innerText(),/候補一致 0\/4R/);
+  assert.equal(await mixCard.locator('[data-review-metric-value="参考影目候補一致"]').innerText(),"0/4R");
+  assert.equal(await mixCard.locator('[data-review-metric-value="参考影目仮想投資"]').innerText(),"対象外");
+  assert.match(await mixCard.innerText(),/正式HOLD 4R/);
   assert.equal(await mixPage.locator('[data-review-venue-mode="shadow"]').count(),2);
   assert.equal(await mixPage.locator('[data-review-venue-card] [aria-label="会場別予想収支"]').count(),0);
   await mixMode.getByRole("radio",{name:"買い目",exact:true}).check();
@@ -236,6 +239,10 @@ try{
   assert.equal(await otherCard.locator('[data-review-metric-value="予想払戻"]').innerText(),"1,234,567円");
   assert.equal(await otherCard.locator('[data-review-metric-value="予想収支"]').innerText(),"+1,233,767円");
   assert.match(await otherCard.innerText(),/参考原文・確定分/);
+  assert.equal(await otherCard.locator('[data-review-metric-value="買い目"]').innerText(),"1/1R");
+  await mixMode.getByRole("radio",{name:"影目",exact:true}).check();
+  assert.match(await otherCard.innerText(),/通常予想なし/);
+  await mixMode.getByRole("radio",{name:"買い目",exact:true}).check();
   for(const width of [1920,1440,1024,800]){
    await mixPage.setViewportSize({width,height:900});
    for(const m of ["買い目","影目","数値予想"]){

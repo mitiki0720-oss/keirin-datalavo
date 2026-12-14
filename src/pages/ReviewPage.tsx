@@ -2107,7 +2107,8 @@ function getReferenceCardCounts(group:VenueReviewGroup, records:readonly Predict
   const counts={main:{hit:0,total:0},alternate:{hit:0,total:0},numeric:{hit:0,total:0}};
   const referenceShadow:(SimulationRow|undefined)[]=[],referenceNumeric:(SimulationRow|undefined)[]=[];
   const zeroSkip=new Set<number>();
-  const paper={planned:0,plannedR:0,investment:0,payout:0,settledR:0,paidR:0};
+  const paper={planned:0,plannedR:0,investment:0,payout:0,settledR:0,paidR:0,hitR:0};
+  const diagnostics={saved:0,held:0,invalid:0,noShadow:0,numericUnavailable:0};
   const raceComparisons=new Map<number,{main:boolean|null;alternate:boolean|null;numeric:boolean|null;complete:boolean;hasCandidates:boolean}>();
   for(const [n,r] of latest){
     if(normalRaceNumbers.includes(n))continue;
@@ -2117,6 +2118,11 @@ function getReferenceCardCounts(group:VenueReviewGroup, records:readonly Predict
     const result=feedRace?.result;
     const parsedReference=parseKeirinCanonicalPredictionBlock(r.raw);
     const official=simulationOfficial(feedRace);
+    diagnostics.saved++;
+    if(parsedReference.holdStatus)diagnostics.held++;
+    if(!parsedReference.isValid)diagnostics.invalid++;
+    if(parsedReference.isValid&&!parsedReference.holdStatus&&!parsedReference.shadowTickets.length)diagnostics.noShadow++;
+    if(parsedReference.isValid&&!parsedReference.holdStatus&&!numericSimulationTickets(r.raw).length)diagnostics.numericUnavailable++;
     if(parsedReference.isValid&&!parsedReference.holdStatus)referenceShadow.push(simulateReviewTickets(parsedReference.shadowTickets,official));
     if(parsedReference.isValid&&!parsedReference.holdStatus)referenceNumeric.push(simulateReviewTickets(numericSimulationTickets(r.raw),official));
     if(!result||result.status!=="confirmed"||result.reviewSettlementEligible!==true||isOfficialResultOnHold(feedRace)||hasUnverifiedReviewRefund(feedRace)||isReviewAllRefundRace(feedRace))continue;
@@ -2129,7 +2135,7 @@ function getReferenceCardCounts(group:VenueReviewGroup, records:readonly Predict
         return row?.combination&&amount!==undefined?{combination:row.combination,amount}:undefined;
       };
       const settled=settleArchivedPaperPlan(plan,combo,{"3連単":officialPayout(result.payout3tan),"2車単":officialPayout(result.payout2tan)});
-      if(settled){paper.investment+=settled.investment;paper.payout+=settled.payout;paper.settledR++;if(settled.investment>0)paper.paidR++;}
+      if(settled){paper.investment+=settled.investment;paper.payout+=settled.payout;paper.settledR++;if(settled.investment>0){paper.paidR++;if(settled.payout>0)paper.hitR++;}}
     }
     const candidates=compareArchivedPredictionCandidates(r.raw,combo);
     const numeric=parseNumericComparison(r.raw);
@@ -2140,7 +2146,7 @@ function getReferenceCardCounts(group:VenueReviewGroup, records:readonly Predict
     }
     raceComparisons.set(n,matches);
   }
-  return {counts,zeroSkip,raceComparisons,paper,simulation:{shadow:aggregateReviewSimulation(referenceShadow),numeric:aggregateReviewSimulation(referenceNumeric)}};
+  return {counts,zeroSkip,raceComparisons,paper,diagnostics,simulation:{shadow:aggregateReviewSimulation(referenceShadow),numeric:aggregateReviewSimulation(referenceNumeric)}};
 }
 
 function getReviewPredictionExportText(race: Pick<VenueReviewRace, "predictionText" | "predictionJson">) {
@@ -3356,7 +3362,10 @@ export default function ReviewPage() {
     const refundCount = groups.flatMap(group => group.races).filter(race => race.hasPrediction && isReviewAllRefundRace(race.feedRace)).length;
     const numeric = aggregateNumericReview(groups.flatMap(group=>group.races));
     const simulation=getReviewSimulations(groups.flatMap(group=>group.races));
-    return { venueCount: groups.length, raceCount: groups.reduce((sum, group) => sum + group.races.length, 0), refundCount, ...performance, numeric,simulation };
+    const predicted=groups.flatMap(group=>group.races).filter(r=>r.hasPrediction);
+    const purchasePending=predicted.filter(r=>r.performance.status==="pending"&&r.performance.classification.status==="classified"&&!r.performance.classification.explicitSkip&&r.performance.classification.purchaseTickets.length>0&&!isReviewAllRefundRace(r.feedRace)&&r.feedRace?.raceOperationStatus!=="cancelled").length;
+    const skipSettled=predicted.filter(r=>r.performance.status!=="pending"&&r.performance.classification.status==="classified"&&r.performance.classification.explicitSkip).length;
+    return { purchasePending,skipSettled,venueCount: groups.length, raceCount: groups.reduce((sum, group) => sum + group.races.length, 0), refundCount, ...performance, numeric,simulation };
   }, [venueGroups]);
 
   const reviewFileSummary = useMemo(() => {
@@ -3629,7 +3638,7 @@ export default function ReviewPage() {
               <div style={{ marginBottom: "16px" }}>
                 <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.18em", color: "#27815f", marginBottom: "6px" }}>PERFORMANCE</div>
                 <div style={{ fontSize: "24px", fontWeight: 900, color: "#12261f" }}>実購入成績</div>
-                <div style={{ marginTop: "6px", fontSize: "11px", lineHeight: 1.6, color: "#65766f" }}>購入分類が確認できた結果確定Rのみ収支集計。結果待ちの予定購入額は含みません。</div>
+                <div style={{ marginTop: "6px", fontSize: "11px", lineHeight: 1.6, color: "#65766f" }}>購入分類が確認できた結果確定Rのみ収支集計。結果待ちの予定購入額は含みません。保存予想に基づく集計であり、実投票の証明ではありません。</div>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 116px), 1fr))", gap: "8px" }}>
                 <ReviewVenueMetric label="予想R" value={`${todaySummary.predictionRaceCount}R`} sub="保存予想" />
@@ -3640,6 +3649,12 @@ export default function ReviewPage() {
                 <ReviewVenueMetric label="実収支" value={todaySummary.purchasedSettledRaceCount > 0 ? formatProfit(todaySummary.actualProfit) : "--"} sub="影目・SKIPを除外" />
                 <ReviewVenueMetric label="実的中率" value={formatRate(todaySummary.actualHitRate)} sub="購入済み確定R母数" />
                 <ReviewVenueMetric label="実回収率" value={formatRate(todaySummary.actualRoi)} sub="実払戻 ÷ 実投資" />
+              </div>
+              <div aria-label="購入集計の内訳" style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:"10px",marginTop:"8px"}}>
+                <ReviewVenueMetric label="購入不的中" value={`${todaySummary.purchasedSettledRaceCount-todaySummary.purchaseHitCount}R`} sub="購入対象・確定R" />
+                <ReviewVenueMetric label="購入結果・精算待ち" value={`${todaySummary.purchasePending}R`} sub="中止・全返還を除く" />
+                <ReviewVenueMetric label="見送り・確定" value={`${todaySummary.skipSettled}R`} sub="通常SKIP・購入集計外" />
+                <ReviewVenueMetric label="購入分類不明" value={`${todaySummary.unknownCount}R`} sub="結果確定・収支集計外" />
               </div>
             </article>
 
@@ -3809,9 +3824,15 @@ export default function ReviewPage() {
           const virtual=referenceMode?reference.simulation[virtualMode]:simulation[virtualMode];
           const virtualLabel=virtualMode==="shadow"?"影目":"数値";
           const virtualPrefix=(referenceMode?"参考":"")+virtualLabel;
-          const virtualEmpty=virtual.pending||virtual.payoutPending?"未確定":"対象外";
           const virtualSub=referenceMode?"参考原文・1組100円":"通常予想・1組100円";
           const referenceComparison=virtualMode==="shadow"?reference.counts.alternate:reference.counts.numeric;
+          const scopeSaved=referenceMode?reference.diagnostics.saved:performance.predictionRaceCount;
+          const candidateOnly=referenceMode&&virtual.settled===0&&referenceComparison.total>0;
+          const virtualEmpty=virtual.pending||virtual.payoutPending?"未確定":scopeSaved===0?(referenceMode?"参考原文なし":"通常予想なし"):"対象外";
+          const virtualReason=scopeSaved===0?(referenceMode?"この会場の参考原文なし":`通常予想なし・参考原文 ${reference.diagnostics.saved}R（集計区分を切替）`):referenceMode?
+            [reference.diagnostics.held?`正式HOLD ${reference.diagnostics.held}R`:"",reference.diagnostics.invalid?`原文形式未検証 ${reference.diagnostics.invalid}R`:"",virtualMode==="shadow"&&reference.diagnostics.noShadow?`影目券面なし ${reference.diagnostics.noShadow}R`:"",virtualMode==="numeric"&&reference.diagnostics.numericUnavailable?`数値未取得・未記録 ${reference.diagnostics.numericUnavailable}R`:""].filter(Boolean).join(" ／ "):
+            virtualMode==="shadow"?`通常保存 ${scopeSaved}R中、仮想精算候補 ${virtual.predicted}R・券面なし等 ${Math.max(0,scopeSaved-virtual.predicted)}R`:`通常保存 ${scopeSaved}R中、数値未取得・不整合 ${numeric.unavailable}R ／ 未記録 ${numeric["not-recorded"]}R`;
+          const emptyMoneySub=scopeSaved===0?virtualEmpty:virtual.pending||virtual.payoutPending?virtualSub:candidateOnly?"候補照合のみ・仮想金額なし":virtualSub;
 
           return (
             <button
@@ -3902,8 +3923,8 @@ export default function ReviewPage() {
 
               {venueCardMode==="purchase"?<>
                 <div aria-label="会場別3方式成績" style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:"6px",minWidth:0}}>
-                  <ReviewVenueMetric compact tone="purchase" label="買い目" value={performance.purchasedSettledRaceCount ? `${performance.purchaseHitCount}/${performance.purchasedSettledRaceCount}R` : referenceValue(reference.counts.main)|| (allSkip?"見送り":"未確定")} sub={performance.purchasedSettledRaceCount?[`予想一致率 ${formatRate(performance.actualHitRate)}`,referenceLabel(reference.counts.main)].filter(Boolean).join(" / "):refSub(reference.counts.main)||(allSkip?"購入対象なし":"購入対象なし・未確定")} />
-                  <ReviewVenueMetric compact tone="purchase" label="買い目的中率" value={performance.purchasedSettledRaceCount?formatRate(performance.actualHitRate):reference.counts.main.total?formatRate(reference.counts.main.hit/reference.counts.main.total*100):"対象外"} sub={performance.purchasedSettledRaceCount?"通常予想・確定R":reference.counts.main.total?"参考原文・一致率":"購入対象なし・未確定"} />
+                  <ReviewVenueMetric compact tone="purchase" label="買い目" value={performance.purchasedSettledRaceCount ? `${performance.purchaseHitCount}/${performance.purchasedSettledRaceCount}R` : refMoney?`${reference.paper.hitR}/${reference.paper.paidR}R`:referenceValue(reference.counts.main)|| (allSkip?"見送り":"未確定")} sub={performance.purchasedSettledRaceCount?[`予想一致率 ${formatRate(performance.actualHitRate)}`,referenceLabel(reference.counts.main)].filter(Boolean).join(" / "):refMoney?"参考券面・仮想精算":reference.counts.main.total?`${refSub(reference.counts.main)}・候補照合のみ`:allSkip?"購入対象なし":"購入対象なし・未確定"} />
+                  <ReviewVenueMetric compact tone="purchase" label="買い目的中率" value={performance.purchasedSettledRaceCount?formatRate(performance.actualHitRate):refMoney?formatRate(reference.paper.hitR/reference.paper.paidR*100):reference.counts.main.total?formatRate(reference.counts.main.hit/reference.counts.main.total*100):"対象外"} sub={performance.purchasedSettledRaceCount?"通常予想・確定R":refMoney?"参考券面・仮想精算":reference.counts.main.total?"参考本線一致率・購入なし":"購入対象なし・未確定"} />
                 </div>
               <div aria-label="会場別予想収支" style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:"6px",marginTop:"6px",minWidth:0}}>
                 <ReviewVenueMetric compact tone="purchase" label="予想投資" value={showPaperMoney ? formatYen(money.investment) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
@@ -3915,17 +3936,18 @@ export default function ReviewPage() {
 
               </>:<>
                 <div aria-label="会場別3方式成績" style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:"6px",minWidth:0}}>
-                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"的中"} value={virtual.settled?`${virtual.hit}/${virtual.settled}R`:virtualEmpty} sub={referenceMode?"参考原文・仮想精算R":"通常予想・仮想精算R"} />
-                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"的中率"} value={virtual.settled?formatRate(virtual.hitRate):virtualEmpty} sub="仮想精算可能R母数" />
+                  <ReviewVenueMetric compact tone={virtualMode} label={candidateOnly?virtualPrefix+"候補一致":virtualPrefix+"的中"} value={virtual.settled?`${virtual.hit}/${virtual.settled}R`:candidateOnly?`${referenceComparison.hit}/${referenceComparison.total}R`:virtualEmpty} sub={candidateOnly?"参考照合のみ・正式成績外":referenceMode?"参考原文・仮想精算R":"通常予想・仮想精算R"} />
+                  <ReviewVenueMetric compact tone={virtualMode} label={candidateOnly?virtualPrefix+"候補一致率":virtualPrefix+"的中率"} value={virtual.settled?formatRate(virtual.hitRate):candidateOnly?formatRate(referenceComparison.hit/referenceComparison.total*100):virtualEmpty} sub={candidateOnly?"参考候補照合R母数":"仮想精算可能R母数"} />
                 </div>
                 <div aria-label={virtualPrefix+"仮想成績"} style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:"6px",marginTop:"6px",minWidth:0}}>
-                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"仮想投資"} value={virtual.settled?formatYen(virtual.investment):virtualEmpty} sub={virtualSub} />
-                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"仮想払戻"} value={virtual.settled?formatYen(virtual.payout):virtualEmpty} sub={virtualSub} />
-                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"仮想収支"} value={virtual.settled?formatProfit(virtual.profit):virtualEmpty} sub={virtualSub} />
-                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"仮想回収率"} value={virtual.settled?formatRate(virtual.roi):virtualEmpty} sub={virtualSub} />
+                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"仮想投資"} value={virtual.settled?formatYen(virtual.investment):virtualEmpty} sub={virtual.settled?virtualSub:emptyMoneySub} />
+                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"仮想払戻"} value={virtual.settled?formatYen(virtual.payout):virtualEmpty} sub={virtual.settled?virtualSub:emptyMoneySub} />
+                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"仮想収支"} value={virtual.settled?formatProfit(virtual.profit):virtualEmpty} sub={virtual.settled?virtualSub:emptyMoneySub} />
+                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"仮想回収率"} value={virtual.settled?formatRate(virtual.roi):virtualEmpty} sub={virtual.settled?virtualSub:emptyMoneySub} />
                 </div>
                 <div style={{fontSize:"11px",lineHeight:1.5,color:"#64748b",marginTop:"6px",overflowWrap:"anywhere"}}>
-                  保存 {virtual.predicted}R ／ 精算 {virtual.settled}R ／ 結果待ち {virtual.pending}R ／ 払戻待ち {virtual.payoutPending}R ／ 対象外 {virtual.excluded}R
+                  仮想精算候補 {virtual.predicted}R ／ 精算 {virtual.settled}R ／ 結果待ち {virtual.pending}R ／ 払戻待ち {virtual.payoutPending}R ／ 対象外 {virtual.excluded}R
+                  {virtualReason&&<div data-review-scope-reason>{virtualReason}</div>}
                   {referenceMode?<><div>参考原文・仮想比較（正式成績対象外）。{referenceComparison.total?`候補一致 ${referenceComparison.hit}/${referenceComparison.total}R。`:""}参考別展開候補は金額計算しません。</div></>:virtualMode==="numeric"?<div>数値：未取得・対象外 {numeric.unavailable+numeric.excluded}R ／ 未記録 {numeric["not-recorded"]}R</div>:<div>影目のみHIT {performance.shadowHitCount}R（従来の捕捉指標）</div>}
                 </div>
               </>}
