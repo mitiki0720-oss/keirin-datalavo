@@ -97,6 +97,8 @@ try{
   assert.equal(await page.getByText("会場別・R別 研究評価",{exact:true}).count(),0);
   assert.equal(await page.getByText("実購入成績",{exact:true}).count(),1);
   assert.equal(await page.getByText("影目の効果",{exact:true}).count(),1);
+  await page.locator('[aria-label="影目仮想成績"]').first().waitFor();
+  await page.locator('[aria-label="数値仮想成績"]').first().waitFor();
   await page.locator('[aria-label="会場別予想収支"]').first().waitFor({timeout:60000});
   assert(await page.locator('[aria-label="会場別3方式成績"]').count()>0);
   const cards=page.locator("#review-venue-cards"), exportArea=page.locator("#review-export-material");
@@ -136,9 +138,14 @@ try{
  assert.equal(await money.locator('[data-review-metric-value="予想払戻"]').innerText(),"1,234,567円");
  const card=money.locator("..");
  assert.match(await card.locator('[aria-label="会場別3方式成績"]').innerText(),/1\/1R/);
+ const shadowMoney=card.locator('[aria-label="影目仮想成績"]'),numericMoney=card.locator('[aria-label="数値仮想成績"]');
+ assert.equal(await shadowMoney.locator('[data-review-metric-value="影目仮想投資"]').innerText(),"100円");
+ assert.equal(await shadowMoney.locator('[data-review-metric-value="影目仮想払戻"]').innerText(),"0円");
+ assert.equal(await numericMoney.locator('[data-review-metric-value="数値仮想投資"]').innerText(),"1,000円");
+ assert.equal(await numericMoney.locator('[data-review-metric-value="数値仮想払戻"]').innerText(),"1,234,567円");
  for(const w of [1024,800]){
   await page.setViewportSize({width:w,height:900});
-  for(const el of await money.locator("[data-review-metric-value]").all()){
+  for(const el of await card.locator("[data-review-metric-value]").all()){
    assert(await el.evaluate(e=>e.scrollWidth<=e.clientWidth+1&&getComputedStyle(e).textOverflow!=="ellipsis"));
   }
  }
