@@ -1,6 +1,6 @@
 {
   "schema": "quality-alert-ledger-v1",
-  "lastReportAt": "2026-12-14T05:08:18.730Z",
+  "lastReportAt": "2026-12-14T05:20:42.723Z",
   "incidents": {
     "FEED_STALE:system:global": {
       "id": "FEED_STALE:system:global",
@@ -70,11 +70,10 @@
       ],
       "label": "feed",
       "detail": [],
-      "status": "resolved",
-      "firstSeenAt": "2026-12-13T13:54:20.155Z",
-      "lastNoticeAt": "2026-12-13T13:56:38.973Z",
-      "lastSeenAt": "2026-12-13T13:54:20.155Z",
-      "closedAt": "2026-12-13T13:56:38.973Z"
+      "status": "active",
+      "firstSeenAt": "2026-12-14T05:22:45.982Z",
+      "lastNoticeAt": "2026-12-14T05:22:45.982Z",
+      "lastSeenAt": "2026-12-14T05:22:45.982Z"
     },
     "PUBLIC_READBACK:system:entries": {
       "id": "PUBLIC_READBACK:system:entries",
@@ -87,11 +86,10 @@
       ],
       "label": "entries",
       "detail": [],
-      "status": "resolved",
-      "firstSeenAt": "2026-12-13T11:06:47.454Z",
-      "lastNoticeAt": "2026-12-13T11:08:23.803Z",
-      "lastSeenAt": "2026-12-13T11:06:47.454Z",
-      "closedAt": "2026-12-13T11:08:23.803Z"
+      "status": "active",
+      "firstSeenAt": "2026-12-14T05:22:45.982Z",
+      "lastNoticeAt": "2026-12-14T05:22:45.982Z",
+      "lastSeenAt": "2026-12-14T05:22:45.982Z"
     },
     "UPDATER_QUEUE:system:45414870392": {
       "id": "UPDATER_QUEUE:system:45414870392",
@@ -105,13 +103,13 @@
       ],
       "label": "更新Run 45414870392",
       "detail": [
-        "28237分 / queued",
+        "28250分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-14T05:10:22.157Z",
-      "lastSeenAt": "2026-12-14T05:10:22.157Z"
+      "lastSeenAt": "2026-12-14T05:22:45.982Z"
     },
     "UPDATER_QUEUE:system:34748581842": {
       "id": "UPDATER_QUEUE:system:34748581842",
@@ -125,13 +123,13 @@
       ],
       "label": "更新Run 34748581842",
       "detail": [
-        "132257分 / queued",
+        "132269分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-14T05:10:22.157Z",
-      "lastSeenAt": "2026-12-14T05:10:22.157Z"
+      "lastSeenAt": "2026-12-14T05:22:45.982Z"
     },
     "BASELINE_UNAVAILABLE_OR_INCOMPLETE:system:global": {
       "id": "BASELINE_UNAVAILABLE_OR_INCOMPLETE:system:global",
@@ -2620,6 +2618,37 @@
         }
       ],
       "completedAt": "2026-12-14T05:10:23.927Z"
+    },
+    "49218700232:1": {
+      "id": "49218700232:1",
+      "status": "reserved",
+      "reservedAt": "2026-12-14T05:22:45.982Z",
+      "events": [
+        {
+          "id": "PUBLIC_READBACK:system:feed",
+          "type": "OPEN",
+          "severity": "WARNING",
+          "codes": [
+            "PUBLIC_READBACK_DIFFERENT"
+          ],
+          "label": "feed",
+          "date": null,
+          "scope": "feed",
+          "detail": []
+        },
+        {
+          "id": "PUBLIC_READBACK:system:entries",
+          "type": "OPEN",
+          "severity": "WARNING",
+          "codes": [
+            "PUBLIC_READBACK_DIFFERENT"
+          ],
+          "label": "entries",
+          "date": null,
+          "scope": "entries",
+          "detail": []
+        }
+      ]
     }
   }
 }
