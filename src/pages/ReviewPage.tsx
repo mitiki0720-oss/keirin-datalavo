@@ -38,7 +38,7 @@ import {
 } from "../lib/reviewPerformanceMetrics";
 import { buildReviewRaceSourceUnion } from "../lib/reviewRaceSourceUnion";
 import { isPredictionSlotCleared, visiblePredictionRecords, type PredictionSlotSaveState } from "../lib/predictionSlotSave";
-import { getJstOperationalDate, PREDICTION_RETENTION_EVENT } from "../lib/predictionRetention";
+import { getJstOperationalDate, nextJstRetentionBoundary, PREDICTION_RETENTION_EVENT } from "../lib/predictionRetention";
 type PredictionSlotRecord = {
   idbQaFinalPairReadbackAt?: string;
   idbPublicationEvidence?: unknown;
@@ -2230,6 +2230,8 @@ function buildVenueGroups(
   fileGroups: ReviewFileVenueGroup[],
   referenceRecords: readonly PredictionReferenceRecord[] = [],
 ): VenueReviewGroup[] {
+  feed = feed?.date === date ? feed : null;
+  fileGroups = fileGroups.filter(group=>group.date===date);
   const slots = Object.values(slotMap).filter((item) => item.date === date && hasReviewPrediction(item));
   const feedVenueMap = new Map((feed?.venues ?? []).map((venue) => [normalizeVenueName(venue.venue), venue]));
   const resultValues = Object.values(resultMap).filter((item) => item.date === date);
@@ -2785,7 +2787,24 @@ function ReviewVenueMetric({ label, value, sub, tone, compact = false }: { label
 }
 
 export default function ReviewPage() {
-  const operationalToday = getJstOperationalDate();
+  const [operationalToday, setOperationalToday] = useState(() => getJstOperationalDate());
+  useEffect(() => {
+    let timer: number | undefined;
+    const refreshDay = () => {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setOperationalToday(getJstOperationalDate(now));
+      timer = window.setTimeout(refreshDay, Math.max(1, nextJstRetentionBoundary(now) - now.getTime()));
+    };
+    refreshDay();
+    window.addEventListener("focus", refreshDay);
+    document.addEventListener("visibilitychange", refreshDay);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", refreshDay);
+      document.removeEventListener("visibilitychange", refreshDay);
+    };
+  }, []);
   const yesterdayReviewDate = shiftReviewIsoDateByDays(operationalToday, -1);
   const [localSlotMap, setLocalSlotMap] = useState<Record<string, PredictionSlotRecord>>({});
   const [publicSlotMap, setPublicSlotMap] = useState<Record<string, PredictionSlotRecord>>({});
@@ -2816,12 +2835,15 @@ export default function ReviewPage() {
     requestAnimationFrame(() => scrollToReviewSection(exportMaterialRef.current));
   };
   const [copyStatus, setCopyStatus] = useState("");
-  const [selectedDate, setSelectedDate] = useState(operationalToday);
-  const [referenceArchive, setReferenceArchive] = useState<{records:PredictionReferenceRecord[];error:boolean}>({records:[],error:false});
+  // Daily workbench: no navigation to expired operational dates.
+  const selectedDate = operationalToday;
+  const [referenceArchiveState, setReferenceArchive] = useState<{date:string;records:PredictionReferenceRecord[];error:boolean}>({date:"",records:[],error:false});
+  const referenceArchive = useMemo(() => referenceArchiveState.date === selectedDate
+    ? referenceArchiveState : {date:selectedDate,records:[],error:false},[referenceArchiveState,selectedDate]);
   useEffect(()=>{
     const refresh=()=>{
-      try { setReferenceArchive({records:readPredictionReferenceArchive(predictionWorkReadSource()).filter(r=>r.date===selectedDate),error:false}); }
-      catch { setReferenceArchive({records:[],error:true}); }
+      try { setReferenceArchive({date:selectedDate,records:readPredictionReferenceArchive(predictionWorkReadSource()).filter(r=>r.date===selectedDate),error:false}); }
+      catch { setReferenceArchive({date:selectedDate,records:[],error:true}); }
     };
     refresh();
     window.addEventListener("storage",refresh);
@@ -2830,7 +2852,7 @@ export default function ReviewPage() {
     return ()=>{window.removeEventListener("storage",refresh);window.removeEventListener("focus",refresh);window.removeEventListener("kurari:prediction-slots-updated",refresh);};
   },[selectedDate]);
   const referenceArchiveText = () => buildPredictionReferenceArchiveText(referenceArchive.records,selectedDate);
-  const operationalDayRef = useRef(operationalToday);
+  const isExportDateCurrent = () => selectedDate === getJstOperationalDate();
   const isTodaySelected = selectedDate === operationalToday;
   const isYesterdaySelected = selectedDate === yesterdayReviewDate;
   const selectedFeed = isTodaySelected && todayFeed?.date === selectedDate
@@ -2850,7 +2872,7 @@ export default function ReviewPage() {
     },
     [localSlotMap, publicSlotMap],
   );
-  const reviewFileGroups = useMemo(() => reviewSourceFileGroups.map(group => filterClearedReviewFilePrediction(group,slotMap)),[reviewSourceFileGroups,slotMap]);
+  const reviewFileGroups = useMemo(() => reviewSourceFileGroups.filter(group=>group.date===selectedDate).map(group => filterClearedReviewFilePrediction(group,slotMap)),[reviewSourceFileGroups,slotMap,selectedDate]);
 
   useEffect(() => {
     setLocalSlotMap(loadPredictionSlots());
@@ -2858,10 +2880,7 @@ export default function ReviewPage() {
     setRaceResultSnapshotMap(loadReviewRaceResultSnapshots());
 
     const handleStorage = () => {
-  const previousDay = operationalDayRef.current;
-  const currentDay = getJstOperationalDate();
-  operationalDayRef.current = currentDay;
-  if (previousDay !== currentDay) setSelectedDate(date => date === previousDay ? currentDay : date);
+  setOperationalToday(getJstOperationalDate());
   setLocalSlotMap(loadPredictionSlots());
   setResultMap(loadPredictionResults());
   setRaceResultSnapshotMap(loadReviewRaceResultSnapshots());
@@ -2903,7 +2922,7 @@ export default function ReviewPage() {
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [isTodaySelected]);
+  }, [isTodaySelected,selectedDate]);
 
   useEffect(() => {
     let active = true;
@@ -3528,11 +3547,7 @@ export default function ReviewPage() {
                     <span style={{ marginLeft: "8px", fontSize: "11px", fontWeight: 700, color: "#8b8495" }}>JST 2:00切替</span>
                   </div>
                   <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
-                    <button type="button" onClick={() => setSelectedDate(operationalToday)} aria-pressed={isTodaySelected} style={{ border: "1px solid #d6cceb", borderRadius: "6px", padding: "5px 10px", background: isTodaySelected ? "#6f52b2" : "#fff", color: isTodaySelected ? "#fff" : "#4b3a73", cursor: "pointer" }}>今日</button>
-                    <button type="button" onClick={() => setSelectedDate(yesterdayReviewDate)} aria-pressed={isYesterdaySelected} style={{ border: "1px solid #d6cceb", borderRadius: "6px", padding: "5px 10px", background: isYesterdaySelected ? "#6f52b2" : "#fff", color: isYesterdaySelected ? "#fff" : "#4b3a73", cursor: "pointer" }}>昨日</button>
-                    <input type="date" aria-label="レビュー対象日" value={selectedDate} max={operationalToday} style={{ border: "1px solid #d6cceb", borderRadius: "6px", padding: "5px 8px", color: "#4b3a73", background: "#fff" }} onChange={(event) => {
-                      if (/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) setSelectedDate(event.target.value);
-                    }} />
+                    <span style={{fontSize:"12px",color:"#6d7687"}}>当日専用・午前2時に前日分の表示を終了します。</span>
                   </div>
                   <p style={{ margin: 0, maxWidth: "560px", fontSize: "15px", lineHeight: 1.95, color: "#5f6676" }}>
                     {isTodaySelected
@@ -4186,7 +4201,7 @@ export default function ReviewPage() {
   <button
     disabled={!selectedPredictionCopy.trim()}
     onClick={() =>
-      copyText(selectedPredictionCopy)
+      (isExportDateCurrent() ? copyText(selectedPredictionCopy) : Promise.reject(new Error("OPERATION_DAY_CHANGED")))
         .then(() => setCopyStatus("予想まとめをコピーしました"))
         .catch(() => setCopyStatus("コピーできませんでした"))
     }
@@ -4207,6 +4222,7 @@ export default function ReviewPage() {
   <button
     disabled={!selectedPredictionCopy.trim()}
     onClick={() => {
+      if (!isExportDateCurrent()) { setCopyStatus("運用日が切り替わりました"); return; }
       if (!selectedDisplayVenueSlug) {
         setCopyStatus("会場slugを取得できませんでした");
         return;
@@ -4287,6 +4303,7 @@ export default function ReviewPage() {
           copyValue = buildResultCopy(selectedFileFallbackVenueGroup, reviewWeatherActualMap, selectedFeed, selectedReferenceRecords, referenceArchive.error);
         }
 
+        if (!isExportDateCurrent()) { setCopyStatus("運用日が切り替わりました"); return; }
         await copyText(copyValue);
         setCopyStatus("結果まとめをコピーしました");
       } catch {
@@ -4324,6 +4341,7 @@ export default function ReviewPage() {
           if(fresh)value=buildResultCopy(fresh,reviewWeatherActualMap,latest,selectedReferenceRecords,referenceArchive.error);
         }
       }
+      if (!isExportDateCurrent()) { setCopyStatus("運用日が切り替わりました"); return; }
       downloadTextFile(
         buildReviewTextFilename({ date: selectedDate, venueSlug: selectedDisplayVenueSlug, type: "results" }),
         value
@@ -4369,8 +4387,8 @@ export default function ReviewPage() {
               <p style={{fontSize:"12px"}}>履歴は保全しています。会場別の予想まとめには各Rの保存原本を収録します。参考原本の保存時刻は事前証拠ではありません。</p>
               {referenceArchive.error ? <p>参考保管領域を読み取れません。原本は変更していません。</p> :
                 <><div>{referenceArchive.records.length}件</div>
-                {referenceArchive.records.length>0 && <><button type="button" onClick={()=>void copyText(referenceArchiveText()).then(()=>setCopyStatus("参考原本まとめをコピーしました（正式成績外）")).catch(()=>setCopyStatus("参考原本のコピーに失敗しました"))}>参考原本まとめをコピー</button>{" "}
-                <button type="button" onClick={()=>{try{downloadTextFile(selectedDate+"-reference-archive-only.txt",referenceArchiveText());setCopyStatus("参考原本TXTを出力しました（正式成績外）");}catch{setCopyStatus("参考原本TXT出力に失敗しました");}}}>参考原本TXT（手動）</button>
+                {referenceArchive.records.length>0 && <><button type="button" onClick={()=>void (isExportDateCurrent()?copyText(referenceArchiveText()):Promise.reject(new Error("OPERATION_DAY_CHANGED"))).then(()=>setCopyStatus("参考原本まとめをコピーしました（正式成績外）")).catch(()=>setCopyStatus("参考原本のコピーに失敗しました"))}>参考原本まとめをコピー</button>{" "}
+                <button type="button" onClick={()=>{if(!isExportDateCurrent()){setCopyStatus("運用日が切り替わりました");return;}try{downloadTextFile(selectedDate+"-reference-archive-only.txt",referenceArchiveText());setCopyStatus("参考原本TXTを出力しました（正式成績外）");}catch{setCopyStatus("参考原本TXT出力に失敗しました");}}}>参考原本TXT（手動）</button>
                 {[...referenceArchive.records].reverse().map((r,i)=><details key={r.savedAt+"-"+i} style={{marginTop:"8px"}}><summary>{r.venue} {r.raceNumber}R ／ {r.savedAt} ／ {r.kind}</summary><pre style={{whiteSpace:"pre-wrap",maxHeight:"360px",overflow:"auto",fontSize:"11px"}}>{r.raw}</pre></details>)}</>}
                 </>}
             </details>
