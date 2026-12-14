@@ -1,6 +1,6 @@
 {
   "schema": "quality-alert-ledger-v1",
-  "lastReportAt": "2026-12-14T22:36:39.058Z",
+  "lastReportAt": "2026-12-14T22:42:58.695Z",
   "incidents": {
     "FEED_STALE:system:global": {
       "id": "FEED_STALE:system:global",
@@ -36,10 +36,11 @@
       "detail": [
         "187"
       ],
-      "status": "active",
+      "status": "resolved",
       "firstSeenAt": "2026-12-14T11:38:45.508Z",
-      "lastNoticeAt": "2026-12-14T22:08:52.935Z",
-      "lastSeenAt": "2026-12-14T22:38:47.193Z"
+      "lastNoticeAt": "2026-12-14T22:45:17.717Z",
+      "lastSeenAt": "2026-12-14T22:38:47.193Z",
+      "closedAt": "2026-12-14T22:45:17.717Z"
     },
     "LINEUP_EVIDENCE:2026-12-13:28|1": {
       "id": "LINEUP_EVIDENCE:2026-12-13:28|1",
@@ -104,13 +105,13 @@
       ],
       "label": "更新Run 45414870392",
       "detail": [
-        "29286分 / queued",
+        "29292分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-14T22:08:52.935Z",
-      "lastSeenAt": "2026-12-14T22:38:47.193Z"
+      "lastSeenAt": "2026-12-14T22:45:17.717Z"
     },
     "UPDATER_QUEUE:system:34748581842": {
       "id": "UPDATER_QUEUE:system:34748581842",
@@ -124,13 +125,13 @@
       ],
       "label": "更新Run 34748581842",
       "detail": [
-        "133305分 / queued",
+        "133312分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-14T22:08:52.935Z",
-      "lastSeenAt": "2026-12-14T22:38:47.193Z"
+      "lastSeenAt": "2026-12-14T22:45:17.717Z"
     },
     "BASELINE_UNAVAILABLE_OR_INCOMPLETE:system:global": {
       "id": "BASELINE_UNAVAILABLE_OR_INCOMPLETE:system:global",
@@ -3353,6 +3354,29 @@
         }
       ],
       "completedAt": "2026-12-14T22:38:50.869Z"
+    },
+    "49411653199:1": {
+      "id": "49411653199:1",
+      "status": "reserved",
+      "reservedAt": "2026-12-14T22:45:17.717Z",
+      "events": [
+        {
+          "id": "SCHEDULE_HEARTBEAT:system:global",
+          "type": "RECOVERED",
+          "severity": "CRITICAL",
+          "codes": [
+            "SCHEDULE_HEARTBEAT_MISSING",
+            "SCHEDULE_HEARTBEAT_STOPPED",
+            "SCHEDULE_SUCCESS_STALE"
+          ],
+          "label": "global",
+          "date": null,
+          "scope": "global",
+          "detail": [
+            "187"
+          ]
+        }
+      ]
     }
   }
 }
