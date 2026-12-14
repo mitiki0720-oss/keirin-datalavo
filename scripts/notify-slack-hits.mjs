@@ -449,7 +449,10 @@ function slackDeadHeat(race) {
     || String(result.sourceType ?? race.sourceType ?? "").toUpperCase() !== "OFFICIAL"
     || collectRacePayoutItems(race).some(item => /返還/.test(String(item?.payout ?? "") + String(item?.combination ?? "")))) return undefined;
   const finish = result.finishOrder ?? [], roster = race.riders;
-  if (!Array.isArray(roster) || roster.length !== finish.length || ![5,6,7,8,9].includes(roster.length)
+  if (!Array.isArray(finish) || !Array.isArray(roster) || roster.length !== finish.length || ![5,6,7,8,9].includes(roster.length)
+    || roster.some(r => !r || !/^[1-9]$/.test(r.carNo ?? "") || !/^\d{6}$/.test(String(r.registrationNo ?? "")) || r.registrationNo === "000000")
+    || new Set(roster.map(r=>r.carNo)).size !== roster.length
+    || new Set(roster.map(r=>String(r.registrationNo))).size !== roster.length
     || roster.some(r => !finish.some(row => row?.carNo === r.carNo && row?.registrationNo === r.registrationNo))) return undefined;
   if (!Array.isArray(race.payouts) || result.payout3tan != null) return undefined;
   const rows = type => race.payouts.filter(row => getPayoutItemBetType(row) === type)
