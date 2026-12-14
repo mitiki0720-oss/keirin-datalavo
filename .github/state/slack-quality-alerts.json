@@ -1,6 +1,6 @@
 {
   "schema": "quality-alert-ledger-v1",
-  "lastReportAt": "2026-12-14T09:36:25.189Z",
+  "lastReportAt": "2026-12-14T09:38:17.284Z",
   "incidents": {
     "FEED_STALE:system:global": {
       "id": "FEED_STALE:system:global",
@@ -70,10 +70,11 @@
       ],
       "label": "feed",
       "detail": [],
-      "status": "active",
+      "status": "resolved",
       "firstSeenAt": "2026-12-14T09:38:43.229Z",
-      "lastNoticeAt": "2026-12-14T09:38:43.229Z",
-      "lastSeenAt": "2026-12-14T09:38:43.229Z"
+      "lastNoticeAt": "2026-12-14T09:41:09.886Z",
+      "lastSeenAt": "2026-12-14T09:38:43.229Z",
+      "closedAt": "2026-12-14T09:41:09.886Z"
     },
     "PUBLIC_READBACK:system:entries": {
       "id": "PUBLIC_READBACK:system:entries",
@@ -104,13 +105,13 @@
       ],
       "label": "更新Run 45414870392",
       "detail": [
-        "28505分 / queued",
+        "28507分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-14T09:38:43.229Z",
-      "lastSeenAt": "2026-12-14T09:38:43.229Z"
+      "lastSeenAt": "2026-12-14T09:41:09.886Z"
     },
     "UPDATER_QUEUE:system:34748581842": {
       "id": "UPDATER_QUEUE:system:34748581842",
@@ -124,13 +125,13 @@
       ],
       "label": "更新Run 34748581842",
       "detail": [
-        "132525分 / queued",
+        "132527分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-14T09:38:43.229Z",
-      "lastSeenAt": "2026-12-14T09:38:43.229Z"
+      "lastSeenAt": "2026-12-14T09:41:09.886Z"
     },
     "BASELINE_UNAVAILABLE_OR_INCOMPLETE:system:global": {
       "id": "BASELINE_UNAVAILABLE_OR_INCOMPLETE:system:global",
@@ -2950,6 +2951,25 @@
         }
       ],
       "completedAt": "2026-12-14T09:38:45.323Z"
+    },
+    "49256308878:1": {
+      "id": "49256308878:1",
+      "status": "reserved",
+      "reservedAt": "2026-12-14T09:41:09.886Z",
+      "events": [
+        {
+          "id": "PUBLIC_READBACK:system:feed",
+          "type": "RECOVERED",
+          "severity": "WARNING",
+          "codes": [
+            "PUBLIC_READBACK_DIFFERENT"
+          ],
+          "label": "feed",
+          "date": null,
+          "scope": "feed",
+          "detail": []
+        }
+      ]
     }
   }
 }
