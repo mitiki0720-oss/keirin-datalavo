@@ -30,5 +30,30 @@ try {
     assert.match(await page.evaluate(()=>sessionStorage.getItem("kurari-data-labo-unsaved-prediction-draft")),/TEST_ONLY draft/);
     await ctx.close();
   }
+  // Native built app: verify initial cleanup, focus/resume and real JST boundary.
+  const weatherCtx=await browser.newContext();
+  try{
+    const page=await weatherCtx.newPage();
+    const before=new Date("2026-12-14T01:59:50+09:00");
+    await page.clock.install({time:before});await page.clock.pauseAt(before);
+    await page.addInitScript(({seed,at})=>{
+      for(const [k,v] of Object.entries(seed))localStorage.setItem(k,v);
+      const fixture=JSON.stringify({fetchedAt:at,data:{weather:"TEST_ONLY"}});
+      for(const [d,t] of [["2026-12-12","10:00"],["2026-12-13","10:00"],["2026-12-14","10:00"],["current","current"]])sessionStorage.setItem("kurari-weather-v2:TEST_ONLY::"+d+"::"+t,fixture);
+      sessionStorage.setItem("kurari-weather-v2:TEST_ONLY::2026-12-12::11:00","broken");
+      sessionStorage.setItem("kurari-data-labo-unsaved-prediction-draft","TEST_ONLY draft");
+    },{seed,at:before.getTime()});
+    await page.goto(base+"#prediction-page");
+    const keys=()=>page.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith("kurari-weather-v2:TEST_ONLY::")).sort());
+    await page.waitForFunction(()=>!sessionStorage.getItem("kurari-weather-v2:TEST_ONLY::2026-12-12::10:00"));
+    assert.deepEqual(await keys(),["kurari-weather-v2:TEST_ONLY::2026-12-12::11:00","kurari-weather-v2:TEST_ONLY::2026-12-13::10:00","kurari-weather-v2:TEST_ONLY::current::current"]);
+    await page.clock.fastForward(10000);
+    await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+    await page.waitForFunction(()=>!sessionStorage.getItem("kurari-weather-v2:TEST_ONLY::2026-12-13::10:00"));
+    assert.deepEqual(await keys(),["kurari-weather-v2:TEST_ONLY::2026-12-12::11:00"]);
+    assert.deepEqual(await page.evaluate(keys=>Object.fromEntries(keys.map(k=>[k,localStorage.getItem(k)])),Object.keys(seed)),seed);
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem("kurari-data-labo-unsaved-prediction-draft")),"TEST_ONLY draft");
+    console.log("STEP05_G04_WEATHER_DAY_PASS");
+  }finally{await weatherCtx.close();}
   console.log("STEP05_C01_BROWSER_PASS=2");
 }finally{await browser.close();}

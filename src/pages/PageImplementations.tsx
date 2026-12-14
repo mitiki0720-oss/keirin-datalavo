@@ -47,6 +47,7 @@ import {
   applyPredictionStorageDelta, canApplyPredictionSnapshot, getJstOperationalDate, nextJstRetentionBoundary,
   predictionRetentionBlocked, predictionRetentionEnabled, PREDICTION_RETENTION_ENABLED, PREDICTION_RETENTION_EVENT, PREDICTION_RETENTION_JOURNAL,
   pauseLegacyPredictionRetention, isDailyWorkDate, withPredictionWriteLock,
+  PREDICTION_WEATHER_SESSION_CACHE_PREFIX, predictionWeatherCacheDayMatch, prunePredictionWeatherSessionCache,
 } from "../lib/predictionRetention";
 import { PredictionRetentionPanel } from "./PredictionRetentionPanel";
 import {
@@ -1207,6 +1208,7 @@ const startPredictionSlotRollover = () => {
   let timer: number | undefined;
   const refresh = (notify = false) => {
     const nextDate = getJstOperationalDate();
+    prunePredictionWeatherCaches(nextDate);
     if (notify || nextDate !== activeDate) {
       window.dispatchEvent(new Event("kurari:prediction-slots-updated"));
     }
@@ -1246,7 +1248,6 @@ const startPredictionSlotRollover = () => {
   window.addEventListener(PREDICTION_RETENTION_EVENT, () => refresh(true));
 };
 
-startPredictionSlotRollover();
 
 export const createDefaultPredictionResultDraft = (): PredictionResultDraft => ({
   manualHitStatus: "auto",
@@ -2548,7 +2549,16 @@ export const PREDICTION_VENUE_COORDINATE_MAP: Record<string, PredictionVenueCoor
 
 export const predictionWeatherCache = new Map<string, PredictionWeatherCacheEntry>();
 const predictionWeatherPayloadCache = new Map<string, PredictionWeatherPayloadCacheEntry>();
-const PREDICTION_WEATHER_SESSION_CACHE_PREFIX = "kurari-weather-v2:";
+let weatherCacheOperationalDay:string|undefined;
+function prunePredictionWeatherCaches(day=getJstOperationalDate()){
+  weatherCacheOperationalDay=day;
+  for(const [key,value] of predictionWeatherCache)
+    if(predictionWeatherCacheDayMatch(key,value.fetchedAt,day)===false)predictionWeatherCache.delete(key);
+  for(const [key,value] of predictionWeatherPayloadCache)
+    if(getJstOperationalDate(new Date(value.fetchedAt))!==day)predictionWeatherPayloadCache.delete(key);
+  if(typeof window!=="undefined")try{prunePredictionWeatherSessionCache(window.sessionStorage,day);}catch{/* Optional cache only. */}
+}
+startPredictionSlotRollover();
 export const missingVenueWarningKeys = new Set<string>();
 export const favoriteFeedWarningKeys = new Set<string>();
 export const progressWarningKeys = new Set<string>();
@@ -3622,19 +3632,22 @@ async function geocodePredictionVenue(venueName: string) {
 }
 
 export async function fetchPredictionVenueWeather(venueName: string, options: PredictionWeatherRequestOptions = {}): Promise<PredictionWeatherData> {
+  const requestDay=getJstOperationalDate();
+  if(weatherCacheOperationalDay!==requestDay)prunePredictionWeatherCaches(requestDay);
+  const cacheableRequest=options.isoDate===undefined||options.isoDate===requestDay;
   const normalizedVenueName = normalizePredictionWeatherLookupName(venueName);
   const cacheKey = `${normalizedVenueName}::${options.isoDate ?? "current"}::${options.raceTime ?? "current"}`;
   const cached = predictionWeatherCache.get(cacheKey);
-  if (cached && Date.now() - cached.fetchedAt < PREDICTION_WEATHER_CACHE_TTL_MS) {
+  if (cacheableRequest && cached && predictionWeatherCacheDayMatch(cacheKey,cached.fetchedAt,requestDay)===true && Date.now() - cached.fetchedAt < PREDICTION_WEATHER_CACHE_TTL_MS) {
     return cached.data;
   }
 
   let sessionCached: PredictionWeatherCacheEntry | null = null;
-  if (typeof window !== "undefined") {
+  if (cacheableRequest && typeof window !== "undefined") {
     try {
       const raw = window.sessionStorage.getItem(`${PREDICTION_WEATHER_SESSION_CACHE_PREFIX}${cacheKey}`);
       const parsed = raw ? JSON.parse(raw) as PredictionWeatherCacheEntry : null;
-      if (parsed?.data && Number.isFinite(parsed.fetchedAt)) {
+      if (parsed?.data && predictionWeatherCacheDayMatch(cacheKey,parsed.fetchedAt,requestDay)===true) {
         sessionCached = parsed;
         if (Date.now() - parsed.fetchedAt < PREDICTION_WEATHER_CACHE_TTL_MS) {
           predictionWeatherCache.set(cacheKey, parsed);
@@ -3653,7 +3666,7 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
 
   const payloadCacheKey = `${coordinates.latitude.toFixed(4)}:${coordinates.longitude.toFixed(4)}`;
   const payloadCached = predictionWeatherPayloadCache.get(payloadCacheKey);
-  let payloadPromise = payloadCached && Date.now() - payloadCached.fetchedAt < PREDICTION_WEATHER_CACHE_TTL_MS
+  let payloadPromise = cacheableRequest && payloadCached && getJstOperationalDate(new Date(payloadCached.fetchedAt))===requestDay && Date.now() - payloadCached.fetchedAt < PREDICTION_WEATHER_CACHE_TTL_MS
     ? payloadCached.promise
     : null;
 
@@ -3675,7 +3688,7 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
       if (payload.utc_offset_seconds !== 32400) throw new Error("prediction-weather-timezone-unverified");
       return { ...payload, sourceUrl: url.toString(), sourceRequestedAt, sourceFetchedAt: new Date().toISOString() };
     });
-    predictionWeatherPayloadCache.set(payloadCacheKey, {
+    if(cacheableRequest && getJstOperationalDate()===requestDay)predictionWeatherPayloadCache.set(payloadCacheKey, {
       fetchedAt: Date.now(),
       promise: payloadPromise,
     });
@@ -3685,8 +3698,8 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
   try {
     payload = await payloadPromise;
   } catch (error) {
-    predictionWeatherPayloadCache.delete(payloadCacheKey);
-    if (sessionCached?.data) return sessionCached.data;
+    if(predictionWeatherPayloadCache.get(payloadCacheKey)?.promise===payloadPromise)predictionWeatherPayloadCache.delete(payloadCacheKey);
+    if (sessionCached?.data && predictionWeatherCacheDayMatch(cacheKey,sessionCached.fetchedAt,getJstOperationalDate())===true) return sessionCached.data;
     throw error;
   }
   const current = payload.current ?? {};
@@ -3746,7 +3759,7 @@ export async function fetchPredictionVenueWeather(venueName: string, options: Pr
   };
 
   const cacheEntry = { fetchedAt: Date.now(), data };
-  if (isDailyWorkDate(options.isoDate) && options.isoDate < getJstOperationalDate()) return data;
+  if (!cacheableRequest || getJstOperationalDate()!==requestDay || predictionWeatherCacheDayMatch(cacheKey,cacheEntry.fetchedAt,requestDay)!==true) return data;
   predictionWeatherCache.set(cacheKey, cacheEntry);
   if (typeof window !== "undefined") {
     try {
