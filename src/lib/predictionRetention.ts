@@ -175,7 +175,7 @@ export function pruneExpiredSessionWorkData(store:Pick<Storage,"getItem"|"remove
  // session keys, or unrecognized/corrupt entries.
 export const PREDICTION_WEATHER_SESSION_CACHE_PREFIX = "kurari-weather-v2:";
 export function predictionWeatherCacheDayMatch(cacheKey:string,fetchedAt:unknown,day=getJstOperationalDate()):boolean|null {
-  const match=/^[^:]+::(current|\d{4}-\d{2}-\d{2})::(current|(?:[01]\d|2[0-3]):[0-5]\d)$/.exec(cacheKey);
+  const match=/^[^:]+::(current|\d{4}-\d{2}-\d{2})::(current|(?:[01]?\d|2[0-3]):[0-5]\d)$/.exec(cacheKey);
   if(!match || (match[1]!=="current"&&!isDate(match[1])) || !isDate(day) ||
       typeof fetchedAt!=="number" || !Number.isFinite(new Date(fetchedAt).getTime()))return null;
   // Check both the forecast target (if specified) and the acquisition day.

@@ -125,6 +125,7 @@ test("v2 weather cache only keeps the operational day; 02:00 boundary, all other
   for(const [k,v] of [[oldKey,oldValue],[today,newValue],[future,newValue],[current,oldValue],[bad,"broken"],[draft,"draft"],[memo,"memo"],[boat,"boat"]])c.values.set(k,v);
   const protectedKeys=[sk,rk,bad,draft,memo,boat],protectedValues=protectedKeys.map(k=>c.store.getItem(k));
   assert.equal(predictionWeatherCacheDayMatch("TEST_ONLY::"+old+"::10:00",before.getTime(),getJstOperationalDate(before)),true);
+  assert.equal(predictionWeatherCacheDayMatch("TEST_ONLY::"+old+"::9:00",before.getTime(),getJstOperationalDate(before)),true);
   assert.equal(predictionWeatherCacheDayMatch("TEST_ONLY::"+old+"::10:00",before.getTime(),getJstOperationalDate(after)),false);
   assert.equal(prunePredictionWeatherSessionCache(c.store,day),3);
   assert.equal(c.store.getItem(oldKey),null);assert.equal(c.store.getItem(future),null);assert.equal(c.store.getItem(current),null);assert.equal(c.store.getItem(today),newValue);
