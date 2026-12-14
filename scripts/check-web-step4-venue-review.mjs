@@ -178,3 +178,25 @@ test("STEP05-D: result export carries saved scope through preview, refresh, pend
  assert.match(source,/buildResultCopy\(fresh,reviewWeatherActualMap,latest,selectedReferenceRecords,referenceArchive.error\)/);
  assert.match(source,/buildVenueGroups\(selectedDate,slotMap,resultMap,latest,raceResultSnapshotMap,reviewFileGroups,referenceArchive.records\)/);
 });
+
+test("STEP06: execute actual result export with mixed local archive, pending and absent records",async()=>{
+ globalThis.__reviewScopeTestGlob=()=>({});
+ const actual=await build({stdin:{contents:source+"\nexport { buildVenueGroups };",resolveDir:process.cwd()+"/src/pages",sourcefile:"ReviewPage.tsx",loader:"tsx"},bundle:true,platform:"node",format:"esm",write:false,define:{"import.meta.env.BASE_URL":'"/keirin-datalavo/"',"import.meta.env.DEV":"false","import.meta.glob":"__reviewScopeTestGlob"}});
+ const {buildVenueGroups,buildResultCopy}=await import("data:text/javascript;base64,"+Buffer.from(actual.outputFiles[0].contents).toString("base64"));
+ const date="2099-01-01",venue="TEST_SCOPE";
+ const hold=["【"+date+" "+venue+" 1R】","date: "+date,"venue: "+venue,"race: 1R","raceSelectGrade: C","purchaseDecision: SKIP","purchasePoints: 0","investmentYen: 0","【出走表】","TEST_ONLY","【並び】","TEST_ONLY","【展開】","■参考分析（購入・正式成績対象外）","参考本線候補: 1-2-3","参考別展開候補: 2-1-3","【買い目】","なし","【影目】","なし","【設計メモ】","projectRuleVersion: v1.3","analysisTimeClass: POST_START_REFERENCE","evaluationEligibility: REFERENCE_ONLY","predictionStatus: HOLD"].join("\n");
+ const record=(raceNumber,raw)=>({date,venue,raceNumber,raceKey:"ref:"+raceNumber,raw,kind:"reference",savedAt:date+"T01:00:00Z",reasons:[]});
+ const refs=[record(1,hold),record(2,hold.replaceAll("1R","2R")),record(3,hold.replaceAll("1R","3R").replace("predictionStatus: HOLD","predictionStatus: READY")),{...record(4,hold),venue:"OTHER"}];
+ const result={status:"confirmed",reviewSettlementEligible:true,officialResultSource:"KEIRIN.JP",sourceType:"OFFICIAL",finishOrder:["1","2","3"],payout3tan:{betType:"3連単",combination:"1-2-3",payout:"1000円"}};
+ const feed={date,venues:[{venue,venueCode:"99",races:[1,2,3,4,5].map(raceNo=>({raceNo,resultStatus:raceNo===2?"pending":"confirmed",result:raceNo===2?{status:"pending"}:result}))}]};
+ const normal={raceKey:"normal:5",date,venue,raceNumber:5,predictionText:"買い目: 1-2-3",savedAt:date+"T00:00:00Z"};
+ const group=buildVenueGroups(date,{"normal:5":normal},{},feed,{},[],refs)[0];
+ const output=buildResultCopy(group,{},feed,refs);
+ console.log("STEP06_DIRECT_SCOPE",JSON.stringify(output.split("\n").filter(x=>x.startsWith("予想保存区分:"))));
+ assert.equal(output.split("\n").filter(x=>x==="予想保存区分: 正式HOLD・参考原本保存済み・正式成績外").length,2,output);
+ assert.equal(output.split("\n").filter(x=>x==="予想保存区分: 参考原本保存済み・正式成績外").length,1,output);
+ assert.equal(output.split("\n").filter(x=>x==="予想保存区分: 予想未保存").length,1,output);
+ assert.equal(output.split("\n").filter(x=>x==="予想保存区分: 通常予想保存済み").length,1,output);
+ assert.match(output,/予想保存区分: 正式HOLD・参考原本保存済み・正式成績外\n結果確定ステータス: pending/);
+ assert.match(buildResultCopy(group,{},feed,refs,true),/予想保存区分: 参考保管領域読取不能・保存状態未確認/);
+});

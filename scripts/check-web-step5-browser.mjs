@@ -231,6 +231,7 @@ try{
   const resultCopy=await mixPage.evaluate(()=>navigator.clipboard.readText());
   const resultScopeLines=resultCopy.split(/\r?\n/).filter(line=>/^(対象会場|対象R|予想保存区分|最終判定|参考原本照合)/.test(line));
   console.log("STEP05_D_RESULT_SCOPE",JSON.stringify(resultScopeLines));
+  console.log("STEP05_D_RESULT_PREFIX",JSON.stringify({length:resultCopy.length,lf:resultCopy.split("\n").length-1,cr:resultCopy.split("\r").length-1,prefix:resultCopy.slice(0,2200)}));
   assert.equal([...resultCopy.matchAll(/^予想保存区分: 正式HOLD・参考原本保存済み・正式成績外\r?$/gm)].length,4,JSON.stringify(resultScopeLines));
   assert.equal([...resultCopy.matchAll(/^予想保存区分: 通常予想保存済み$/gm)].length,3);
   assert.doesNotMatch(resultCopy,/予想未保存 \/ 的中・収支未判定/);
