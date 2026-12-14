@@ -2696,7 +2696,7 @@ function ReviewVenueMetric({ label, value, sub, tone, compact = false }: { label
         background: palette?.background ?? "linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(247,242,252,0.94) 100%)",
         boxShadow: compact ? "none" : "0 10px 24px rgba(27, 33, 52, 0.04)",
         padding: compact ? "8px 9px" : "12px 8px 11px",
-        minHeight: compact ? "0" : "88px",
+        minHeight: compact ? "72px" : "88px",
         minWidth: 0,
         maxWidth: "100%",
         boxSizing: "border-box",
@@ -2739,6 +2739,8 @@ export default function ReviewPage() {
   const [reviewFileIndexItems, setReviewFileIndexItems] = useState<ReviewFileIndexItem[]>([]);
   const [reviewSourceFileGroups, setReviewFileGroups] = useState<ReviewFileVenueGroup[]>([]);
   const [reviewFileLoadStatus, setReviewFileLoadStatus] = useState<"idle" | "loading" | "ready">("idle");
+  const [venueCardMode, setVenueCardMode] = useState<"purchase"|"shadow"|"numeric">("purchase");
+  const [venueCardScope, setVenueCardScope] = useState<"normal"|"reference">("normal");
   const [venueQuery, setVenueQuery] = useState("");
   const [playerQuery, setPlayerQuery] = useState("");
   const [keywordQuery, setKeywordQuery] = useState("");
@@ -3722,6 +3724,22 @@ export default function ReviewPage() {
             </div>
           </div>
 
+{isLocalReviewSelected&&(
+  <div aria-label="会場カード表示切替" style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:"10px 18px",marginBottom:"16px"}}>
+    <div role="group" aria-label="全会場の予想方式" style={{display:"flex",flexWrap:"wrap",gap:"6px",padding:"5px",borderRadius:"16px",background:"rgba(255,255,255,0.95)",border:"1px solid #e1d8f2"}}>
+      {([{key:"purchase",label:"買い目",color:"#166534",bg:"#e1f3e8"},{key:"shadow",label:"影目",color:"#6d28d9",bg:"#eee6fc"},{key:"numeric",label:"数値予想",color:"#234b83",bg:"#e3efff"}] as const).map(mode=>(
+        <label key={mode.key} style={{display:"flex",alignItems:"center",gap:"7px",cursor:"pointer",padding:"9px 15px",borderRadius:"11px",fontSize:"13px",fontWeight:800,color:venueCardMode===mode.key?mode.color:"#536174",background:venueCardMode===mode.key?mode.bg:"transparent"}}>
+          <input type="radio" name="review-venue-mode" value={mode.key} checked={venueCardMode===mode.key} onChange={()=>{setVenueCardMode(mode.key);setVenueCardScope("normal");}} style={{accentColor:mode.color,margin:0}} />{mode.label}
+        </label>
+      ))}
+    </div>
+    {venueCardMode!=="purchase"&&<div role="group" aria-label="仮想収支の集計区分" style={{display:"flex",flexWrap:"wrap",gap:"12px",fontSize:"12px",fontWeight:800,color:"#536174"}}>
+      <label style={{display:"flex",alignItems:"center",gap:"5px",cursor:"pointer"}}><input type="radio" name="review-venue-scope" checked={venueCardScope==="normal"} onChange={()=>setVenueCardScope("normal")} />通常予想</label>
+      <label style={{display:"flex",alignItems:"center",gap:"5px",cursor:"pointer"}}><input type="radio" name="review-venue-scope" checked={venueCardScope==="reference"} onChange={()=>setVenueCardScope("reference")} />参考原文（正式成績外）</label>
+    </div>}
+    <span style={{fontSize:"12px",color:"#536174"}}>全会場を一括切替・影目と数値は1組100円の仮想収支</span>
+  </div>
+)}
 {(isLocalReviewSelected
   ? sortedVenueGroupsForCards.length === 0
   : reviewFileLoadStatus !== "loading" && filteredReviewFileGroups.length === 0) ? (
@@ -3742,9 +3760,9 @@ export default function ReviewPage() {
   <div
     style={{
       display: "grid",
-      gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 360px), 1fr))",
+      gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 380px), 1fr))",
       gap: "14px",
-      alignItems: "stretch",
+      alignItems: "start",
     }}
   >
     {isLocalReviewSelected
@@ -3786,12 +3804,28 @@ export default function ReviewPage() {
           const refSub=(v:{hit:number;total:number})=>v.total?`参考一致率 ${formatRate(v.hit/v.total*100)}`:"";
           const referenceLabel=(v:{hit:number;total:number})=>v.total?`参考 ${v.hit}/${v.total}R`:"";
           const stageLabel = getPredictionVenueStageLabel(group, group.date);
+          const virtualMode=venueCardMode==="numeric"?"numeric":"shadow";
+          const referenceMode=venueCardScope==="reference";
+          const virtual=referenceMode?reference.simulation[virtualMode]:simulation[virtualMode];
+          const virtualLabel=virtualMode==="shadow"?"影目":"数値";
+          const virtualPrefix=(referenceMode?"参考":"")+virtualLabel;
+          const virtualEmpty=virtual.pending||virtual.payoutPending?"未確定":"対象外";
+          const virtualSub=referenceMode?"参考原文・1組100円":"通常予想・1組100円";
+          const referenceComparison=virtualMode==="shadow"?reference.counts.alternate:reference.counts.numeric;
 
           return (
             <button
               key={`${group.date}:${group.venue}`}
               onClick={() => openVenueExport(group.venue)}
+              data-review-venue-card={group.venue}
+              data-review-venue-mode={venueCardMode}
               style={{
+                display:"flex",
+                flexDirection:"column",
+                alignItems:"stretch",
+                justifyContent:"flex-start",
+                minWidth:0,
+                boxSizing:"border-box",
                 textAlign: "left",
                 width: "100%",
                 minHeight: "220px",
@@ -3866,32 +3900,35 @@ export default function ReviewPage() {
                 </div>
               </div>
 
-              <div aria-label="会場別3方式成績" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 92px),1fr))",gap:"6px",minWidth:0}}>
-                <ReviewVenueMetric compact tone="purchase" label="買い目" value={performance.purchasedSettledRaceCount ? `${performance.purchaseHitCount}/${performance.purchasedSettledRaceCount}R` : referenceValue(reference.counts.main)|| (allSkip?"見送り":"未確定")} sub={performance.purchasedSettledRaceCount?[`予想一致率 ${formatRate(performance.actualHitRate)}`,referenceLabel(reference.counts.main)].filter(Boolean).join(" / "):refSub(reference.counts.main)||(allSkip?"購入対象なし":"購入対象なし・未確定")} />
-                <ReviewVenueMetric compact tone="shadow" label="影目" value={performance.classifiedSettledRaceCount ? `${performance.shadowHitCount}R` : referenceValue(reference.counts.alternate)||"未確定"} sub={performance.classifiedSettledRaceCount?["影目のみHIT",referenceLabel(reference.counts.alternate)].filter(Boolean).join(" / "):refSub(reference.counts.alternate)||"結果待ち・対象なし"} />
-                <ReviewVenueMetric compact tone="numeric" label="数値予想" value={numeric.evaluated ? `${numeric.hit}/${numeric.evaluated}R` : referenceValue(reference.counts.numeric)||"未確定"} sub={numeric.evaluated?[`一致率 ${formatRate(numeric.hitRate)}`,referenceLabel(reference.counts.numeric)].filter(Boolean).join(" / "):refSub(reference.counts.numeric)||"評価待ち・対象外"} />
-              </div>
-              <div style={{fontSize:"10px",lineHeight:1.5,color:"#64748b",marginTop:"6px",overflowWrap:"anywhere"}}>
-                数値：結果待ち {numeric.pending}R ／ 未取得・対象外 {numeric.unavailable+numeric.excluded}R ／ 未記録 {numeric["not-recorded"]}R
-              </div>
-              <div style={{fontSize:"11px",fontWeight:900,color:"#166534",marginTop:"10px"}}>買い目・予想収支</div>
-              <div aria-label="会場別予想収支" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 125px),1fr))",gap:"6px",marginTop:"10px",minWidth:0}}>
-                <ReviewVenueMetric compact label="予想投資" value={showPaperMoney ? formatYen(money.investment) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
-                <ReviewVenueMetric compact label="予想払戻" value={showPaperMoney ? formatYen(money.payout) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
-                <ReviewVenueMetric compact label="予想収支" value={showPaperMoney ? formatProfit(money.profit) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
-                <ReviewVenueMetric compact label="予想回収率" value={money.roi===undefined?"対象外":formatRate(money.roi)} sub={money.roi===undefined?"投資0円・未確定":moneySub} />
+              {venueCardMode==="purchase"?<>
+                <div aria-label="会場別3方式成績" style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:"6px",minWidth:0}}>
+                  <ReviewVenueMetric compact tone="purchase" label="買い目" value={performance.purchasedSettledRaceCount ? `${performance.purchaseHitCount}/${performance.purchasedSettledRaceCount}R` : referenceValue(reference.counts.main)|| (allSkip?"見送り":"未確定")} sub={performance.purchasedSettledRaceCount?[`予想一致率 ${formatRate(performance.actualHitRate)}`,referenceLabel(reference.counts.main)].filter(Boolean).join(" / "):refSub(reference.counts.main)||(allSkip?"購入対象なし":"購入対象なし・未確定")} />
+                  <ReviewVenueMetric compact tone="purchase" label="買い目的中率" value={performance.purchasedSettledRaceCount?formatRate(performance.actualHitRate):reference.counts.main.total?formatRate(reference.counts.main.hit/reference.counts.main.total*100):"対象外"} sub={performance.purchasedSettledRaceCount?"通常予想・確定R":reference.counts.main.total?"参考原文・一致率":"購入対象なし・未確定"} />
+                </div>
+              <div aria-label="会場別予想収支" style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:"6px",marginTop:"6px",minWidth:0}}>
+                <ReviewVenueMetric compact tone="purchase" label="予想投資" value={showPaperMoney ? formatYen(money.investment) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
+                <ReviewVenueMetric compact tone="purchase" label="予想払戻" value={showPaperMoney ? formatYen(money.payout) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
+                <ReviewVenueMetric compact tone="purchase" label="予想収支" value={showPaperMoney ? formatProfit(money.profit) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
+                <ReviewVenueMetric compact tone="purchase" label="予想回収率" value={money.roi===undefined?"対象外":formatRate(money.roi)} sub={money.roi===undefined?"投資0円・未確定":moneySub} />
               </div>
               <div style={{fontSize:"10px",color:"#64748b",marginTop:"6px"}}>予想上の確定集計分。実投票の証明ではありません。{formalMoney&&refMoney? ` 参考原文別計：投資 ${formatYen(reference.paper.investment)}／払戻 ${formatYen(reference.paper.payout)}／収支 ${formatProfit(reference.paper.payout-reference.paper.investment)}／回収率 ${formatRate(reference.paper.payout/reference.paper.investment*100)}。`:""}{reference.paper.plannedR>reference.paper.settledR&&reference.paper.planned>reference.paper.investment?` 参考原文の未精算予定額 ${formatYen(reference.paper.planned-reference.paper.investment)}。`:""}</div>
-              <div style={{fontSize:"11px",fontWeight:900,color:"#6d28d9",margin:"10px 0 5px"}}>影目・仮想収支（通常予想）</div>
-              <ReviewSimulationMetrics compact tone="shadow" summary={simulation.shadow} />
-              <div style={{fontSize:"11px",fontWeight:900,color:"#234b83",margin:"10px 0 5px"}}>数値予想・仮想収支（通常予想）</div>
-              <ReviewSimulationMetrics compact tone="numeric" summary={simulation.numeric} />
-              {(reference.simulation.shadow.predicted>0||reference.simulation.numeric.predicted>0)&&<div style={{marginTop:"10px",paddingTop:"8px",borderTop:"1px dashed #c4b5fd"}}>
-                <div style={{fontSize:"11px",fontWeight:900,color:"#7959c7",marginBottom:"5px"}}>参考原文・仮想比較（正式成績対象外）</div>
-                <div style={{fontSize:"10px",color:"#64748b",marginBottom:"5px"}}>原文の影目券面・数値上位組のみ。参考別展開候補は金額計算しません。</div>
-                {reference.simulation.shadow.predicted>0&&<ReviewSimulationMetrics compact reference tone="shadow" summary={reference.simulation.shadow} />}
-                {reference.simulation.numeric.predicted>0&&<ReviewSimulationMetrics compact reference tone="numeric" summary={reference.simulation.numeric} />}
-              </div>}
+
+              </>:<>
+                <div aria-label="会場別3方式成績" style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:"6px",minWidth:0}}>
+                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"的中"} value={virtual.settled?`${virtual.hit}/${virtual.settled}R`:virtualEmpty} sub={referenceMode?"参考原文・仮想精算R":"通常予想・仮想精算R"} />
+                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"的中率"} value={virtual.settled?formatRate(virtual.hitRate):virtualEmpty} sub="仮想精算可能R母数" />
+                </div>
+                <div aria-label={virtualPrefix+"仮想成績"} style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:"6px",marginTop:"6px",minWidth:0}}>
+                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"仮想投資"} value={virtual.settled?formatYen(virtual.investment):virtualEmpty} sub={virtualSub} />
+                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"仮想払戻"} value={virtual.settled?formatYen(virtual.payout):virtualEmpty} sub={virtualSub} />
+                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"仮想収支"} value={virtual.settled?formatProfit(virtual.profit):virtualEmpty} sub={virtualSub} />
+                  <ReviewVenueMetric compact tone={virtualMode} label={virtualPrefix+"仮想回収率"} value={virtual.settled?formatRate(virtual.roi):virtualEmpty} sub={virtualSub} />
+                </div>
+                <div style={{fontSize:"11px",lineHeight:1.5,color:"#64748b",marginTop:"6px",overflowWrap:"anywhere"}}>
+                  保存 {virtual.predicted}R ／ 精算 {virtual.settled}R ／ 結果待ち {virtual.pending}R ／ 払戻待ち {virtual.payoutPending}R ／ 対象外 {virtual.excluded}R
+                  {referenceMode?<><div>参考原文・仮想比較（正式成績対象外）。{referenceComparison.total?`候補一致 ${referenceComparison.hit}/${referenceComparison.total}R。`:""}参考別展開候補は金額計算しません。</div></>:virtualMode==="numeric"?<div>数値：未取得・対象外 {numeric.unavailable+numeric.excluded}R ／ 未記録 {numeric["not-recorded"]}R</div>:<div>影目のみHIT {performance.shadowHitCount}R（従来の捕捉指標）</div>}
+                </div>
+              </>}
             </button>
           );
         })
