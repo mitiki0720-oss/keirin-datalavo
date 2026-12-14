@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { isOfficialResultOnHold } from "../src/lib/officialResultConflict.mjs";
 import { classifyReviewTickets } from "../src/lib/reviewPerformanceMetrics.ts";
 import { evaluateNumericReview } from "../src/lib/numericReviewMetrics.ts";
+import { verifiedDeadHeat, officialWinningPayouts } from "../src/lib/reviewSimulationMetrics.ts";
 import { parseKeirinCanonicalPredictionBlock } from "../src/lib/keirinPredictionCanonicalFormat.ts";
 import { loadLedger, reserveNotifications, eligibleReservations, completeReservations, notificationAliases } from "./lib/slack-notification-ledger.mjs";
 
@@ -436,7 +437,34 @@ function summarizeTickets(tickets) {
   ].filter(Boolean).join(" / ") || `${tickets.length}点`;
 }
 
-function evaluateSlackNumeric(slot, race) {
+// A verified official tie may bypass only the old single-combination result flag.
+// All other eligibility, refund, identity and conflict gates stay closed.
+function slackDeadHeat(race) {
+  const result = race?.result;
+  if (!result || result.status !== "confirmed" || result.reviewSettlementEligible !== false
+    || race.reviewSettlementEligible === false || race.officialResultDisplayOnly || result.officialResultDisplayOnly
+    || isOfficialResultOnHold(race) || race.raceOperationStatus === "cancelled"
+    || race.reviewRefundEvidence || result.reviewRefundEvidence
+    || (result.officialResultSource ?? race.officialResultSource) !== "KEIRIN.JP"
+    || String(result.sourceType ?? race.sourceType ?? "").toUpperCase() !== "OFFICIAL"
+    || collectRacePayoutItems(race).some(item => /返還/.test(String(item?.payout ?? "") + String(item?.combination ?? "")))) return undefined;
+  const finish = result.finishOrder ?? [], roster = race.riders;
+  if (!Array.isArray(finish) || !Array.isArray(roster) || roster.length !== finish.length || ![5,6,7,8,9].includes(roster.length)
+    || roster.some(r => !r || !/^[1-9]$/.test(r.carNo ?? "") || !/^\d{6}$/.test(String(r.registrationNo ?? "")) || r.registrationNo === "000000")
+    || new Set(roster.map(r=>r.carNo)).size !== roster.length
+    || new Set(roster.map(r=>String(r.registrationNo))).size !== roster.length
+    || roster.some(r => !finish.some(row => row?.carNo === r.carNo && row?.registrationNo === r.registrationNo))) return undefined;
+  if (!Array.isArray(race.payouts) || result.payout3tan != null) return undefined;
+  const rows = type => race.payouts.filter(row => getPayoutItemBetType(row) === type)
+    .map(row => ({combination:getPayoutItemCombination(row),amount:parsePayoutAmountYen(row)}));
+  const official = verifiedDeadHeat(finish,{"3連単":rows("3連単"),"2車単":rows("2車単")});
+  if (!official) return undefined;
+  if (result.payout2tan && !officialWinningPayouts(official,"2車単").some(row =>
+    row.combination === getPayoutItemCombination(result.payout2tan) && row.amount === parsePayoutAmountYen(result.payout2tan))) return undefined;
+  return official;
+}
+
+function evaluateSlackNumeric(slot, race, deadHeat) {
   const refund = collectRacePayoutItems(race).some(item =>
     /返還/.test(String(item?.payout ?? "")) || /返還/.test(String(item?.combination ?? "")));
   return evaluateNumericReview({
@@ -447,8 +475,9 @@ function evaluateSlackNumeric(slot, race) {
     official: (race?.result?.officialResultSource ?? race?.officialResultSource) === "KEIRIN.JP"
       && String(race?.result?.sourceType ?? race?.sourceType ?? "").toUpperCase() === "OFFICIAL",
     confirmed: race?.result?.status === "confirmed",
-    settlementEligible: race?.result?.reviewSettlementEligible === true,
+    settlementEligible: Boolean(deadHeat) || race?.result?.reviewSettlementEligible === true,
     finish: race?.result?.finishOrder, resultCombination: race?.result?.payout3tan?.combination,
+    resultCombinations: deadHeat?.winningCombinations,
   });
 }
 
@@ -463,26 +492,42 @@ function resolveSettledResult(slot, raceInfo) {
     && canonical.purchaseTickets.length === 0 && canonical.shadowTickets.length === 0;
   if (!Array.isArray(tickets) || (tickets.length === 0 && !emptySkip)) return null;
 
-  const resultOrder = getResultOrder(raceInfo.race);
-  if (!resultOrder || !isRaceResultConfirmed(raceInfo.race)
-    || raceInfo.race.reviewSettlementEligible === false || raceInfo.race.result?.reviewSettlementEligible === false) return null;
+  const race = raceInfo.race;
+  const deadHeat = slackDeadHeat(race);
+  const finish = race.result?.finishOrder ?? [];
+  const ranks = finish.map(row => row?.rank).filter(rank => rank != null);
+  const hasTie = new Set(ranks).size !== ranks.length || (race.payouts ?? []).filter(row => getPayoutItemBetType(row) === "3連単").length > 1;
+  const resultOrder = getResultOrder(race);
+  if (!resultOrder || !isRaceResultConfirmed(race) ||
+    (!deadHeat && (hasTie || race.reviewSettlementEligible === false || race.result?.reviewSettlementEligible === false))) return null;
+  if (deadHeat && (slot?.saveState !== "validated" || !canonical.isValid || canonical.holdStatus
+    || classification.purchaseDecision === "hold"
+    || !/^evaluationEligibility:\s*PRE_ELIGIBLE\s*$/m.test(String(slot.predictionText).normalize("NFKC"))
+    || !/^analysisTimeClass:\s*PRE_START\s*$/m.test(String(slot.predictionText).normalize("NFKC"))
+    || new Set(tickets.map(t=>t.betType+":"+t.combination)).size !== tickets.length)) return null;
 
   const resultParts = normalizeText(resultOrder).split("-").filter(Boolean);
   const resultTop3 = resultParts.slice(0, 3).join("-");
   const resultTop2 = resultParts.slice(0, 2).join("-");
-  let numeric = evaluateSlackNumeric(slot, raceInfo.race);
-  if (numeric.status === "hit" && raceInfo.race.result?.payout3tan?.combination !== resultTop3)
+  const winning3 = deadHeat?.winningCombinations ?? [resultTop3];
+  const winning2 = deadHeat ? officialWinningPayouts(deadHeat,"2車単").map(row=>row.combination) : [resultTop2];
+  const amountFor = ticket => deadHeat
+    ? officialWinningPayouts(deadHeat,ticket.betType)?.find(row=>row.combination===ticket.combination)?.amount ?? null
+    : parsePayoutAmountYen(findRacePayoutForHit(race,ticket.betType,ticket.combination));
+  let numeric = evaluateSlackNumeric(slot, race, deadHeat);
+  if (!deadHeat && numeric.status === "hit" && race.result?.payout3tan?.combination !== resultTop3)
     numeric = {status:"excluded",reason:"RESULT_COMBINATION_CONFLICT"};
   const numericHit = numeric.status === "hit";
-  const numericRank = numericHit ? slot.predictionJson.numericComparison.top.findIndex(t => t.combination === resultTop3) + 1 : undefined;
+  const numericIndex = numericHit ? slot.predictionJson.numericComparison.top.findIndex(t => winning3.includes(t.combination)) : -1;
+  const numericRank = numericHit ? numericIndex + 1 : undefined;
   if (tickets.length === 0 && !numericHit) return null;
 
   const matchesResult = (ticket) => {
     const ticketCombination = normalizePredictionCombination(ticket.combination);
     const kind = getBetTypeKind(ticket.betType);
 
-    if (kind === "3tan") return ticketCombination === resultTop3;
-    if (kind === "2tan") return ticketCombination === resultTop2;
+    if (kind === "3tan") return winning3.includes(ticketCombination);
+    if (kind === "2tan") return winning2.includes(ticketCombination);
 
     return false;
   };
@@ -494,20 +539,19 @@ function resolveSettledResult(slot, raceInfo) {
 
   const hitKind = getBetTypeKind(hitTicket?.betType);
   const hitBetType = hitKind === "2tan" ? "2車単" : hitKind === "3tan" ? "3連単" : "";
-  const payoutItem = hitTicket ? findRacePayoutForHit(raceInfo.race, hitBetType, hitTicket.combination) : null;
-  const payout = hitTicket ? parsePayoutAmountYen(payoutItem) : 0;
+  const payout = hitTicket ? amountFor(hitTicket) : 0;
   if (hitTicket && (payout == null || payout <= 0)) return null;
   const investment = purchaseTickets.reduce((sum, ticket) => sum + ticket.unitStake, 0);
   let resolvedPayout = 0;
   for (const ticket of matchedPurchaseTickets) {
-    const amount = parsePayoutAmountYen(findRacePayoutForHit(raceInfo.race, ticket.betType, ticket.combination));
+    const amount = amountFor(ticket);
     if (amount == null || amount <= 0) return null;
     resolvedPayout += amount * ticket.unitStake / 100;
   }
   const referenceInvestment = shadowTickets.reduce((sum, ticket) => sum + ticket.unitStake, 0);
   let referencePayout = 0;
   for (const ticket of matchedShadowTickets) {
-    const amount = parsePayoutAmountYen(findRacePayoutForHit(raceInfo.race, ticket.betType, ticket.combination));
+    const amount = amountFor(ticket);
     if (amount == null || amount <= 0) return null;
     referencePayout += amount * ticket.unitStake / 100;
   }
@@ -531,9 +575,9 @@ function resolveSettledResult(slot, raceInfo) {
     raceNo: raceInfo.raceNo,
     date: raceInfo.date,
     raceId: raceInfo.raceId,
-    resultOrder: resultTop3,
+    resultOrder: deadHeat ? winning3.join(" / ") : resultTop3,
     betType: hitTicket ? hitBetType : numericHit ? "3連単" : "",
-    combination: hitTicket?.combination ?? (numericHit ? resultTop3 : ""),
+    combination: hitTicket?.combination ?? (numericHit ? slot.predictionJson.numericComparison.top[numericIndex].combination : ""),
     ticketSummary: summarizeTickets(tickets),
     ticketCount: tickets.length,
     purchaseCount: purchaseTickets.length,
@@ -542,7 +586,7 @@ function resolveSettledResult(slot, raceInfo) {
     hitRoles: [...new Set((matchedPurchaseTickets.length ? matchedPurchaseTickets : matchedShadowTickets).map((ticket) => ticket.role))],
     matchedTickets: [...matchedPurchaseTickets, ...matchedShadowTickets].map((ticket) => ({
       betType: ticket.betType, combination: ticket.combination, role: ticket.role, section: ticket.section,
-      payoutPer100: parsePayoutAmountYen(findRacePayoutForHit(raceInfo.race, ticket.betType, ticket.combination)),
+      payoutPer100: amountFor(ticket),
     })),
     referenceInvestment,
     referencePayout,
