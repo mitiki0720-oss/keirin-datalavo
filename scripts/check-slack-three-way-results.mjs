@@ -126,6 +126,9 @@ test("old prediction still hits with numeric not recorded",()=>{
    {...race,payouts:race.payouts.map((r,i)=>i?r:{...r,combination:"1-2-3"})},
    {...race,payouts:race.payouts.slice(0,2)},
    {...race,riders:race.riders.slice(1)},
+   {...race,riders:[...race.riders.slice(0,-1),race.riders[0]]},
+   {...race,riders:race.riders.map((r,i)=>i?r:{...r,registrationNo:"000000"})},
+   {...race,riders:race.riders.map((r,i)=>i?r:{...r,registrationNo:race.riders[1].registrationNo})},
    {...race,result:{...race.result,finishOrder:race.result.finishOrder.map((r,i)=>i?r:{...r,registrationNo:"999999"})}},
    {...race,result:{...race.result,sourceType:"OTHER"}},
    {...race,result:{...race.result,reviewSettlementEligible:true}},
@@ -144,3 +147,20 @@ test("old prediction still hits with numeric not recorded",()=>{
    {...slot,predictionText:slot.predictionText.replace("PRE_START","POST_START")}
   ])assert.equal(api.resolveSettledResult(bad,info),null);
  });
+
+test("STEP06-B: existing notification ledger states and venue aliases prevent tie resend",()=>{
+ const {slot,info}=tieFixture(false,false,true);
+ const result=api.prepareNotificationResult(api.resolveSettledResult(slot,info));
+ const keys=[result.raceNotificationKey,`${date}:${venue}:1:slack-hit-race:v1`];
+ for(const key of keys)for(const status of ["reserved","sent","uncertain"]){
+  const ledger={version:1,records:{[key]:{status,runId:"previous"}}};
+  const before=JSON.stringify(ledger);
+  const checked=reserveNotifications(ledger,[result],"tie-new");
+  assert.equal(checked.plan.results.length,0);
+  assert.equal(JSON.stringify(ledger),before);
+  assert.deepEqual(checked.ledger,ledger);
+ }
+ const historical=reserveNotifications({version:1,records:{}},[result],"tie-new",[result]);
+ assert.equal(historical.plan.results.length,0);
+ assert.equal(historical.ledger.records[result.raceNotificationKey].status,"sent");
+});
