@@ -5,7 +5,7 @@ import { readPredictionReferenceArchive, selectPredictionReferenceRecords, getPr
 import {evaluateNumericReview, aggregateNumericReview, type NumericReview} from "../lib/numericReviewMetrics";
 import {parseNumericComparison} from "../lib/numericPrediction";
 import {parseKeirinCanonicalPredictionBlock} from "../lib/keirinPredictionCanonicalFormat";
-import {simulateReviewTickets,aggregateReviewSimulation,type SimulationOfficial,type SimulationRow,type ReviewSimulationSummary} from "../lib/reviewSimulationMetrics";
+import {simulateReviewTickets,aggregateReviewSimulation,verifiedDeadHeat,type SimulationOfficial,type SimulationRow,type ReviewSimulationSummary} from "../lib/reviewSimulationMetrics";
 import { buildReviewOfficialResultsFeed } from "../lib/reviewOfficialResults";
 import { attachOfficialReviewResults, attachReviewConflictMaterial } from "../lib/officialResultPublication.mjs";
 import type { LocalPaperSaveEvidence } from "../lib/officialPredictionSaveTiming";
@@ -1832,6 +1832,8 @@ function getReviewResultStatusLabel(feedRace?: PredictionRaceItem) {
 
 function getReviewResultOrderLabel(feedRace?: PredictionRaceItem, resultOrder?: string) {
   if (isReviewAllRefundRace(feedRace)) return REVIEW_ALL_REFUND_ORDER_LABEL;
+  const deadHeat=simulationOfficial(feedRace).winningCombinations;
+  if(deadHeat)return "同着（公式成立組: "+deadHeat.join(" / ")+"）";
   if (feedRace?.result?.reviewSettlementEligible === false && !isOfficialResultOnHold(feedRace)) {
     const combinations = (feedRace.payouts ?? []).filter(item => normalizeBetTypeLabel(item.betType) === "3連単").map(item=>item.combination).filter(Boolean);
     if(combinations.length) return "精算保留（公式成立組: " + [...new Set(combinations)].join(" / ") + "）";
@@ -2067,7 +2069,11 @@ function simulationOfficial(feedRace:PredictionRaceItem|undefined):SimulationOff
  const result=feedRace?.result;
  if(isReviewAllRefundRace(feedRace)||feedRace?.raceOperationStatus==="cancelled")return {state:"excluded"};
  if(isOfficialResultOnHold(feedRace)||hasUnverifiedReviewRefund(feedRace)||!result||result.status!=="confirmed"||(result.officialResultSource??feedRace?.officialResultSource)!=="KEIRIN.JP"||String(result.sourceType??feedRace?.sourceType??"").toUpperCase()!=="OFFICIAL")return {state:"pending"};
- if(result.reviewSettlementEligible!==true)return {state:"excluded"};
+ if(result.reviewSettlementEligible!==true){
+  if(feedRace?.officialResultDisplayOnly)return {state:"excluded"};
+  const payoutRows=(type:"3連単"|"2車単")=>(feedRace?.payouts??[]).filter(row=>normalizeBetTypeLabel(row.betType)===type).map(row=>({combination:row.combination??"",amount:parsePayoutAmountYen(row)??NaN}));
+  return verifiedDeadHeat(result.finishOrder??[],{"3連単":payoutRows("3連単"),"2車単":payoutRows("2車単")})??{state:"excluded"};
+ }
  const combo=getResultOrder(undefined,feedRace);
  const payout=(row:typeof result.payout3tan)=>{
   const amount=parsePayoutAmountYen(row);
@@ -2126,7 +2132,21 @@ function getReferenceCardCounts(group:VenueReviewGroup, records:readonly Predict
     if(parsedReference.isValid&&!parsedReference.holdStatus&&!numericSimulationTickets(r.raw).length)diagnostics.numericUnavailable++;
     if(parsedReference.isValid&&!parsedReference.holdStatus)referenceShadow.push(simulateReviewTickets(parsedReference.shadowTickets,official));
     if(parsedReference.isValid&&!parsedReference.holdStatus)referenceNumeric.push(simulateReviewTickets(numericSimulationTickets(r.raw),official));
-    if(!result||result.status!=="confirmed"||result.reviewSettlementEligible!==true||isOfficialResultOnHold(feedRace)||hasUnverifiedReviewRefund(feedRace)||isReviewAllRefundRace(feedRace))continue;
+    if(!result||result.status!=="confirmed"||isOfficialResultOnHold(feedRace)||hasUnverifiedReviewRefund(feedRace)||isReviewAllRefundRace(feedRace))continue;
+    if(official.winningCombinations){
+      if(plan&&plan.investment>0){
+        const settled=simulateReviewTickets(plan.tickets,official);
+        if(settled?.status==="settled"&&settled.investment===plan.investment){paper.investment+=settled.investment;paper.payout+=settled.payout??0;paper.settledR++;paper.paidR++;if(settled.hit)paper.hitR++;}
+      }
+      const all=official.winningCombinations.map(combo=>compareArchivedPredictionCandidates(r.raw,combo));
+      const any=(key:"main"|"alternate")=>all.some(x=>x[key]===true)?true:all.every(x=>x[key]===false)?false:null;
+      const numeric=parseNumericComparison(r.raw);
+      const top=!numeric.errors.length&&numeric.comparison?.status==="AVAILABLE"?numeric.comparison.top:[];
+      const matches={main:any("main"),alternate:any("alternate"),complete:all.every(x=>x.complete),hasCandidates:all.some(x=>x.hasCandidates),numeric:top.length?top.some(t=>official.winningCombinations!.includes(t.combination)):null};
+      for(const key of ["main","alternate","numeric"] as const){if(matches[key]!==null){counts[key].total++;if(matches[key])counts[key].hit++;}}
+      raceComparisons.set(n,matches);continue;
+    }
+    if(result.reviewSettlementEligible!==true)continue;
     if((result.officialResultSource??feedRace?.officialResultSource)!=="KEIRIN.JP"||String(result.sourceType??feedRace?.sourceType??"").toUpperCase()!=="OFFICIAL")continue;
     const combo=result.payout3tan?.combination;
     if(!combo||! /^[1-9]-[1-9]-[1-9]$/.test(combo)||new Set(combo.split("-")).size!==3||getResultOrder(undefined,feedRace)!==combo)continue;
@@ -2171,7 +2191,8 @@ function resolveReviewRacePerformance(
   if (feedRace?.raceOperationStatus === "cancelled") return evaluateReviewRacePerformance({
     predictionJson: slot?.predictionJson, predictionText: slot?.predictionText, settled: false });
   const resultOrder = getResultOrder(resultRecord, feedRace);
-  const settled = feedRace?.result?.reviewSettlementEligible !== false && isResultReviewReady({
+  const officialSettlement=simulationOfficial(feedRace);
+  const settled = (feedRace?.result?.reviewSettlementEligible !== false || Boolean(officialSettlement.winningCombinations)) && isResultReviewReady({
     venue: "",
     date: "",
     raceNumber: feedRace?.raceNo ?? resultRecord?.raceNumber ?? 0,
@@ -2196,7 +2217,7 @@ function resolveReviewRacePerformance(
     payoutByBetType,
     manualActualInvestment: resultRecord?.investmentSource === "manual" ? resultRecord.investment : undefined,
     validatedPrediction: slot?.saveState === "validated",
-    officialSettlement: simulationOfficial(feedRace),
+    officialSettlement,
   });
 }
 
@@ -2322,7 +2343,8 @@ function buildVenueGroups(
         blocked:isOfficialResultOnHold(feedRace)||hasUnverifiedReviewRefund(feedRace),
         cancelled:isReviewAllRefundRace(feedRace)||feedRace?.raceOperationStatus==="cancelled",
         official:(feedRace?.result?.officialResultSource??feedRace?.officialResultSource)==="KEIRIN.JP"&&String(feedRace?.result?.sourceType??feedRace?.sourceType??"").toUpperCase()==="OFFICIAL",
-        confirmed:feedRace?.result?.status==="confirmed", settlementEligible:feedRace?.result?.reviewSettlementEligible===true,
+        confirmed:feedRace?.result?.status==="confirmed", settlementEligible:feedRace?.result?.reviewSettlementEligible===true||Boolean(simulationOfficial(feedRace).winningCombinations),
+        resultCombinations:simulationOfficial(feedRace).winningCombinations,
         finish:feedRace?.result?.finishOrder, resultCombination:feedRace?.result?.payout3tan?.combination,
       }),
     });
@@ -2481,7 +2503,8 @@ export function buildResultCopy(
     const finalOddsReference = resolveReviewFinalOddsReference(latestFeedRace, race.feedRace);
     const resultStatusLabel = getReviewResultStatusLabel(race.feedRace);
     const resultOrderLabel = getReviewResultOrderLabel(race.feedRace, resultOrder);
-    const hitStatusLabel = refund ? getReviewRefundLabel(resolvedMetrics) : race.feedRace?.result?.reviewSettlementEligible === false ? "公式結果あり・購入／影目照合保留" : !race.hasPrediction
+    const deadHeat=simulationOfficial(race.feedRace).winningCombinations;
+    const hitStatusLabel = refund ? getReviewRefundLabel(resolvedMetrics) : race.feedRace?.result?.reviewSettlementEligible === false && !deadHeat ? "公式結果あり・購入／影目照合保留" : !race.hasPrediction
       ? "予想未保存 / 的中・収支未判定"
       : isReviewAllRefundRace(race.feedRace)
       ? REVIEW_ALL_REFUND_HIT_LABEL
@@ -2498,9 +2521,9 @@ export function buildResultCopy(
             : hitStatus === "unknown"
               ? "購入/影目分類なし"
               : "結果待ち";
-    const matchedTicket = resolvedMetrics.matchedPurchaseTickets[0] ?? resolvedMetrics.matchedShadowTickets[0];
-    const hitBetTypeLabel = isReviewAllRefundRace(race.feedRace) ? "対象外（購入無効）" : matchedTicket?.betType ?? "--";
-    const hitCombinationLabel = isReviewAllRefundRace(race.feedRace) ? "対象外（着順照合なし）" : matchedTicket?.combination ?? "--";
+    const matchedTickets = resolvedMetrics.matchedPurchaseTickets.length?resolvedMetrics.matchedPurchaseTickets:resolvedMetrics.matchedShadowTickets;
+    const hitBetTypeLabel = isReviewAllRefundRace(race.feedRace) ? "対象外（購入無効）" : [...new Set(matchedTickets.map(t=>t.betType))].join(" / ")||"--";
+    const hitCombinationLabel = isReviewAllRefundRace(race.feedRace) ? "対象外（着順照合なし）" : matchedTickets.map(t=>t.combination).join(" / ")||"--";
     const finishRows = getReviewFinishOrderRows(race.feedRace);
     const topResultLabel = (rank: number) => {
       if (refund) return "該当なし（レース中止）";
@@ -2555,8 +2578,9 @@ export function buildResultCopy(
     if(race.numericPerformance?.status==="hit") {
       const top=reviewRefundObject(race.predictionJson?.numericComparison)?.top;
       const actual=race.feedRace?.result?.payout3tan?.combination;
-      const index=Array.isArray(top)&&actual?top.findIndex(row=>reviewRefundObject(row)?.combination===actual):-1;
-      lines.push("数値比較の一致順位（Web参考）: "+(index>=0?String(index+1):"未取得"));
+      const winning=deadHeat??(actual?[actual]:[]);
+      const indices=Array.isArray(top)?top.flatMap((row,index)=>winning.some(combo=>reviewRefundObject(row)?.combination===combo)?[index+1]:[]):[];
+      lines.push("数値比較の一致順位（Web参考）: "+(indices.length?indices.join(" / "):"未取得"));
     }
     if (resolvedMetrics.shadowOnlyHit) {
       lines.push(`影目参考払戻（実収支対象外）: ${formatYen(resolvedMetrics.shadowReferencePayout)}`);
@@ -2597,7 +2621,8 @@ export function buildResultCopy(
     lines.push(`source種別: ${sourceType || "unknown"}`);
     lines.push(`official source: ${officialResultSource || "未取得"}`);
     lines.push(`公式結果一覧URL: ${race.feedRace?.officialResultListUrl || "未取得"}`);
-    lines.push(`精算適格: ${race.feedRace?.result?.reviewSettlementEligible === true ? "true" : race.feedRace?.result?.reviewSettlementEligible === false ? "false" : "未確認"}`);
+    lines.push(`精算適格: ${deadHeat||race.feedRace?.result?.reviewSettlementEligible === true ? "true" : race.feedRace?.result?.reviewSettlementEligible === false ? "false" : "未確認"}`);
+    if(deadHeat)lines.push("精算方式: 同着・全公式成立組照合（単一組への変換なし）");
     lines.push("");
 
     lines.push("【最終オッズ参考】");
