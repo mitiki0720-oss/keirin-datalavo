@@ -1,4 +1,5 @@
 import { isKeirinPredictionHeld } from "./keirinPredictionCanonicalFormat.ts";
+import type { SimulationOfficial } from "./reviewSimulationMetrics.ts";
 
 export type ReviewTicketLike = {
   index?: unknown;
@@ -436,6 +437,48 @@ const ticketMatchesResult = (ticket: ReviewTicket, resultOrder: string) => {
   return ticket.combination === parts.slice(0, expectedParts).join("-");
 };
 
+// Current-format records require official settlement evidence. Legacy records
+// remain on their existing compatibility path; never rewrite stored tickets.
+function isCurrentReviewRecord(raw: string) {
+  return /^(?:projectRuleVersion:\s*v1\.[23]\s*$|analysisTimeClass:|evaluationEligibility:|analysisStatus:|analysisGrade:)/m.test(raw.normalize("NFKC"));
+}
+const reviewTicketKeys = (tickets: readonly ReviewTicket[]) => tickets.map(t => t.betType + ":" + t.combination).sort();
+function currentSettlementReason(input: {
+  predictionText?: string; validatedPrediction?: boolean; officialSettlement?: SimulationOfficial;
+  resultOrder?: string; payoutByBetType?: Partial<Record<ReviewTicket["betType"], number>>;
+  manualActualInvestment?: number;
+}, classification: ReviewTicketClassification): string | undefined {
+  const raw = (input.predictionText ?? "").normalize("NFKC");
+  if (!isCurrentReviewRecord(raw)) return undefined;
+  const values = (key: string) => raw.split(/\r?\n/).filter(line => line.trim().startsWith(key + ":")).map(line => line.slice(line.indexOf(":") + 1).trim());
+  if (!input.validatedPrediction || JSON.stringify(values("analysisTimeClass")) !== '["PRE_START"]' ||
+      JSON.stringify(values("evaluationEligibility")) !== '["PRE_ELIGIBLE"]') return "settlement-asof-unverified";
+  const purchase = reviewTicketKeys(classification.purchaseTickets), shadow = reviewTicketKeys(classification.shadowTickets);
+  const parsed = classifyReviewTickets(null, raw);
+  const rawPurchase = reviewTicketKeys(parsed.purchaseTickets), rawShadow = reviewTicketKeys(parsed.shadowTickets);
+  if (classification.status !== "classified" || parsed.status !== "classified" ||
+      classification.warnings.length || parsed.warnings.length ||
+      !["buy","value-buy","skip"].includes(classification.purchaseDecision) ||
+      classification.purchaseDecision !== parsed.purchaseDecision ||
+      new Set([...purchase, ...shadow]).size !== purchase.length + shadow.length ||
+      new Set([...rawPurchase, ...rawShadow]).size !== rawPurchase.length + rawShadow.length ||
+      JSON.stringify(purchase) !== JSON.stringify(rawPurchase) || JSON.stringify(shadow) !== JSON.stringify(rawShadow) ||
+      classification.unitStakeYen !== 100 || parsed.unitStakeYen !== 100) return "settlement-ticket-conflict";
+  if (input.manualActualInvestment !== undefined && input.manualActualInvestment !== purchase.length * 100)
+    return "settlement-manual-investment-conflict";
+  const official = input.officialSettlement;
+  const combo = official?.combo ?? "";
+  if (official?.state !== "confirmed" || !/^[1-9]-[1-9]-[1-9]$/.test(combo) ||
+      new Set(combo.split("-")).size !== 3 || input.resultOrder !== combo) return "settlement-official-result-unverified";
+  const betTypes = new Set<ReviewTicket["betType"]>(["3連単", ...[...classification.purchaseTickets, ...classification.shadowTickets].map(t => t.betType)]);
+  for (const betType of betTypes) {
+    const expected = betType === "3連単" ? combo : combo.split("-").slice(0, 2).join("-");
+    const payout = official.payouts?.[betType];
+    if (!payout || payout.combination !== expected || !Number.isSafeInteger(payout.amount) || payout.amount <= 0 ||
+        input.payoutByBetType?.[betType] !== payout.amount) return "settlement-official-payout-unverified";
+  }
+  return undefined;
+}
 export function evaluateReviewRacePerformance(input: {
   predictionJson?: ReviewPredictionJsonLike | null;
   predictionText?: string;
@@ -444,6 +487,7 @@ export function evaluateReviewRacePerformance(input: {
   payoutByBetType?: Partial<Record<ReviewTicket["betType"], number>>;
   manualActualInvestment?: number;
   validatedPrediction?: boolean;
+  officialSettlement?: SimulationOfficial;
 }): ReviewRacePerformance {
   const classification = classifyReviewTickets(input.predictionJson, input.predictionText);
   const base = {
@@ -458,6 +502,8 @@ export function evaluateReviewRacePerformance(input: {
       classification: { ...classification, warnings: [...classification.warnings, "manual-investment-skip-conflict"] } };
   }
   if (!input.settled || classification.purchaseDecision === "hold") return { ...base, status: "pending" };
+  const settlementReason = currentSettlementReason(input, classification);
+  if (settlementReason) return { ...base, status: "pending", classification: { ...classification, warnings: [...classification.warnings, settlementReason] } };
   if (classification.status === "unknown") return { ...base, status: "unknown" };
 
   const unitStakeYen = classification.unitStakeYen ?? 100;

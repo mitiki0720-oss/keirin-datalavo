@@ -98,3 +98,33 @@ test("purchase supplemental counts and scope reasons are displayed independently
  assert.match(source,/参考本線一致率・購入なし/);
  assert.match(source,/reference.paper.hitR\/reference.paper.paidR\*100/);
 });
+
+test("STEP01 current-format settlement fails closed without changing originals or legacy compatibility",()=>{
+ const raw=["projectRuleVersion: v1.3","analysisTimeClass: PRE_START","evaluationEligibility: PRE_ELIGIBLE","purchaseDecision: BUY","purchasePoints: 1","investmentYen: 100","【買い目】","01 | 3連単 | 1-2-3 | TEST","【影目】","01 | 3連単 | 2-1-3 | TEST","【設計メモ】"].join("\n");
+ const officialSettlement={state:"confirmed",combo:"1-2-3",payouts:{"3連単":{combination:"1-2-3",amount:4320}}};
+ const base={predictionText:raw,validatedPrediction:true,settled:true,resultOrder:"1-2-3",payoutByBetType:{"3連単":4320},officialSettlement};
+ const before=JSON.stringify(base), run=(change={})=>api.evaluateReviewRacePerformance({...base,...change});
+ const hit=run();assert.equal(hit.status,"purchase-hit");assert.equal(hit.actualInvestment,100);assert.equal(hit.actualPayout,4320);
+ const missOfficial={state:"confirmed",combo:"3-2-1",payouts:{"3連単":{combination:"3-2-1",amount:900}}};
+ const miss=run({resultOrder:"3-2-1",officialSettlement:missOfficial,payoutByBetType:{"3連単":900}});
+ assert.equal(miss.status,"miss");assert.equal(miss.actualProfit,-100);
+ for(const [label,change] of [
+  ["unvalidated",{validatedPrediction:false}],["reference",{predictionText:raw.replace("PRE_ELIGIBLE","REFERENCE_ONLY")}],
+  ["post-start",{predictionText:raw.replace("PRE_START","POST_START_REFERENCE")}],
+  ["duplicate metadata",{predictionText:raw+"\nevaluationEligibility: PRE_ELIGIBLE"}],
+  ["no official",{officialSettlement:undefined}],["pending",{officialSettlement:{state:"pending"}}],
+  ["excluded",{officialSettlement:{state:"excluded"}}],["wrong result",{resultOrder:"3-2-1"}],
+  ["wrong payout",{officialSettlement:{...officialSettlement,payouts:{"3連単":{combination:"3-2-1",amount:4320}}}}],
+  ["missing payout even on a miss",{resultOrder:"3-2-1",officialSettlement:{...missOfficial,payouts:{}},payoutByBetType:{}}],
+  ["zero payout",{officialSettlement:{...officialSettlement,payouts:{"3連単":{combination:"1-2-3",amount:0}}},payoutByBetType:{"3連単":0}}],
+  ["manual amount mismatch",{manualActualInvestment:200}],["manual zero",{manualActualInvestment:0}],
+  ["duplicate purchase",{predictionText:raw.replace("purchasePoints: 1","purchasePoints: 2").replace("investmentYen: 100","investmentYen: 200").replace("【影目】","02 | 3連単 | 1-2-3 | TEST\n【影目】")}],
+  ["overlap",{predictionText:raw.replace("2-1-3","1-2-3")}],
+  ["raw structured disagreement",{predictionJson:{tickets:[{index:"01",betType:"3連単",combination:"3-2-1"},{index:"02",betType:"3連単",combination:"2-1-3"}],betPlan:{status:"structured",purchaseDecision:"BUY",purchaseTicketIndices:["01"],shadowTicketIndices:["02"],unitStakeYen:100}}}]
+ ]){const r=run(change);assert.equal(r.status,"pending",label);assert.equal(r.actualInvestment,undefined,label);assert.equal(r.actualPayout,undefined,label);assert.equal(r.purchaseHit,false,label);}
+ const manual=run({manualActualInvestment:100});assert.equal(manual.actualPayout,4320);
+ const legacy=run({predictionText:raw.split("\n").slice(3).join("\n"),validatedPrediction:false,officialSettlement:undefined});
+ assert.equal(legacy.status,"purchase-hit");assert.equal(JSON.stringify(base),before);
+ const mixed=api.aggregateReviewPerformance([hit,miss,run({manualActualInvestment:200})].map(performance=>({hasPrediction:true,performance})));
+ assert.equal(mixed.purchasedSettledRaceCount,2);assert.equal(mixed.actualInvestment,200);assert.equal(mixed.actualPayout,4320);assert.equal(mixed.pendingCount,1);
+});
