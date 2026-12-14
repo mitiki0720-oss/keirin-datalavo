@@ -27,9 +27,19 @@ try{
  assert.equal(await copy.isDisabled(),true);
  // Change source after preview, without a storage event in this tab.
  await page.evaluate(k=>localStorage.setItem(k,"[]"),ref);
- await area.getByRole("checkbox").check();page.once("dialog",d=>d.accept());await copy.click();
- await area.getByRole("status").filter({hasText:"PREVIEW_CHANGED"}).waitFor();
- assert.equal(await exists(),false);
+ await area.getByRole("checkbox").check();
+ // F07 rejects stale exact bytes before opening the confirmation or repository.
+ let dialogs=0;
+ const unexpectedDialog=async d=>{dialogs++;await d.dismiss();};
+ page.on("dialog",unexpectedDialog);
+ await copy.click();
+ await area.getByRole("status").filter({hasText:"保存状態が変化した可能性があります。再確認してください。"}).waitFor();
+ page.off("dialog",unexpectedDialog);
+ assert.equal(dialogs,0,"stale preview must stop before confirmation");
+ assert.equal(await exists(),false,"stale preview must not create candidate");
+ assert.equal(await copy.count(),0,"stale confirmation removed");
+ assert.deepEqual(await source(),[before[0],before[1],"[]",before[3]],"no source mutation by stale guard");
+ assert.equal(await page.evaluate(()=>localStorage.getItem("kurari-data-labo-prediction-backend-v1")),null);
  await page.evaluate(({ref,value})=>localStorage.setItem(ref,value),{ref,value:values[ref]});
  await area.getByRole("button",{name:"移行前の件数・容量を確認"}).click();
  await area.getByText("正式 1件 ／ 成績 1件 ／ 参考履歴 2件",{exact:true}).waitFor();

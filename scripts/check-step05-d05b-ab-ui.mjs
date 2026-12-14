@@ -72,9 +72,18 @@ try{
      await page.getByText("IndexedDB移行準備（初回のみ・切替なし）",{exact:true}).click();
      await page.getByRole("button",{name:"移行前の件数・容量を確認"}).click();
      await page.getByText("正式 0件 ／ 成績 0件 ／ 参考履歴 0件",{exact:true}).waitFor();
-     await page.getByLabel(/他の競輪タブを閉じ/).check();page.once("dialog",d=>d.accept());
+     await page.getByLabel(/他の競輪タブを閉じ/).check();
+     await page.evaluate(()=>{window.dispatchEvent(new Event("focus"));window.dispatchEvent(new StorageEvent("storage",{key:"unrelated-test-key"}));});
+     assert(await page.getByLabel(/他の競輪タブを閉じ/).isChecked());
+     await page.evaluate(()=>{
+       const digest=crypto.subtle.digest.bind(crypto.subtle);
+       crypto.subtle.digest=async(...args)=>{window.dispatchEvent(new Event("focus"));return digest(...args);};
+     });
+     page.once("dialog",d=>d.accept());
      await page.getByRole("button",{name:"確認済み原本をコピー（切替・削除なし）"}).click();
      await page.getByRole("status").filter({hasText:"COPY_VERIFIED"}).waitFor({timeout:30000});
+     await page.evaluate(()=>{window.dispatchEvent(new Event("focus"));window.dispatchEvent(new Event("kurari:prediction-retention-updated"));});
+     assert(await page.getByRole("button",{name:"初回のみ：保存先切替"}).isVisible());
      assert.equal(await page.evaluate(()=>localStorage.getItem("kurari-data-labo-prediction-backend-v1")),null);
      const navigated=page.waitForEvent("framenavigated",{predicate:f=>f===page.mainFrame(),timeout:60000});page.once("dialog",d=>d.accept());
      await page.getByRole("button",{name:"初回のみ：保存先切替"}).click();await navigated;await page.waitForLoadState("domcontentloaded");
