@@ -19,7 +19,7 @@ export async function initializePredictionBackend(){
   if(marker!==null){
     if(!predictionActivationEnabled)throw Error("ACTIVATION_FENCE_PRESENT_RELEASE_DISABLED");
     activeHash=marker;predictionIdbQa=true;
-    const api=await import("./predictionIndexedDbRepository");activeDatabase=api.PRODUCTION_CANDIDATE_DB;
+    // The durable activation receipt identifies the original or separate candidate.
   }else if(predictionActivationEnabled){
     const api=await import("./predictionIndexedDbRepository");if(await api.candidateHasActivation())throw Error("ACTIVATION_FENCE_MISSING");
   }
@@ -51,7 +51,7 @@ export async function refreshPredictionQa(){
     if(activeHash!==null){
       const api=await import("./predictionIndexedDbRepository");const read=await api.readActiveProductionRepository(window.localStorage,activeHash);
       if(current!==generation)return;
-      activeRaw=read.raw;next={revision:read.snapshot.revision,source:createPredictionSnapshotSource(read.snapshot)};
+      activeDatabase=read.databaseName;activeRaw=read.raw;next={revision:read.snapshot.revision,source:createPredictionSnapshotSource(read.snapshot)};
     }else{const {readTestRepositoryProjection}=await import("./predictionRepositoryReadBridge");next=await readTestRepositoryProjection();}
     if(current!==generation)return;
     cache=next;

@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {predictionReleaseRehearsal,predictionActivationEnabled,predictionBackendIsActive} from "../lib/predictionUiQaSource";
-import type {previewProductionCandidate} from "../lib/predictionIndexedDbRepository";
+import type {previewProductionCandidate,inspectProductionCandidateConflict} from "../lib/predictionIndexedDbRepository";
 import {getJstOperationalDate,PREDICTION_SLOT_STORAGE_KEY,PREDICTION_RESULT_STORAGE_KEY,PREDICTION_RETENTION_ENABLED,PREDICTION_RETENTION_JOURNAL} from "../lib/predictionRetention";
 import {PREDICTION_REFERENCE_ARCHIVE_KEY} from "../lib/predictionReferenceArchive";
 // Compare exact values, not lengths/counts. Focus/pageshow and unrelated
@@ -13,16 +13,18 @@ function guardMatches(before:(string|null)[]|null){
   try{return captureGuard().every((v,i)=>v===before[i]);}catch{return false;}
 }
 type Preview=Awaited<ReturnType<typeof previewProductionCandidate>>;
+type Conflict=Awaited<ReturnType<typeof inspectProductionCandidateConflict>>;
 // D05a candidate copy only. This panel does not enable IDB for daily work.
 // Deliberate manual entry; no automatic migration on page load.
 export function PredictionMigrationPreparationPanel(){
   const [preview,setPreview]=useState<Preview|null>(null),[confirmed,setConfirmed]=useState(false),
     [working,setWorking]=useState(false),[status,setStatus]=useState(""),[copiedHash,setCopiedHash]=useState<string|null>(null);
+  const [conflict,setConflict]=useState<Conflict|null>(null);
   const version=useRef(0),busy=useRef(false),guard=useRef<(string|null)[]|null>(null);
   function invalidate(){
     if(!guard.current||guardMatches(guard.current))return;
     guard.current=null;
-    version.current++;setPreview(null);setConfirmed(false);setCopiedHash(null);
+    version.current++;setPreview(null);setConfirmed(false);setCopiedHash(null);setConflict(null);
     setStatus("保存状態が変化した可能性があります。再確認してください。");
   }
   useEffect(()=>{
@@ -34,7 +36,7 @@ export function PredictionMigrationPreparationPanel(){
   },[]);
   async function inspect(){
     if(busy.current)return;busy.current=true;setWorking(true);setPreview(null);setConfirmed(false);
-    const token=++version.current;setStatus("");setCopiedHash(null);guard.current=null;
+    const token=++version.current;setStatus("");setCopiedHash(null);setConflict(null);guard.current=null;
     try{
       guard.current=captureGuard();
       if(!navigator.locks?.request||!crypto.subtle||!indexedDB)throw Error("BROWSER_UNSUPPORTED");
@@ -57,8 +59,30 @@ export function PredictionMigrationPreparationPanel(){
       if(token!==version.current||!guardMatches(guard.current)){invalidate();setStatus("コピー結果の現時点での一致を再確認してください。保存先は未切替です。");return;}
       setCopiedHash(out.sha256);
       setStatus("COPY_VERIFIED（取得時点）: "+out.counts.join(" / ")+"件。保存先は未切替・削除可能0件。");
-    }catch(e){setStatus("コピー完了を確認できません: "+(e instanceof Error?e.message:"UNKNOWN")+"。原本は保持・保存先は未切替です。");}
+    }catch(e){
+      setStatus("コピー完了を確認できません: "+(e instanceof Error?e.message:"UNKNOWN")+"。原本は保持・保存先は未切替です。");
+      if(e instanceof Error&&e.message==="MIGRATION_CONFLICT"&&token===version.current&&guardMatches(guard.current)){
+        try{const api=await import("../lib/predictionIndexedDbRepository");const report=await api.inspectProductionCandidateConflict(window.localStorage,preview.sha256);
+          if(token===version.current&&guardMatches(guard.current))setConflict(report);
+        }catch(error){setStatus("旧候補の検査を停止: "+(error instanceof Error?error.message:"UNKNOWN")+"。原本は保持・保存先は未切替です。");}
+      }
+    }
     finally{busy.current=false;setWorking(false);setPreview(null);}
+  }
+  async function copySeparate(){
+    if(!conflict?.canCopy||busy.current||!predictionActivationEnabled)return;
+    if(!guardMatches(guard.current)){invalidate();return;}
+    if(!window.confirm("以前の候補はそのまま残し、現在の原本を別の候補領域にコピーします。切替・削除は行いません。実行しますか？"))return;
+    if(!guardMatches(guard.current)){invalidate();return;}
+    busy.current=true;setWorking(true);const token=version.current;
+    try{
+      const api=await import("../lib/predictionIndexedDbRepository");
+      const out=await api.copySeparateProductionCandidate(window.localStorage,conflict.currentHash,conflict.previousHash,true);
+      if(token!==version.current||!guardMatches(guard.current)){invalidate();setStatus("コピー結果の現時点での一致を再確認してください。保存先は未切替です。");return;}
+      setCopiedHash(out.sha256);setConflict(null);
+      setStatus("COPY_VERIFIED（別候補・旧候補保持）: "+out.counts.join(" / ")+"件。保存先は未切替・削除可能0件。");
+    }catch(e){setStatus("別候補のコピーを停止: "+(e instanceof Error?e.message:"UNKNOWN")+"。原本は保持・保存先は未切替です。");}
+    finally{busy.current=false;setWorking(false);}
   }
   async function activate(){
     if(!predictionActivationEnabled||!copiedHash||busy.current)return;
@@ -83,6 +107,14 @@ export function PredictionMigrationPreparationPanel(){
       <small>これは取得時点の件数であり、保存適格性や完全な端末保全を保証しません。削除可能0件。</small>
       <label style={{display:"block"}}><input type="checkbox" checked={confirmed} disabled={working} onChange={e=>setConfirmed(e.target.checked)}/> 他の競輪タブを閉じ、未保存原文を確認し、日常作業を停止したことを確認しました（自動検知ではありません）</label>
       <button type="button" disabled={working||!confirmed} onClick={()=>void copy()}>確認済み原本をコピー（切替・削除なし）</button>
+    </section>}
+    {conflict&&<section aria-label="移行候補の不一致検査">
+      <strong>旧候補は完全一致検証済み・保持</strong>
+      <div>旧候補 正式 / 成績 / 参考: {conflict.previousCounts.join(" / ")}件</div>
+      <div>現在 正式 / 成績 / 参考: {conflict.currentCounts.join(" / ")}件</div>
+      <div>差分領域: {["正式","成績","参考"].filter((_,i)=>conflict.changed[i]).join("・")||"なし"}</div>
+      <div>保護対象の不一致 {conflict.protectedChanges}件（全候補照合）／ 削除可能0件</div>
+      {conflict.canCopy&&predictionActivationEnabled?<button type="button" disabled={working} onClick={()=>void copySeparate()}>旧候補を保持して別候補にコピー（切替・削除なし）</button>:<div role="alert">保護対象の再確認が必要です。別候補のコピーは行いません。</div>}
     </section>}
     {predictionActivationEnabled&&copiedHash&&<button type="button" disabled={working} onClick={()=>void activate()}>{predictionReleaseRehearsal?"試験専用：保存先切替":"初回のみ：保存先切替"}</button>}
     {status&&<div role="status">{status}</div>}

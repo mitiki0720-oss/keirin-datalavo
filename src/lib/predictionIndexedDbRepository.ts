@@ -81,9 +81,15 @@ function adapter(s:Snapshot){
     next:():Snapshot=>({revision:s.revision,slots:JSON.parse(m.get(PREDICTION_SLOT_STORAGE_KEY)??"{}"),
       results:JSON.parse(m.get(PREDICTION_RESULT_STORAGE_KEY)??"{}"),references:JSON.parse(m.get(PREDICTION_REFERENCE_ARCHIVE_KEY)??"[]")})};
 }
-async function locked<T>(action:(db:IDBDatabase)=>Promise<T>,databaseName=REPOSITORY_TEST_DB,existingOnly=false){
+async function repositoryLock<T>(action:()=>Promise<T>){
   if(typeof navigator.locks?.request!=="function")throw Error("WEB_LOCK_REQUIRED");
-  return navigator.locks.request(LOCK,{mode:"exclusive"},async()=>{const db=await open(databaseName,existingOnly);try{return await action(db);}finally{db.close();}});
+  return navigator.locks.request(LOCK,{mode:"exclusive"},action);
+}
+async function usingDb<T>(databaseName:string,existingOnly:boolean,action:(db:IDBDatabase)=>Promise<T>){
+  const db=await open(databaseName,existingOnly);try{return await action(db);}finally{db.close();}
+}
+async function locked<T>(action:(db:IDBDatabase)=>Promise<T>,databaseName=REPOSITORY_TEST_DB,existingOnly=false){
+  return repositoryLock(()=>usingDb(databaseName,existingOnly,action));
 }
 export async function readRepositorySnapshot(){return locked(read);}
 async function commit(db:IDBDatabase,before:Snapshot,next:Snapshot,authorize:()=>boolean,migration?:MigrationSnapshot){
@@ -122,7 +128,7 @@ async function mutate(expectedRevision:number,plan:(s:Snapshot)=>{decision:Decis
     // A transaction can finish after a deadline; this prototype never claims formal
     // eligibility in that case. D03 must implement the visibility/settlement gate.
     return authorize()?{status:"saved",revision:actual.revision}:{status:"committed-needs-review",revision:actual.revision,reason:"POST_COMMIT_GUARD_CHANGED"};
-  },databaseName,databaseName===PRODUCTION_CANDIDATE_DB);
+  },databaseName,isProductionDatabase(databaseName));
 }
 // Synthetic seed only: no localStorage access and no merge into a populated store.
 export async function seedTestRepository(seed:Omit<Snapshot,"revision">){
@@ -254,7 +260,7 @@ export async function saveRepositoryPreparedFormal(input:{
     }
     if(!equal(await read(db),published))throw Error("IDB_PUBLICATION_EVIDENCE_READBACK_MISMATCH");
     return {status:"saved",revision:published.revision};
-  },databaseName,databaseName===PRODUCTION_CANDIDATE_DB);
+  },databaseName,isProductionDatabase(databaseName));
 }
 // Automatic result/alias updates reuse the existing guarded delta writer on
 // a fresh in-memory adapter. No deletions permitted by this QA bulk path.
@@ -309,10 +315,9 @@ async function migrationMeta(db:IDBDatabase){
     await completion;return value;
   }catch(error){await completion.catch(()=>{});throw error;}
 }
-async function copyLegacyRepository(source:LegacyReader,databaseName:string,expectedHash?:string){
-  return locked(async db=>{
+async function copyLegacyInDb(db:IDBDatabase,source:LegacyReader,expectedHash?:string,extraGuard:()=>boolean=()=>true){
     const raw=legacySnapshot(source),parsed=parseLegacy(raw);
-    const current=()=>legacyAllowed(source)&&legacyKeys.every((k,i)=>source.getItem(k)===raw[i]);
+    const current=()=>extraGuard()&&legacyAllowed(source)&&legacyKeys.every((k,i)=>source.getItem(k)===raw[i]);
     const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(raw)));
     const sha256=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
     if(expectedHash!==undefined&&sha256!==expectedHash)throw Error("PREVIEW_CHANGED");
@@ -331,7 +336,9 @@ async function copyLegacyRepository(source:LegacyReader,databaseName:string,expe
     if(!current())throw Error("SOURCE_CHANGED");
     return {status:"COPY_VERIFIED" as const,revision:1,sha256,counts:meta.counts,
       reused:previous!==undefined,sourceValueBytes:raw.reduce((n,s)=>n+2*(s?.length??0),0),deletableCount:0 as const};
-  },databaseName);
+}
+async function copyLegacyRepository(source:LegacyReader,databaseName:string,expectedHash?:string){
+  return locked(db=>copyLegacyInDb(db,source,expectedHash),databaseName);
 }
 export async function copyLegacyIntoQaRepository(source:LegacyReader){
   return copyLegacyRepository(source,REPOSITORY_TEST_DB);
@@ -339,6 +346,73 @@ export async function copyLegacyIntoQaRepository(source:LegacyReader){
 // Production candidate is intentionally separate from test databases. No live
 // loader or writer selects it in D05a. Copy is one-shot, not an activation.
 export const PRODUCTION_CANDIDATE_DB="kurari-keirin-prediction-v1";
+const recoveryPrefix=PRODUCTION_CANDIDATE_DB+"-candidate-";
+const recoveryName=(hash:string)=>recoveryPrefix+hash;
+function isProductionDatabase(name:string){return name===PRODUCTION_CANDIDATE_DB||(name.startsWith(recoveryPrefix)&&/^[a-f0-9]{64}$/.test(name.slice(recoveryPrefix.length)));}
+async function productionNames(){
+  if(typeof indexedDB.databases!=="function")throw Error("IDB_ENUMERATION_REQUIRED");
+  return (await indexedDB.databases()).flatMap(v=>v.name&&isProductionDatabase(v.name)?[v.name]:[]).sort();
+}
+async function productionInventory(){
+  const out:{name:string;activation:Activation|undefined;copy:MigrationSnapshot|undefined}[]=[];
+  for(const name of await productionNames())out.push(await usingDb(name,true,async db=>({name,activation:await activationMeta(db),copy:await migrationMeta(db)})));
+  return out;
+}
+async function assertUnactivated(source:LegacyReader){
+  if(source.getItem(PRODUCTION_BACKEND_FENCE)!==null)throw Error("ACTIVATION_ALREADY_STARTED");
+  const inventory=await productionInventory();
+  if(inventory.some(v=>v.activation!==undefined))throw Error("ACTIVATION_ALREADY_STARTED");
+  return inventory;
+}
+async function digestRaw(raw:(string|null)[]){
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(raw)))),v=>v.toString(16).padStart(2,"0")).join("");
+}
+async function verifyInactiveCandidate(name:string,meta:MigrationSnapshot){
+  if(meta.version!==1||meta.state!=="SNAPSHOT_COPIED"||!Array.isArray(meta.raw)||meta.raw.length!==3||meta.raw.some(v=>v!==null&&typeof v!=="string")||await digestRaw(meta.raw)!==meta.sha256)throw Error("OLD_CANDIDATE_UNVERIFIED");
+  const parsed=parseLegacy(meta.raw);
+  if(!equal(meta.counts,[Object.keys(parsed.slots).length,Object.keys(parsed.results).length,parsed.references.length]))throw Error("OLD_CANDIDATE_UNVERIFIED");
+  await usingDb(name,true,async db=>{if(await activationMeta(db)!==undefined||!equal(await migrationMeta(db),meta)||!equal(await read(db),{revision:1,...parsed}))throw Error("OLD_CANDIDATE_UNVERIFIED");});
+  return parsed;
+}
+async function inspectConflictLocked(source:LegacyReader,expectedHash:string){
+  const raw=legacySnapshot(source),parsed=parseLegacy(raw),day=getJstOperationalDate();
+  if(await digestRaw(raw)!==expectedHash)throw Error("PREVIEW_CHANGED");
+  const inventory=await assertUnactivated(source);
+  const base=inventory.find(v=>v.name===PRODUCTION_CANDIDATE_DB);
+  if(!base?.copy||base.copy.sha256===expectedHash)throw Error("NO_VERIFIED_CONFLICT");
+  const previous=await verifyInactiveCandidate(base.name,base.copy);
+  const changed=raw.map((v,i)=>v!==base.copy!.raw[i]);
+  // Only admit additive or unchanged formal records and reference history,
+  // plus result updates with unchanged race identity. Never discard originals.
+  let protectedChanges=0;
+  const checkPreservation=(old:Omit<Snapshot,"revision">)=>{
+    for(const [key,value] of Object.entries(old.slots))if(!Object.hasOwn(parsed.slots,key)||!equal(value,parsed.slots[key]))protectedChanges++;
+    for(const [key,value] of Object.entries(old.results))if(!Object.hasOwn(parsed.results,key)||(!equal(value,parsed.results[key])&&!identity(value,parsed.results[key])))protectedChanges++;
+    for(let i=0;i<old.references.length;i++)if(!equal(old.references[i],parsed.references[i]))protectedChanges++;
+  };
+  checkPreservation(previous);
+  for(const item of inventory.filter(v=>v.name!==base.name&&v.copy!==undefined)){
+    checkPreservation(await verifyInactiveCandidate(item.name,item.copy!));
+  }
+  const current=()=>source.getItem(PRODUCTION_BACKEND_FENCE)===null&&getJstOperationalDate()===day&&legacyAllowed(source)&&legacyKeys.every((k,i)=>source.getItem(k)===raw[i]);
+  if(!current())throw Error("SOURCE_CHANGED");
+  return {previousHash:base.copy.sha256,currentHash:expectedHash,previousCounts:base.copy.counts,
+    currentCounts:[Object.keys(parsed.slots).length,Object.keys(parsed.results).length,parsed.references.length],
+    changed,protectedChanges,canCopy:protectedChanges===0,deletableCount:0 as const,current};
+}
+export async function inspectProductionCandidateConflict(source:LegacyReader,expectedHash:string){
+  return repositoryLock(async()=>{const {current:_,...report}=await inspectConflictLocked(source,expectedHash);return report;});
+}
+export async function copySeparateProductionCandidate(source:LegacyReader,expectedHash:string,previousHash:string,confirmed:boolean){
+  if(!confirmed||!validHash(expectedHash)||!validHash(previousHash))throw Error("EXPLICIT_CONFLICT_CONFIRMATION_REQUIRED");
+  return repositoryLock(async()=>{
+    const report=await inspectConflictLocked(source,expectedHash);
+    if(report.previousHash!==previousHash||!report.canCopy||!report.current())throw Error("PROTECTED_ORIGINAL_CONFLICT");
+    // The old database is never modified. A new hash-addressed candidate is
+    // created, or reused only if the existing candidate is completely equal.
+    return usingDb(recoveryName(expectedHash),false,db=>copyLegacyInDb(db,source,expectedHash,report.current));
+  });
+}
 export async function previewProductionCandidate(source:LegacyReader){
   const raw=legacySnapshot(source),parsed=parseLegacy(raw);
   const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(raw)));
@@ -354,7 +428,10 @@ export async function copyLegacyIntoProductionCandidate(source:LegacyReader,expe
   // the preview hash again and verifies the unchanged source after readback.
   const preview=await previewProductionCandidate(source);
   if(preview.sha256!==expectedHash)throw Error("PREVIEW_CHANGED");
-  return copyLegacyRepository(source,PRODUCTION_CANDIDATE_DB,expectedHash);
+  return repositoryLock(async()=>{
+    await assertUnactivated(source);
+    return usingDb(PRODUCTION_CANDIDATE_DB,false,db=>copyLegacyInDb(db,source,expectedHash,()=>source.getItem(PRODUCTION_BACKEND_FENCE)===null));
+  });
 }
 
 
@@ -375,14 +452,16 @@ export function activeLegacyMatches(source:LegacyReader,hash:string,raw:(string|
     &&raw.length===legacyKeys.length&&legacyKeys.every((k,i)=>source.getItem(k)===raw[i]);
 }
 export async function candidateHasActivation(){
-  if(typeof indexedDB.databases!=="function")throw Error("IDB_ENUMERATION_REQUIRED");
-  if(!(await indexedDB.databases()).some(v=>v.name===PRODUCTION_CANDIDATE_DB))return false;
-  return locked(async db=>(await activationMeta(db))!==undefined,PRODUCTION_CANDIDATE_DB,true);
+  return repositoryLock(async()=>(await productionInventory()).some(v=>v.activation!==undefined));
 }
 export async function activateProductionCandidateForRehearsal(source:FenceStore,hash:string,confirmed:boolean,resumeInterrupted=false){
   if(!confirmed||!validHash(hash)||typeof indexedDB.databases!=="function")throw Error("ACTIVATION_CONFIRMATION_REQUIRED");
-  if(!(await indexedDB.databases()).some(v=>v.name===PRODUCTION_CANDIDATE_DB))throw Error("CANDIDATE_MISSING");
-  return locked(async db=>{
+  return repositoryLock(async()=>{
+    const inventory=await productionInventory();
+    if(inventory.some(v=>v.activation!==undefined))throw Error("ACTIVATION_ALREADY_STARTED_OR_NOT_RESUMABLE");
+    const candidates=inventory.filter(v=>v.copy?.sha256===hash);
+    if(candidates.length!==1)throw Error("CANDIDATE_MISSING_OR_AMBIGUOUS");
+    return usingDb(candidates[0].name,true,async db=>{
     const expectedFence=resumeInterrupted?hash:null;
     if(source.getItem(PRODUCTION_BACKEND_FENCE)!==expectedFence||await activationMeta(db)!==undefined)throw Error("ACTIVATION_ALREADY_STARTED_OR_NOT_RESUMABLE");
     const copied=await migrationMeta(db),snapshot=await read(db),raw=legacySnapshot(source);
@@ -408,16 +487,22 @@ export async function activateProductionCandidateForRehearsal(source:FenceStore,
     await completion;
     if(!equal(await activationMeta(db),receipt)||!activeLegacyMatches(source,hash,raw)||!equal(await read(db),snapshot))throw Error("ACTIVATION_READBACK_MISMATCH");
     return {status:"ACTIVE" as const,revision:snapshot.revision,sha256:hash,deletableCount:0 as const};
-  },PRODUCTION_CANDIDATE_DB,true);
+    });
+  });
 }
 export async function readActiveProductionRepository(source:LegacyReader,hash:string){
   if(!validHash(hash)||source.getItem(PRODUCTION_BACKEND_FENCE)!==hash)throw Error("ACTIVATION_FENCE_MISSING_OR_INVALID");
-  return locked(async db=>{
+  return repositoryLock(async()=>{
+    const active=(await productionInventory()).filter(v=>v.activation!==undefined);
+    if(active.length!==1||active[0].activation?.sha256!==hash)throw Error("ACTIVE_REPOSITORY_DIVERGENCE");
+    const databaseName=active[0].name;
+    return usingDb(databaseName,true,async db=>{
     const receipt=await activationMeta(db),copied=await migrationMeta(db);
     if(!receipt||receipt.version!==1||receipt.state!=="ACTIVE"||receipt.sha256!==hash||
       !copied||copied.version!==1||copied.sha256!==hash||!activeLegacyMatches(source,hash,copied.raw))throw Error("ACTIVE_REPOSITORY_DIVERGENCE");
     const snapshot=await read(db);
     if(snapshot.revision<1||!activeLegacyMatches(source,hash,copied.raw))throw Error("ACTIVE_REPOSITORY_DIVERGENCE");
-    return {snapshot,raw:copied.raw};
-  },PRODUCTION_CANDIDATE_DB,true);
+    return {snapshot,raw:copied.raw,databaseName};
+    });
+  });
 }
