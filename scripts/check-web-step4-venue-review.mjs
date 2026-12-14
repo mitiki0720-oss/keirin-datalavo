@@ -247,3 +247,28 @@ test("STEP06-C: restored actual December 14 historical official snapshot, seven 
  assert.equal(JSON.stringify(snapshot),before);
  console.log("STEP06_C_HISTORICAL_72R_PASS",JSON.stringify({date,venues:seen,originalBlob:hash}));
 });
+
+
+test("STEP06-C correction: daily Review excludes prior dates across 02:00 JST without deleting originals",async()=>{
+ globalThis.__reviewDayTestGlob=()=>({});
+ const actual=await build({stdin:{contents:source+'\nexport {buildVenueGroups}; export {getJstOperationalDate,nextJstRetentionBoundary} from "../lib/predictionRetention";',resolveDir:process.cwd()+"/src/pages",sourcefile:"ReviewPage.tsx",loader:"tsx"},bundle:true,platform:"node",format:"esm",write:false,define:{"import.meta.env.BASE_URL":'"/keirin-datalavo/"',"import.meta.env.DEV":"false","import.meta.glob":"__reviewDayTestGlob"}});
+ const review=await import("data:text/javascript;base64,"+Buffer.from(actual.outputFiles[0].contents).toString("base64"));
+ const old="2099-01-01",day="2099-01-02",venue="TEST_DAY";
+ const before=new Date(day+"T01:59:59.999+09:00"),after=new Date(day+"T02:00:00+09:00");
+ assert.equal(review.getJstOperationalDate(before),old);assert.equal(review.getJstOperationalDate(after),day);
+ assert.equal(review.nextJstRetentionBoundary(before),after.getTime());
+ const slots={old:{raceKey:"old",date:old,venue,raceNumber:1,predictionText:"買い目: 1-2-3",savedAt:old+"T12:00:00Z"}};
+ const refs=[{date:old,venue,raceNumber:2,raceKey:"ref:2",raw:"TEST_ONLY",kind:"reference",savedAt:old+"T12:00:00Z",reasons:[]}];
+ const feed={date:old,venues:[{venue,venueCode:"99",races:[{raceNo:1,resultStatus:"pending"}]}]};
+ const files=[{date:old,venue,predictionText:"【"+old+" "+venue+" 3R】\n買い目: 1-2-3",resultText:"",summaryText:""}];
+ const unchanged=JSON.stringify({slots,refs,feed,files});
+ assert.ok(review.buildVenueGroups(old,slots,{},feed,{},files,refs).length);
+ assert.deepEqual(review.buildVenueGroups(day,slots,{},feed,{},files,refs),[]);
+ assert.equal(JSON.stringify({slots,refs,feed,files}),unchanged);
+ assert.match(source,/const selectedDate = operationalToday;/);
+ assert.doesNotMatch(source,/setSelectedDate\(|aria-label="レビュー対象日"/);
+ assert.match(source,/nextJstRetentionBoundary\(now\) - now.getTime\(\)/);
+ assert.match(source,/referenceArchiveState.date === selectedDate/);
+ assert.match(source,/reviewSourceFileGroups.filter\(group=>group.date===selectedDate\)/);
+ assert.match(source,/selectedDate === getJstOperationalDate\(\)/);
+});
