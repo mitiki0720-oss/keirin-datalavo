@@ -50,7 +50,7 @@ function riderMap(rows, label) {
   for (const row of rows) {
     const car = String(row.carNo ?? "");
     const reg = String(row.registrationNo ?? "");
-    if (!/^[1-9]$/u.test(car) || !/^\d{6}$/u.test(reg) || !cleanName(row.name)
+    if (!/^[1-9]$/u.test(car) || !/^\d{6}$/u.test(reg) || reg === "000000" || !cleanName(row.name)
       || byCar.has(car) || registrations.has(reg)) {
       throw new Error(`${label}: duplicate or unidentified rider`);
     }
@@ -60,11 +60,34 @@ function riderMap(rows, label) {
   return byCar;
 }
 
+// A cancelled race is terminal material, never a confirmed finish or a paid ticket.
+export function verifiedArchiveCancellation(race) {
+  if (race.operationStatus !== "cancelled" || race.resultStatus !== "pending" ||
+      race.resultCode !== 0 || race.resultVisible !== false ||
+      !Array.isArray(race.finishOrder) || race.finishOrder.length !== 0 ||
+      race.payout2tan !== null || race.payout3tan !== null ||
+      race.officialPublicationState?.kind !== "cancelled") return false;
+  const notes = [...String(race.officialPublicationState.note ?? "").normalize("NFKC").matchAll(/(\d+(?:\s*[,、・]\s*\d+)*)\s*(?:レース|R)\s*は中止(?:となりました|となります|です)?[。.]?/gu)];
+  if (!notes.some(m=>m[1].split(/\s*[,、・]\s*/).map(Number).includes(race.raceNumber))) return false;
+  const types=["bracketQuinella","bracketExacta","quinella","exacta","trio","trifecta","wide"];
+  if (!race.payouts || Object.keys(race.payouts).length !== types.length) return false;
+  let refund=0;
+  for (const key of types) {
+    const rows=race.payouts[key];
+    if (!Array.isArray(rows)||rows.length!==1||rows[0]?.combination!==""||rows[0]?.payoutYen!==null||
+      !["【全返還】","【未発売】"].includes(rows[0]?.payoutDisplay)) return false;
+    if(rows[0].payoutDisplay==="【全返還】") refund++;
+  }
+  return refund>0;
+}
+
 export function verifyReviewOfficialArchive(results, entries, date) {
   if (!/^\d{4}-\d{2}-\d{2}$/u.test(date)) throw new Error("--expect-date=YYYY-MM-DD is required");
   assertSource(results, date, "results", "listType");
   assertSource(entries, date, "entries", "entryType");
-  if (results.confirmedRaceCount !== results.raceCount || results.pendingRaceCount !== 0
+  const cancelled = results.cancelledRaceCount ?? 0;
+  if (!Number.isSafeInteger(cancelled)||cancelled<0||
+    results.confirmedRaceCount + cancelled !== results.raceCount || results.pendingRaceCount !== cancelled
     || results.partialRaceCount !== 0 || entries.entryRaceCount !== entries.raceCount
     || entries.missingRaceCount !== 0 || entries.raceCount !== results.raceCount) {
     throw new Error("official results or entries are not complete");
@@ -72,16 +95,23 @@ export function verifyReviewOfficialArchive(results, entries, date) {
   const resultRaces = raceMap(results, date, "results");
   const entryRaces = raceMap(entries, date, "entries");
   if (resultRaces.size !== entryRaces.size) throw new Error("official race sets differ");
+  let cancelledCount=0;
   for (const [key, { venue, race }] of resultRaces) {
     if (race.officialResultConflict) verifyStoredOfficialConflict(race, `${date}:${key}`);
     if (isOfficialResultOnHold(race)) throw new Error(`unresolved official result conflict: ${date}:${key}`);
     const officialEntry = entryRaces.get(key);
     if (!officialEntry || cleanName(venue.venueName) !== cleanName(officialEntry.venue.venueName)
-      || race.resultStatus !== "confirmed" || race.operationStatus !== "finished"
       || officialEntry.race.entryStatus !== "available") {
       throw new Error(`official race identity or status mismatch: ${key}`);
     }
     const starters = riderMap(officialEntry.race.entries, `entries ${key}`);
+    if (race.operationStatus==="cancelled") {
+      if(!verifiedArchiveCancellation(race)) throw new Error(`unverified cancellation: ${key}`);
+      if([...starters.values()].some(starter=>starter.source!=="KEIRIN.JP:JSJ006")) throw new Error(`unverified cancellation entries: ${key}`);
+      cancelledCount++;
+      continue;
+    }
+    if(race.resultStatus!=="confirmed"||race.operationStatus!=="finished") throw new Error(`official race status mismatch: ${key}`);
     const finishers = riderMap(race.finishOrder, `results ${key}`);
     if (starters.size !== finishers.size) throw new Error(`official rider count mismatch: ${key}`);
     for (const [car, finisher] of finishers) {
@@ -93,7 +123,8 @@ export function verifyReviewOfficialArchive(results, entries, date) {
       }
     }
   }
-  return { raceCount: resultRaces.size, venueCount: results.venueCount };
+  if(cancelledCount!==cancelled) throw new Error("cancelled race count mismatch");
+  return { raceCount: resultRaces.size, venueCount: results.venueCount, cancelledCount };
 }
 
 export async function archiveReviewOfficialResults({ date, resultFile = RESULT_FILE,
@@ -122,6 +153,8 @@ export async function archiveReviewOfficialResults({ date, resultFile = RESULT_F
       if (!(await compareExisting())) throw new Error(`archive race while writing: ${output}`);
     }
   }
+  const readback=await readFile(output);
+  if(!readback.equals(bytes)) throw new Error("archive readback mismatch");
   return { status, output, date, ...summary, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
