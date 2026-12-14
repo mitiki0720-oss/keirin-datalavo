@@ -3,6 +3,7 @@ import { raceScheduleData } from "../data/raceScheduleData";
 import type { RaceScheduleItem } from "../types/raceSchedule";
 import { getMobilePredictionPresentation } from "../lib/mobilePredictionPresentation";
 import { isKeirinPredictionHeld } from "../lib/keirinPredictionCanonicalFormat";
+import { predictionWorkReadSource } from "../lib/predictionUiQaSource";
 import { visiblePredictionRecords, withoutHeldPredictionResults } from "../lib/predictionSlotSave";
 import {
   TODAY,
@@ -2704,7 +2705,7 @@ export default function MobileDashboardPage() {
     const predictionSlotMap = useMemo(
     () => {
       const merged = mergePredictionSlotMaps(publicPredictionSlotMap, localPredictionSlotMap);
-      return typeof window === "undefined" ? merged : visiblePredictionRecords(merged, window.localStorage);
+      return typeof window === "undefined" ? merged : visiblePredictionRecords(merged, predictionWorkReadSource());
     },
     [publicPredictionSlotMap, localPredictionSlotMap]
   );
@@ -2855,10 +2856,12 @@ const resolvedPredictionResultMap = useMemo<PredictionResultMap>(
     };
 
     window.addEventListener("storage", handleStorage);
+    window.addEventListener("kurari:prediction-slots-updated",refreshStoredPredictionData);
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
       window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("kurari:prediction-slots-updated",refreshStoredPredictionData);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, []);

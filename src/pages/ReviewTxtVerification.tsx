@@ -1,4 +1,5 @@
 import {useRef,useState} from "react";
+import {predictionWorkReadSource} from "../lib/predictionUiQaSource";
 import {verifyReviewRecordCoverage} from "../lib/reviewRecordCoverage";
 type Props={expected:string;kind:"予想"|"結果";date:string;venue:string};
 type Coverage=Awaited<ReturnType<typeof verifyReviewRecordCoverage>>;
@@ -9,7 +10,7 @@ export function ReviewTxtVerification({expected,kind,date,venue}:Props){
     const current=++generation.current,snapshot=expected;
     setWorking(true);setOutcome(null);
     try{
-      const coverage=await verifyReviewRecordCoverage(window.localStorage,{date,venue,kind,expected:snapshot,file});
+      const coverage=await verifyReviewRecordCoverage(predictionWorkReadSource(),{date,venue,kind,expected:snapshot,file});
       if(current===generation.current)setOutcome({expected:snapshot,coverage,error:false});
     }catch{
       if(current===generation.current)setOutcome({expected:snapshot,coverage:null,error:true});

@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import {predictionBackendIsActive,readActivePredictionSummary} from "../lib/predictionUiQaSource";
+import { PredictionMigrationPreparationPanel } from "./PredictionMigrationPreparationPanel";
 import { PredictionStorageAuditPanel } from "./PredictionStorageAuditPanel";
 import { predictionRetentionBlocked, predictionRetentionEnabled,
   pauseLegacyPredictionRetention, withPredictionWriteLock, PREDICTION_RETENTION_EVENT } from "../lib/predictionRetention";
@@ -11,18 +13,22 @@ export function PredictionRetentionPanel() {
   const [legacyEnabled,setLegacyEnabled]=useState(false),[journal,setJournal]=useState(false);
   const [working,setWorking]=useState(false),[status,setStatus]=useState("");
   const supported=typeof navigator.locks?.request==="function";
+  const active=predictionBackendIsActive();
+  const [activeSummary,setActiveSummary]=useState<ReturnType<typeof readActivePredictionSummary>>();
   async function refresh() {
     try {
+      if(active){setActiveSummary(readActivePredictionSummary());setStatus("");return;}
       setLegacyEnabled(predictionRetentionEnabled(localStorage));
       setJournal(predictionRetentionBlocked(localStorage));
       setPreview(await previewAllPredictionRetention(localStorage));
-    } catch { setPreview(undefined);setStatus("保存状態を確認できません。整理は行いません。"); }
+    } catch { setPreview(undefined);setActiveSummary(undefined);setStatus("保存状態を確認できません。整理は行いません。"); }
   }
   useEffect(()=>{
-    const update=()=>void refresh();update();window.addEventListener("storage",update);window.addEventListener(PREDICTION_RETENTION_EVENT,update);
-    return ()=>{window.removeEventListener("storage",update);window.removeEventListener(PREDICTION_RETENTION_EVENT,update);};
+    const update=()=>void refresh();update();window.addEventListener("storage",update);window.addEventListener(PREDICTION_RETENTION_EVENT,update);window.addEventListener("kurari:prediction-slots-updated",update);
+    return ()=>{window.removeEventListener("storage",update);window.removeEventListener(PREDICTION_RETENTION_EVENT,update);window.removeEventListener("kurari:prediction-slots-updated",update);};
   },[]);
   async function pause() {
+    if(active)return;
     setWorking(true);
     try {
       await withPredictionWriteLock(()=>pauseLegacyPredictionRetention(localStorage));
@@ -34,8 +40,15 @@ export function PredictionRetentionPanel() {
   return <details onToggle={event=>{if(event.currentTarget.open)void refresh();}} style={{borderTop:"1px solid #e5e7eb",paddingTop:12}}>
     <summary>作業データの日次整理（JST 02:00）</summary>
     <div style={{display:"grid",gap:8,marginTop:10,fontSize:13}}>
+      {active&&<div>以下のlocalStorage・sessionStorage診断は旧原本・補助領域の容量です。稼働中のIndexedDB容量ではありません。</div>}
       <PredictionStorageAuditPanel />
+      <PredictionMigrationPreparationPanel />
       <strong>自動整理: 安全停止中（原本を削除しません）</strong>
+      {active&&<>
+        <button type="button" onClick={()=>void refresh()}>IndexedDBの保存件数を確認</button>
+        {activeSummary&&<div role="status">運用日 {activeSummary.day} ／ 正式 {activeSummary.slots}件 ／ 成績 {activeSummary.results}件 ／ 参考履歴 {activeSummary.references}件 ／ 保留 {activeSummary.pending}件<br/>revision {activeSummary.revision} ／ 原文・構造化データの値の推定容量 {activeSummary.sourceValueBytes.toLocaleString()}バイト（UTF-16換算・物理容量ではない）／ 削除可能 0件</div>}
+      </>}
+      {!active&&<>
       <div>外部保全の確認機能が完成するまで、過去の正式予想・成績・参考原本も保持します。旧版のタブをすべて閉じてください。</div>
       {legacyEnabled && <div role="alert">旧ON設定が残っています。旧版の自動整理が動作する可能性があります。
         <button type="button" disabled={!supported||working} onClick={()=>void pause()}>旧自動整理のON設定を解除</button>
@@ -64,6 +77,7 @@ export function PredictionRetentionPanel() {
       </div>}
       {journal && <div role="alert">旧整理の中断記録あり。自動再開・記録削除は行いません。既存の正式保存・出力保護を維持し、個別の復旧確認が必要です。</div>}
       {!supported && <div>排他制御を利用できないため、旧ON設定の自動解除も行いません。旧版タブを閉じてください。</div>}
+      </>}
       {status && <div role="status">{status}</div>}
     </div>
   </details>;

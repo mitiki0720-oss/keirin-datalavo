@@ -72,13 +72,20 @@ export function pauseLegacyPredictionRetention(store: Pick<Storage,"getItem"|"re
   if (store.getItem(PREDICTION_RETENTION_ENABLED)!==null) throw Error("Legacy retention pause not verified");
   return true;
 }
-export async function withPredictionWriteLock<T>(action:()=>T|Promise<T>): Promise<T> {
+// Fence is shared with the candidate activation. Check after acquiring the lock,
+// including work queued before activation. No original data is modified here.
+export function assertLegacyPredictionBackendWritable(){
+  if(typeof window!=="undefined"&&window.localStorage.getItem("kurari-data-labo-prediction-backend-v1")!==null)
+    throw Error("LEGACY_BACKEND_FENCED");
+}
+export async function withPredictionWriteLock<T>(action:()=>T|Promise<T>,scope:"work"|"auxiliary"="work"): Promise<T> {
+  const guarded=()=>{if(scope==="work")assertLegacyPredictionBackendWritable();return action();};
   if (!navigator.locks?.request) {
     if (window.localStorage.getItem(PREDICTION_RETENTION_KEY)!==null || predictionRetentionEnabled(window.localStorage)
       || predictionRetentionBlocked(window.localStorage)) throw Error("Prediction storage lock unavailable");
-    return Promise.resolve().then(action);
+    return Promise.resolve().then(guarded);
   }
-  return navigator.locks.request(LOCK,{mode:"exclusive"},action);
+  return navigator.locks.request(LOCK,{mode:"exclusive"},guarded);
 }
 export async function previewPredictionRetention(store:Pick<Storage,"getItem">,now=new Date()) {
   const activeDay=getJstOperationalDate(now), s=snapshot(store);
