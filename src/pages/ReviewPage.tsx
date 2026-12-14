@@ -2167,6 +2167,8 @@ function resolveReviewRacePerformance(
       ? { ...performance, refund: resolveReviewRefundSettlement(performance, resultRecord, feedRace) }
       : performance;
   }
+  if (feedRace?.raceOperationStatus === "cancelled") return evaluateReviewRacePerformance({
+    predictionJson: slot?.predictionJson, predictionText: slot?.predictionText, settled: false });
   const resultOrder = getResultOrder(resultRecord, feedRace);
   const settled = feedRace?.result?.reviewSettlementEligible !== false && isResultReviewReady({
     venue: "",
@@ -2193,6 +2195,7 @@ function resolveReviewRacePerformance(
     payoutByBetType,
     manualActualInvestment: resultRecord?.investmentSource === "manual" ? resultRecord.investment : undefined,
     validatedPrediction: slot?.saveState === "validated",
+    officialSettlement: simulationOfficial(feedRace),
   });
 }
 
@@ -2482,7 +2485,7 @@ export function buildResultCopy(
       : isReviewAllRefundRace(race.feedRace)
       ? REVIEW_ALL_REFUND_HIT_LABEL
       : resolvedMetrics.classification.purchaseDecision === "hold" ? "予想保留・通常精算対象外"
-      : resolvedMetrics.classification.warnings.includes("manual-investment-skip-conflict") ? "購入記録と予想が不一致・精算保留"
+      : resolvedMetrics.classification.warnings.includes("manual-investment-skip-conflict") || resolvedMetrics.classification.warnings.some(w=>w.startsWith("settlement-")) ? "購入記録・公式結果・時点の確認待ち／精算保留"
       : hitStatus === "purchase-hit"
         ? "買い目的中（記録ベース・実投票未確認）"
         : hitStatus === "shadow-hit"
@@ -3345,7 +3348,7 @@ export default function ReviewPage() {
             : neutral("参考候補・判定不能")
         : !race?.hasPrediction?neutral("予想保存済み・照合保留")
         : race.performance.classification.purchaseDecision==="hold"?neutral("予想保留")
-        : race.performance.classification.warnings.includes("manual-investment-skip-conflict")?neutral("購入記録不一致・精算保留")
+        : (race.performance.classification.warnings.includes("manual-investment-skip-conflict")||race.performance.classification.warnings.some(w=>w.startsWith("settlement-")))?neutral("購入記録・公式結果・時点の確認待ち／精算保留")
         : race.performance.status==="purchase-hit"?green("買い目HIT")
         : race.performance.status==="shadow-hit"?purple("影目のみHIT")
         : race.performance.classification.explicitSkip?purple("SKIP / 購入なし")
