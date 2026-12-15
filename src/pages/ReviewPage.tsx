@@ -2103,6 +2103,15 @@ function getReviewSimulations(races:readonly VenueReviewRace[]){
  return {shadow:aggregateReviewSimulation(shadow),numeric:aggregateReviewSimulation(numeric)};
 }
 
+// One coverage contract for the daily workbench and venue cards. Performance
+// aggregates must remain independent of reference-only saved coverage.
+function getVenuePredictionCoverage(group:VenueReviewGroup, fileGroup:ReviewFileVenueGroup|undefined, records:readonly PredictionReferenceRecord[]) {
+  const matchingFile = fileGroup?.date === group.date && normalizeVenueName(fileGroup.venue) === normalizeVenueName(group.venue) ? fileGroup : undefined;
+  const sections = new Map(parseReviewCopySections(matchingFile?.predictionText ?? "").map(section=>[section.raceNumber,section.text]));
+  const normalReadyRaces = group.races.filter(race=>isPredictionReviewReady(race,sections.get(race.raceNumber))).map(race=>race.raceNumber);
+  return getPredictionSavedCoverage(group.races.map(race=>race.raceNumber),normalReadyRaces,selectPredictionReferenceRecords(records,group.date,group.venue));
+}
+
 // Display-only reference comparisons: no change to formal performance, NC1 or stored originals.
 function getReferenceCardCounts(group:VenueReviewGroup, records:readonly PredictionReferenceRecord[], normalRaceNumbers:readonly number[]) {
   const latest=new Map<number,PredictionReferenceRecord>();
@@ -3438,8 +3447,12 @@ export default function ReviewPage() {
     const predicted=groups.flatMap(group=>group.races).filter(r=>r.hasPrediction);
     const purchasePending=predicted.filter(r=>r.performance.status==="pending"&&r.performance.classification.status==="classified"&&!r.performance.classification.explicitSkip&&r.performance.classification.purchaseTickets.length>0&&!isReviewAllRefundRace(r.feedRace)&&r.feedRace?.raceOperationStatus!=="cancelled").length;
     const skipSettled=predicted.filter(r=>r.performance.status!=="pending"&&r.performance.classification.status==="classified"&&r.performance.classification.explicitSkip).length;
-    return { purchasePending,skipSettled,venueCount: groups.length, raceCount: groups.reduce((sum, group) => sum + group.races.length, 0), refundCount, ...performance, numeric,simulation };
-  }, [venueGroups]);
+    const coverage = groups.map(group=>getVenuePredictionCoverage(group,reviewFileGroups.find(file=>file.date===group.date&&normalizeVenueName(file.venue)===normalizeVenueName(group.venue)),referenceArchive.records));
+    const savedPredictionRaceCount = coverage.reduce((sum,c)=>sum+c.savedRaceNumbers.length,0);
+    const normalSavedRaceCount = coverage.reduce((sum,c)=>sum+c.normalRaceNumbers.length,0);
+    const referenceOnlyRaceCount = coverage.reduce((sum,c)=>sum+c.referenceOnlyRaceNumbers.length,0);
+    return { purchasePending,skipSettled,venueCount: groups.length, raceCount: groups.reduce((sum, group) => sum + group.races.length, 0), refundCount, ...performance, numeric,simulation,savedPredictionRaceCount,normalSavedRaceCount,referenceOnlyRaceCount };
+  }, [venueGroups,reviewFileGroups,referenceArchive.records]);
 
   const reviewFileSummary = useMemo(() => {
     const fileCount = reviewFileGroups.reduce((sum, group) => {
@@ -3571,7 +3584,7 @@ export default function ReviewPage() {
 
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "12px", marginTop: "260px" }}>
                   <StatCard label="OPERATION DAY" value={formatDateShort(selectedDate)} sub={isTodaySelected ? "本日のレビュー対象日" : isYesterdaySelected ? "昨日のレビュー対象日" : "表示中の保存レビュー日付"} />
-                  <StatCard label="TARGETS" value={isLocalReviewSelected ? `${todaySummary.venueCount}会場 / 予想${todaySummary.predictionRaceCount}R` : `${reviewFileSummary.venueCount}会場`} sub={isTodaySelected ? "public Johnson・local保存・当日フィードを統合" : isYesterdaySelected ? "昨日の予想素材・スナップショット・保存ファイルから構成" : "index.json に登録された会場ファイルを表示"} />
+                  <StatCard label="TARGETS" value={isLocalReviewSelected ? `${todaySummary.venueCount}会場 / 予想${todaySummary.savedPredictionRaceCount}R` : `${reviewFileSummary.venueCount}会場`} sub={isTodaySelected ? "public Johnson・local保存・当日フィードを統合" : isYesterdaySelected ? "昨日の予想素材・スナップショット・保存ファイルから構成" : "index.json に登録された会場ファイルを表示"} />
                   <StatCard label="PERFORMANCE" value={isLocalReviewSelected ? `${todaySummary.purchaseHitCount}的中 / ${todaySummary.purchasedSettledRaceCount}購入R` : `${reviewFileSummary.loadedTextCount}件読込`} sub={isLocalReviewSelected ? "明示SKIPを除く購入済み確定R" : `登録ファイル ${reviewFileSummary.fileCount}件`} />
                   <StatCard label="MODE" value={isLocalReviewSelected ? "MERGED SOURCES" : "TXT / FETCH"} sub={isTodaySelected ? "localStorage・today.generated.json・review TXTを統合" : isYesterdaySelected ? "review TXT・summaryを参照" : "過去レビューは localStorage に保存しません"} />
                 </div>
@@ -3663,7 +3676,9 @@ export default function ReviewPage() {
                 { label: "読込モード", value: "MERGED SOURCES" },
                 { label: "対象会場", value: `${todaySummary.venueCount}会場` },
                 { label: "対象R", value: `${todaySummary.raceCount}R` },
-                { label: "予想R", value: `${todaySummary.predictionRaceCount}R` },
+                { label: "予想R（全保存）", value: `${todaySummary.savedPredictionRaceCount}R` },
+                { label: "通常原本R", value: `${todaySummary.normalSavedRaceCount}R` },
+                { label: "参考のみR", value: `${todaySummary.referenceOnlyRaceCount}R` },
                 { label: "結果R", value: `${workbenchResultReadyCount}R` },
                 { label: "購入対象R", value: `${todaySummary.purchasedSettledRaceCount}R` },
                 { label: "分類不明R", value: `${todaySummary.unknownCount}R` },
@@ -3710,7 +3725,7 @@ export default function ReviewPage() {
                 <div style={{ marginTop: "6px", fontSize: "11px", lineHeight: 1.6, color: "#65766f" }}>購入分類が確認できた結果確定Rのみ収支集計。結果待ちの予定購入額は含みません。保存予想に基づく集計であり、実投票の証明ではありません。</div>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 116px), 1fr))", gap: "8px" }}>
-                <ReviewVenueMetric label="予想R" value={`${todaySummary.predictionRaceCount}R`} sub="保存予想" />
+                <ReviewVenueMetric label="通常予想R" value={`${todaySummary.predictionRaceCount}R`} sub="成績集計側・参考原本除外" />
                 <ReviewVenueMetric label="結果確定R" value={`${todaySummary.settledRaceCount}R`} sub={todaySummary.refundCount ? `${todaySummary.pendingCount - todaySummary.refundCount}R 結果待ち / ${todaySummary.refundCount}R 中止・全返還（通常集計対象外）` : `${todaySummary.pendingCount}R 結果待ち`} />
                 <ReviewVenueMetric label="実購入的中" value={`${todaySummary.purchaseHitCount}/${todaySummary.purchasedSettledRaceCount}R`} sub="SKIP除外" />
                 <ReviewVenueMetric label="実投資" value={todaySummary.purchasedSettledRaceCount > 0 ? formatYen(todaySummary.actualInvestment) : "--"} sub="購入済み確定分のみ" />
@@ -3856,14 +3871,11 @@ export default function ReviewPage() {
           const fileGroup = reviewFileGroups.find(
             (item) => normalizeVenueName(item.venue) === normalizeVenueName(group.venue),
           );
-          const predictionSectionMap = new Map(
-            parseReviewCopySections(fileGroup?.predictionText ?? "").map((section) => [section.raceNumber, section.text]),
-          );
           const resultSectionMap = new Map(
             parseReviewCopySections(fileGroup?.resultText ?? "").map((section) => [section.raceNumber, section.text]),
           );
-          const normalReadyRaces=group.races.filter((race)=>isPredictionReviewReady(race,predictionSectionMap.get(race.raceNumber))).map(race=>race.raceNumber);
-          const coverage=getPredictionSavedCoverage(group.races.map(race=>race.raceNumber),normalReadyRaces,selectPredictionReferenceRecords(referenceArchive.records,group.date,group.venue));
+          const coverage=getVenuePredictionCoverage(group,fileGroup,referenceArchive.records);
+          const normalReadyRaces=coverage.normalRaceNumbers;
           const predictionReadyCount=coverage.savedRaceNumbers.length;
           const resultReadyCount = group.races.filter((race) =>
             isReviewResultMaterialReady(race, resultSectionMap.get(race.raceNumber)),

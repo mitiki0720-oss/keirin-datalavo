@@ -272,3 +272,33 @@ test("STEP06-C correction: daily Review excludes prior dates across 02:00 JST wi
  assert.match(source,/reviewSourceFileGroups.filter\(group=>group.date===selectedDate\)/);
  assert.match(source,/selectedDate === getJstOperationalDate\(\)/);
 });
+
+
+test("STEP06-D: daily saved coverage equals venue coverage, without inflating formal statistics",async()=>{
+ globalThis.__reviewCoverageTestGlob=()=>({});
+ const actual=await build({stdin:{contents:source+'\nexport {buildVenueGroups,getVenuePredictionCoverage};',resolveDir:process.cwd()+"/src/pages",sourcefile:"ReviewPage.tsx",loader:"tsx"},bundle:true,platform:"node",format:"esm",write:false,define:{"import.meta.env.BASE_URL":'"/keirin-datalavo/"',"import.meta.env.DEV":"false","import.meta.glob":"__reviewCoverageTestGlob"}});
+ const review=await import("data:text/javascript;base64,"+Buffer.from(actual.outputFiles[0].contents).toString("base64"));
+ const date="2099-01-02",venue="TEST_COVERAGE";
+ const record=(d,v,n)=>({date:d,venue:v,raceNumber:n,raceKey:v+":"+n,raw:"TEST_ONLY",kind:"reference",savedAt:d+"T01:00:00Z",reasons:[]});
+ const refs=[record(date,venue,1),record(date,venue,2),record(date,venue,2),record("2099-01-01",venue,3),record(date,"OTHER",4)];
+ const normal={raceKey:"normal:1",date,venue,raceNumber:1,predictionText:"買い目: 1-2-3",savedAt:date+"T00:00:00Z"};
+ const feed={date,venues:[{venue,venueCode:"99",races:[1,2,3].map(raceNo=>({raceNo,resultStatus:"pending"}))}]};
+ const groups=review.buildVenueGroups(date,{"normal:1":normal},{},feed,{},[],refs);
+ const group=groups.find(g=>g.venue===venue);
+ assert.ok(group);
+ const coverage=review.getVenuePredictionCoverage(group,undefined,refs);
+ assert.deepEqual(coverage.normalRaceNumbers,[1]);
+ assert.deepEqual(coverage.referenceOnlyRaceNumbers,[2]);
+ assert.deepEqual(coverage.savedRaceNumbers,[1,2]);
+ assert.deepEqual(coverage.missingRaceNumbers,[3]);
+ assert.equal(group.performance.predictionRaceCount,1);
+ const wrongFile={date:"2099-01-01",venue,predictionText:"【3R】\nTEST_ONLY"};
+ assert.deepEqual(review.getVenuePredictionCoverage(group,wrongFile,refs).savedRaceNumbers,[1,2]);
+ const file={...wrongFile,date};
+ assert.deepEqual(review.getVenuePredictionCoverage(group,file,refs).savedRaceNumbers,[1,2,3]);
+ assert.match(source,/const coverage = groups.map\(group=>getVenuePredictionCoverage/);
+ assert.match(source,/const coverage=getVenuePredictionCoverage\(group,fileGroup,referenceArchive.records\)/);
+ assert.match(source,/予想\$\{todaySummary.savedPredictionRaceCount\}R/);
+ assert.match(source,/label: "予想R（全保存）", value: `\$\{todaySummary.savedPredictionRaceCount\}R`/);
+ assert.match(source,/label="通常予想R" value=\{\`\$\{todaySummary.predictionRaceCount\}R\`\}/);
+});
