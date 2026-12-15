@@ -43,3 +43,6 @@ GitHub Actionsのサイドバーには旧ブランチ・実行履歴由来の項
 - 旧queued Run 45414870392 / 34748581842: 通常キャンセル拒否、jobs 0。監視・復旧HOLDを維持。GitHub側の状態解消と再確認が必要。
 - STEP06-D: 全会場の実TXT受入・保存証拠監査は別途。
 - STEP06-F: 依存パッケージ・Actionsランタイムの安全性監査は別PR。
+
+## STEP06-F runtime maintenance
+Active workflow and composite action references are pinned to reviewed full commit SHAs for Node 24 action runtime. The application/script Node version remains 22; no dependency versions or lockfile changes in this runtime-only patch. QA reports npm audit for all and production dependencies separately, without automatic fixes; findings are warnings pending separate remediation, whereas an unavailable/invalid audit fails the check. Historical workflows remain byte-identical. Existing update, publication, Slack hit notification and recovery safety contracts are unchanged.
