@@ -16,6 +16,29 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: TEMP candidate lock resolution (PR only, never merge this step)
+        if: github.event_name == 'pull_request' && github.head_ref == 'fix/ops-npm-high-remediation-20261215'
+        shell: bash
+        run: |
+          cp package.json "$RUNNER_TEMP/original-package.json"
+          cp package-lock.json "$RUNNER_TEMP/original-package-lock.json"
+          npm update --package-lock-only --ignore-scripts --no-audit --no-fund cross-spawn undici vite brace-expansion browserslist js-yaml nanoid picomatch postcss source-map-js zod
+          cmp package.json "$RUNNER_TEMP/original-package.json"
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import crypto from 'node:crypto';
+          const raw=fs.readFileSync('package-lock.json','utf8');
+          const old=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/original-package-lock.json','utf8'));
+          const lock=JSON.parse(raw);
+          for(const [key,v] of Object.entries(lock.packages)){
+            if(v.resolved&&!v.resolved.startsWith('https://registry.npmjs.org/'))throw Error('unexpected registry: '+key);
+          }
+          console.log('LOCK_CANDIDATE_SHA256 '+crypto.createHash('sha256').update(raw).digest('hex'));
+          const changes=Object.entries(lock.packages).filter(([k,v])=>JSON.stringify(old.packages[k])!==JSON.stringify(v)).map(([k,v])=>({path:k,from:old.packages[k]?.version,to:v.version}));
+          console.log('LOCK_CANDIDATE_CHANGES '+JSON.stringify(changes));
+          const chunks=raw.match(/[\s\S]{1,3500}/g);
+          for(let i=0;i<chunks.length;i++)console.log('LOCK_CANDIDATE_CHUNK '+JSON.stringify({i,total:chunks.length,chunk:chunks[i]}));
+          NODE
       - run: npm ci
       - name: Read-only npm vulnerability baseline (no automatic fix)
         shell: bash
