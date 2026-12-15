@@ -168,9 +168,17 @@ test("CTC comparison never injects stale rows into new items", () => {
 });
 test("repository/public output rejected before any request", async () => {
   let calls = 0;
-  await assert.rejects(updateUpcomingSchedule({ outputDir: path.join(REPOSITORY_ROOT, "public", "candidate-never-created"),
-    asOf: "2026-11-19", fetchImpl: async () => { calls++; } }), /OUTPUT_INSIDE_REPOSITORY_FORBIDDEN/);
+  const parent = await fs.realpath(path.join(REPOSITORY_ROOT, "public"));
+  const outputDir = path.join(parent, "candidate-never-created");
+  const relative = path.relative(await fs.realpath(os.tmpdir()), parent);
+  const insideTemp = relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  // The production guard rejects outside-temp paths before checking .git ancestry.
+  // Both cases must deny the operation before any request or directory creation.
+  const expected = insideTemp ? "OUTPUT_INSIDE_REPOSITORY_FORBIDDEN" : "OUTPUT_MUST_BE_IN_TEMP";
+  await assert.rejects(updateUpcomingSchedule({ outputDir, asOf: "2026-11-19",
+    fetchImpl: async () => { calls++; } }), error => error.message === expected);
   assert.equal(calls, 0);
+  await assert.rejects(fs.access(outputDir), error => error.code === "ENOENT");
 });
 test("implicit or reused output directories are rejected", async () => {
   await assert.rejects(validateOutputDirectory(), /EXPLICIT_ABSOLUTE_TEMP_OUTPUT_REQUIRED/);
