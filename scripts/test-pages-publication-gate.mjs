@@ -37,7 +37,7 @@ test("snapshot read failure is not a healthy skip", async () => {
 });
 const workflow = n=>fs.readFileSync(new URL("../.github/workflows/"+n+".yml",import.meta.url),"utf8");
 test("watchdog runs after deploy, with independent schedule; recovery remains independent",()=>{
-  const m=workflow("monitor-today-race-data"), r=workflow("recover-today-race-data"), n=workflow("notify-slack-quality");
+  const m=workflow("monitor-today-race-data"), r=workflow("recover-today-race-data"), n=fs.readFileSync(new URL("../.github/workflow-archive/notify-slack-quality.yml",import.meta.url),"utf8");
   assert.match(m,/workflows: \["Deploy KURARI DATA LAVO to GitHub Pages"\]/);
   assert.doesNotMatch(m,/workflows:.*Update today race data/);
   assert.match(m,/cron: "59 22-23,0-14 \* \* \*"/);
@@ -64,4 +64,15 @@ test("STEP05-F release flag persists on every approved Pages build only",()=>{
   const d=workflow("deploy");
   assert.match(d,/name: Build for GitHub Pages\n[^]*?env:\n\s+VITE_PREDICTION_IDB_RELEASE: '1'\n\s+run: npm run build:github/);
   assert.equal((d.match(/VITE_PREDICTION_IDB_RELEASE/g)||[]).length,1);
+});
+
+
+test("retired workflows cannot run from main workflow directory",()=>{
+  for(const name of ["notify-slack-quality","update-kurari-ex-nightly","check-kurari-ex-nightly-stale","incident-stale-queue-cleanup"]){
+    assert.equal(fs.existsSync(new URL("../.github/workflows/"+name+".yml",import.meta.url)),false,name);
+    assert.ok(fs.readFileSync(new URL("../.github/workflow-archive/"+name+".yml",import.meta.url),"utf8").includes("name:"),name);
+  }
+  assert.match(workflow("notify-slack-hits"),/name: Notify Slack Hits/);
+  assert.match(workflow("monitor-today-race-data"),/name: Monitor today race data quality/);
+  assert.match(workflow("recover-today-race-data"),/STALE_QUEUED_RUN_HOLD/);
 });
