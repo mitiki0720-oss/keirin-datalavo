@@ -11,12 +11,25 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Read-only npm vulnerability baseline (no automatic fix)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/dependency-audit"
+          for scope in all production; do
+            args=()
+            if [ "$scope" = production ]; then args+=(--omit=dev); fi
+            rc=0
+            npm audit --json "${args[@]}" > "$RUNNER_TEMP/dependency-audit/$scope.json" || rc=$?
+            node scripts/report-dependency-audit.mjs "$RUNNER_TEMP/dependency-audit/$scope.json" "$scope" "$rc"
+          done
+      - name: Active Actions runtime pin contract
+        run: node --test scripts/test-active-actions-runtime.mjs
       - name: Focused prompt and save route checks
         run: node --test scripts/check-web-step1-prediction-time.mjs scripts/check-web-step2-numeric.mjs scripts/check-web-step3-numeric-review.mjs scripts/check-web-step4-venue-review.mjs scripts/check-prediction-save-routing.mjs scripts/check-prediction-archive-routing.mjs scripts/check-official-prediction-save-timing.mjs scripts/check-step10-result-completeness.mjs scripts/check-prediction-reference-archive.mjs
       - name: Verified lineup date, rider identity, and common gate
@@ -86,7 +99,7 @@ jobs:
           npm run preview -- --mode github --outDir dist-idb-release-qa --host 127.0.0.1 --port 4176 --strictPort > /tmp/idb-built-release.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:4176/keirin-datalavo/ >/dev/null && break; sleep 1; done
           IDB_BUILT_RELEASE_ROOT=http://127.0.0.1:4176/keirin-datalavo/ node scripts/check-step05-d05b-ab-ui.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: web-step5-screens
