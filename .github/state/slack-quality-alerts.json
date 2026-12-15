@@ -1,6 +1,6 @@
 {
   "schema": "quality-alert-ledger-v1",
-  "lastReportAt": "2026-12-15T04:07:12.646Z",
+  "lastReportAt": "2026-12-15T04:36:44.723Z",
   "incidents": {
     "FEED_STALE:system:global": {
       "id": "FEED_STALE:system:global",
@@ -26,21 +26,16 @@
       "family": "SCHEDULE_HEARTBEAT",
       "date": null,
       "scope": "global",
-      "severity": "CRITICAL",
+      "severity": "WARNING",
       "codes": [
-        "SCHEDULE_HEARTBEAT_MISSING",
-        "SCHEDULE_HEARTBEAT_STOPPED",
-        "SCHEDULE_SUCCESS_STALE"
+        "SCHEDULE_HEARTBEAT_MISSING"
       ],
       "label": "global",
-      "detail": [
-        "261"
-      ],
-      "status": "resolved",
-      "firstSeenAt": "2026-12-15T00:38:48.704Z",
-      "lastNoticeAt": "2026-12-15T03:43:45.421Z",
-      "lastSeenAt": "2026-12-15T03:38:45.087Z",
-      "closedAt": "2026-12-15T03:43:45.421Z"
+      "detail": [],
+      "status": "active",
+      "firstSeenAt": "2026-12-15T04:38:52.715Z",
+      "lastNoticeAt": "2026-12-15T04:38:52.715Z",
+      "lastSeenAt": "2026-12-15T04:38:52.715Z"
     },
     "LINEUP_EVIDENCE:2026-12-13:28|1": {
       "id": "LINEUP_EVIDENCE:2026-12-13:28|1",
@@ -105,13 +100,13 @@
       ],
       "label": "更新Run 45414870392",
       "detail": [
-        "29616分 / queued",
+        "29646分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-15T02:40:01.410Z",
-      "lastSeenAt": "2026-12-15T04:09:48.845Z"
+      "lastSeenAt": "2026-12-15T04:38:52.715Z"
     },
     "UPDATER_QUEUE:system:34748581842": {
       "id": "UPDATER_QUEUE:system:34748581842",
@@ -125,13 +120,13 @@
       ],
       "label": "更新Run 34748581842",
       "detail": [
-        "133636分 / queued",
+        "133665分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-15T02:40:01.410Z",
-      "lastSeenAt": "2026-12-15T04:09:48.845Z"
+      "lastSeenAt": "2026-12-15T04:38:52.715Z"
     },
     "BASELINE_UNAVAILABLE_OR_INCOMPLETE:system:global": {
       "id": "BASELINE_UNAVAILABLE_OR_INCOMPLETE:system:global",
@@ -3550,6 +3545,25 @@
         }
       ],
       "completedAt": "2026-12-15T03:43:47.645Z"
+    },
+    "49464426657:1": {
+      "id": "49464426657:1",
+      "status": "reserved",
+      "reservedAt": "2026-12-15T04:38:52.715Z",
+      "events": [
+        {
+          "id": "SCHEDULE_HEARTBEAT:system:global",
+          "type": "OPEN",
+          "severity": "WARNING",
+          "codes": [
+            "SCHEDULE_HEARTBEAT_MISSING"
+          ],
+          "label": "global",
+          "date": null,
+          "scope": "global",
+          "detail": []
+        }
+      ]
     }
   }
 }
