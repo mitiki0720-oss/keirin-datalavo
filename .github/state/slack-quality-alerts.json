@@ -1,6 +1,6 @@
 {
   "schema": "quality-alert-ledger-v1",
-  "lastReportAt": "2026-12-15T03:07:13.319Z",
+  "lastReportAt": "2026-12-15T03:36:37.945Z",
   "incidents": {
     "FEED_STALE:system:global": {
       "id": "FEED_STALE:system:global",
@@ -34,12 +34,12 @@
       ],
       "label": "global",
       "detail": [
-        "232"
+        "261"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-15T00:38:48.704Z",
-      "lastNoticeAt": "2026-12-15T01:09:51.410Z",
-      "lastSeenAt": "2026-12-15T03:09:37.384Z"
+      "lastNoticeAt": "2026-12-15T03:38:45.087Z",
+      "lastSeenAt": "2026-12-15T03:38:45.087Z"
     },
     "LINEUP_EVIDENCE:2026-12-13:28|1": {
       "id": "LINEUP_EVIDENCE:2026-12-13:28|1",
@@ -104,13 +104,13 @@
       ],
       "label": "更新Run 45414870392",
       "detail": [
-        "29556分 / queued",
+        "29586分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-15T02:40:01.410Z",
-      "lastSeenAt": "2026-12-15T03:09:37.384Z"
+      "lastSeenAt": "2026-12-15T03:38:45.087Z"
     },
     "UPDATER_QUEUE:system:34748581842": {
       "id": "UPDATER_QUEUE:system:34748581842",
@@ -124,13 +124,13 @@
       ],
       "label": "更新Run 34748581842",
       "detail": [
-        "133576分 / queued",
+        "133605分 / queued",
         "通常キャンセル拒否記録 49059168804 / ジョブ0件"
       ],
       "status": "active",
       "firstSeenAt": "2026-12-13T03:13:07.440Z",
       "lastNoticeAt": "2026-12-15T02:40:01.410Z",
-      "lastSeenAt": "2026-12-15T03:09:37.384Z"
+      "lastSeenAt": "2026-12-15T03:38:45.087Z"
     },
     "BASELINE_UNAVAILABLE_OR_INCOMPLETE:system:global": {
       "id": "BASELINE_UNAVAILABLE_OR_INCOMPLETE:system:global",
@@ -3501,6 +3501,29 @@
         }
       ],
       "completedAt": "2026-12-15T02:40:04.494Z"
+    },
+    "49456382652:1": {
+      "id": "49456382652:1",
+      "status": "reserved",
+      "reservedAt": "2026-12-15T03:38:45.087Z",
+      "events": [
+        {
+          "id": "SCHEDULE_HEARTBEAT:system:global",
+          "type": "CONTINUING",
+          "severity": "CRITICAL",
+          "codes": [
+            "SCHEDULE_HEARTBEAT_MISSING",
+            "SCHEDULE_HEARTBEAT_STOPPED",
+            "SCHEDULE_SUCCESS_STALE"
+          ],
+          "label": "global",
+          "date": null,
+          "scope": "global",
+          "detail": [
+            "261"
+          ]
+        }
+      ]
     }
   }
 }
