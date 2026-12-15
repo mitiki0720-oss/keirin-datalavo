@@ -7406,7 +7406,8 @@ export function DashboardPage() {
           ? await bankIndexResponse.json() as PredictionVenueBankIndexItem[]
           : [];
         if (!isActive) return;
-        setTodayPredictionFeed(feed);
+        // Match the mobile dashboard: never show a feed from another operational day.
+        setTodayPredictionFeed(feed.date === TODAY ? feed : null);
         setDashboardPredictionBankIndex(bankIndex);
       } catch {
         if (!isActive) return;
@@ -7587,7 +7588,7 @@ export function DashboardPage() {
 
 
   const overviewStats = [
-    { label: "本日開催", value: `${todayRaces.length}開催`, sub: "当日開催中のシリーズ数" },
+    { label: "本日開催", value: dashboardTodayRaces.length === 0 && !todayPredictionFeed ? "未取得" : `${dashboardTodayRaces.length}開催`, sub: "当日開催中のシリーズ数" },
     { label: "Gレース予定", value: `${upcomingScheduleRaces.length}件`, sub: "直近60日のGレース開催" },
     {
       label: "本日の主役",
@@ -8076,7 +8077,7 @@ export function DashboardPage() {
 
           {dashboardTodayRaces.length === 0 ? (
             <div style={{ borderRadius: "42px", border: "1px solid #ebe3f3", background: "linear-gradient(180deg, #fffefe 0%, #fff6fb 48%, #f6fbff 100%)", padding: "34px", color: "#475569", lineHeight: 1.95, boxShadow: "0 18px 36px rgba(15, 23, 42, 0.055)" }}>
-              {TODAY} 時点で開催中のレースはありません。
+              {todayPredictionFeed ? `${TODAY} 時点で開催中のレースはありません。` : `${TODAY} の当日開催データは未取得です。`}
             </div>
           ) : (
             <div
