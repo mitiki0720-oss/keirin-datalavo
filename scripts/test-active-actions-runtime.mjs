@@ -5,7 +5,7 @@ const root=new URL("../.github/",import.meta.url);
 const files=["deploy.yml","monitor-today-race-data.yml","notify-slack-hits.yml","recover-today-race-data.yml","update-today-race-data.yml","web-step1-qa.yml"];
 const reviewed={
 "actions/checkout":"fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
-"actions/setup-node":"a0853c24544627f65ddf259abe73b1d18a591444",
+"actions/setup-node":"8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
 "actions/github-script":"ed597411d8f924073f98dfc5c65a23a2325f34cd",
 "actions/upload-artifact":"b7c566a772e6b6bfb58ed0dc250532a479d7789f",
 "actions/upload-pages-artifact":"fc324d3547104276b827a68afc52ff2a11cc49c9",
