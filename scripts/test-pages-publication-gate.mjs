@@ -76,3 +76,24 @@ test("retired workflows cannot run from main workflow directory",()=>{
   assert.match(workflow("monitor-today-race-data"),/name: Monitor today race data quality/);
   assert.match(workflow("recover-today-race-data"),/STALE_QUEUED_RUN_HOLD/);
 });
+
+
+test("active workflow permission boundaries remain explicit and minimal",()=>{
+  const d=workflow("deploy");
+  assert.match(d,/^permissions: \{\}$/m);
+  assert.match(d,/^  build:\n    permissions:\n      actions: read\n      contents: read\n    if:/m);
+  assert.match(d,/^  deploy:\n    permissions:\n      actions: read\n      pages: write\n      id-token: write\n    environment:/m);
+  for(const [name,expected] of Object.entries({
+    "monitor-today-race-data":["actions: read","contents: read"],
+    "recover-today-race-data":["actions: write","contents: read"],
+    "notify-slack-hits":["actions: read","contents: write"],
+    "update-today-race-data":["actions: read","contents: write"],
+    "web-step1-qa":["contents: read"]
+  })){
+    const s=workflow(name);
+    const block=s.match(/^permissions:\n((?:  [a-z-]+: (?:read|write)\n)+)/m);
+    assert.ok(block,name);
+    assert.deepEqual(block[1].trim().split("\n").map(x=>x.trim()).sort(),expected,name);
+    assert.equal((s.match(/^\s*permissions:/gm)||[]).length,1,name);
+  }
+});
