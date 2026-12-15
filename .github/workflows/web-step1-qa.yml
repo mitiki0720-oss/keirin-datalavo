@@ -17,6 +17,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Japanese encoding compatibility (offline)
+        run: node --test scripts/test-cheerio-encoding-compat.mjs
       - name: Cheerio selector and schedule parser regression (offline)
         run: node --test scripts/test-cheerio-selector-compat.mjs scripts/check-keirin-upcoming-schedule.mjs
       - name: Read-only npm vulnerability baseline (no automatic fix)
