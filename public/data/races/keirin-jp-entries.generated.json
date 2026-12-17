@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-17T08:01:53.853Z",
+  "generatedAt": "2026-12-17T08:32:03.087Z",
   "source": {
     "provider": "KEIRIN.JP",
-    "fetchStartedAt": "2026-12-17T08:01:09.217Z",
-    "fetchCompletedAt": "2026-12-17T08:01:53.853Z",
+    "fetchStartedAt": "2026-12-17T08:31:01.054Z",
+    "fetchCompletedAt": "2026-12-17T08:32:03.087Z",
     "listType": "JSJ048",
     "entryType": "JSJ006",
     "detailType": "JSJ001",
@@ -32,7 +32,7 @@
       "venueName": "西武園競輪場",
       "grade": "F2",
       "raceName": "テレ玉杯",
-      "selectedRaceNumber": "4",
+      "selectedRaceNumber": "5",
       "races": [
         {
           "raceNumber": 1,
@@ -712,8 +712,8 @@
         {
           "raceNumber": 4,
           "entryStatus": "available",
-          "operationStatus": "scheduled",
-          "raceEnded": false,
+          "operationStatus": "finished",
+          "raceEnded": true,
           "raceButtonActive": true,
           "resultCode": 0,
           "lastUpdateTime": "2026/12/17 07:00 更新",
@@ -727,62 +727,17 @@
           "official": {
             "bKeirinjyoCd": "26",
             "yudoSensyuName": "太田 龍希",
-            "yosoinMei": "アオケイ",
+            "yosoinMei": "",
             "raceResult1CarNo": "3",
             "raceResult2CarNo": "5",
             "backCount1CarNo": "3",
             "backCount2CarNo": "2"
           },
-          "lineup": "2 5 4 3 7 6 1",
+          "lineup": "",
           "officialLineup": {
-            "lineup": "2 5 4 3 7 6 1",
-            "positions": [
-              {
-                "position": 1,
-                "carNo": "2",
-                "className": "base_color_2"
-              },
-              {
-                "position": 2,
-                "carNo": "5",
-                "className": "base_color_5"
-              },
-              {
-                "position": 3,
-                "carNo": "4",
-                "className": "base_color_4"
-              },
-              {
-                "position": 5,
-                "carNo": "3",
-                "className": "base_color_3"
-              },
-              {
-                "position": 6,
-                "carNo": "7",
-                "className": "base_color_7"
-              },
-              {
-                "position": 7,
-                "carNo": "6",
-                "className": "base_color_6"
-              },
-              {
-                "position": 8,
-                "carNo": "1",
-                "className": "base_color_1"
-              }
-            ],
-            "source": "KEIRIN.JP:JSJ005:narabiyoso",
-            "evidence": {
-              "date": "2026-12-17",
-              "venueCode": "26",
-              "raceNo": 4,
-              "entryUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0f2OJLzOAb5SVfvGrl_Dgnc&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:31.144Z",
-              "lineupUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0f2OJLzOAb5SVfvGrl_Dgnc&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:31.649Z"
-            }
+            "lineup": "",
+            "positions": [],
+            "source": ""
           },
           "entries": [
             {
@@ -821,7 +776,7 @@
               "style": "両",
               "graduationTerm": "90",
               "age": 41,
-              "predictionMark": "△",
+              "predictionMark": "",
               "score": 69.75,
               "stats": {
                 "escapeCount": 7,
@@ -847,7 +802,7 @@
               "style": "逃",
               "graduationTerm": "129",
               "age": 21,
-              "predictionMark": "◎",
+              "predictionMark": "",
               "score": 80.59,
               "stats": {
                 "escapeCount": 14,
@@ -873,7 +828,7 @@
               "style": "追",
               "graduationTerm": "71",
               "age": 52,
-              "predictionMark": "▲",
+              "predictionMark": "",
               "score": 70.68,
               "stats": {
                 "escapeCount": 0,
@@ -899,7 +854,7 @@
               "style": "追",
               "graduationTerm": "59",
               "age": 59,
-              "predictionMark": "×",
+              "predictionMark": "",
               "score": 74.66,
               "stats": {
                 "escapeCount": 0,
@@ -925,7 +880,7 @@
               "style": "両",
               "graduationTerm": "98",
               "age": 45,
-              "predictionMark": "注",
+              "predictionMark": "",
               "score": 67.88,
               "stats": {
                 "escapeCount": 1,
@@ -951,7 +906,7 @@
               "style": "両",
               "graduationTerm": "86",
               "age": 45,
-              "predictionMark": "○",
+              "predictionMark": "",
               "score": 73.23,
               "stats": {
                 "escapeCount": 1,
@@ -973,8 +928,10 @@
             "hasEntries": true,
             "hasRegistrationNumbers": true,
             "hasNames": true,
-            "hasLineup": true,
-            "warnings": []
+            "hasLineup": false,
+            "warnings": [
+              "official lineup missing"
+            ]
           }
         },
         {
@@ -1047,9 +1004,9 @@
               "venueCode": "26",
               "raceNo": 5,
               "entryUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0SkxFpyeLEsTyaviWQOL3Tg&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:31.908Z",
+              "entryFetchedAt": "2026-12-17T08:31:32.378Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0SkxFpyeLEsTyaviWQOL3Tg&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:32.193Z"
+              "lineupFetchedAt": "2026-12-17T08:31:33.091Z"
             }
           },
           "entries": [
@@ -1315,9 +1272,9 @@
               "venueCode": "26",
               "raceNo": 6,
               "entryUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0V1HnfanwQin4xaMn52IWvU&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:32.459Z",
+              "entryFetchedAt": "2026-12-17T08:31:33.386Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0V1HnfanwQin4xaMn52IWvU&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:32.798Z"
+              "lineupFetchedAt": "2026-12-17T08:31:34.121Z"
             }
           },
           "entries": [
@@ -1583,9 +1540,9 @@
               "venueCode": "26",
               "raceNo": 7,
               "entryUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0YLgbMVaZ8I35l0cvAdTSWw&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:33.044Z",
+              "entryFetchedAt": "2026-12-17T08:31:34.438Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0YLgbMVaZ8I35l0cvAdTSWw&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:33.376Z"
+              "lineupFetchedAt": "2026-12-17T08:31:34.861Z"
             }
           },
           "entries": [
@@ -1851,9 +1808,9 @@
               "venueCode": "26",
               "raceNo": 8,
               "entryUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0ZMqoABqK-RD_8rbkr8GvoU&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:33.656Z",
+              "entryFetchedAt": "2026-12-17T08:31:35.511Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0ZMqoABqK-RD_8rbkr8GvoU&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:33.967Z"
+              "lineupFetchedAt": "2026-12-17T08:31:36.597Z"
             }
           },
           "entries": [
@@ -2119,9 +2076,9 @@
               "venueCode": "26",
               "raceNo": 9,
               "entryUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0eQaOg3QS8Gv4kVRnk9foZw&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:34.249Z",
+              "entryFetchedAt": "2026-12-17T08:31:36.923Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0eQaOg3QS8Gv4kVRnk9foZw&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:34.539Z"
+              "lineupFetchedAt": "2026-12-17T08:31:37.350Z"
             }
           },
           "entries": [
@@ -2387,9 +2344,9 @@
               "venueCode": "26",
               "raceNo": 10,
               "entryUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0f8COrHvUOrBLV2-TviRaLs&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:34.976Z",
+              "entryFetchedAt": "2026-12-17T08:31:37.994Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0f8COrHvUOrBLV2-TviRaLs&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:35.278Z"
+              "lineupFetchedAt": "2026-12-17T08:31:38.410Z"
             }
           },
           "entries": [
@@ -2655,9 +2612,9 @@
               "venueCode": "26",
               "raceNo": 11,
               "entryUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0c-OydcJvA_-zZ9RYytuZRw&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:35.524Z",
+              "entryFetchedAt": "2026-12-17T08:31:38.736Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=86UD0KmbHVSS6K2kIhuq0c-OydcJvA_-zZ9RYytuZRw&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:35.833Z"
+              "lineupFetchedAt": "2026-12-17T08:31:39.378Z"
             }
           },
           "entries": [
@@ -2859,7 +2816,7 @@
       "missingRaceCount": 0,
       "errorCount": 0,
       "totalEntryCount": 77,
-      "lineupRaceCount": 8
+      "lineupRaceCount": 7
     },
     {
       "date": "2026-12-17",
@@ -5598,9 +5555,9 @@
               "venueCode": "48",
               "raceNo": 1,
               "entryUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7Ngy5UmVIAri30ehXwZOH_Y&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:36.422Z",
+              "entryFetchedAt": "2026-12-17T08:31:40.039Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7Ngy5UmVIAri30ehXwZOH_Y&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:36.748Z"
+              "lineupFetchedAt": "2026-12-17T08:31:40.413Z"
             }
           },
           "entries": [
@@ -5835,9 +5792,9 @@
               "venueCode": "48",
               "raceNo": 2,
               "entryUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7N1BMWoV12OkW-uyMn4x008&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:37.310Z",
+              "entryFetchedAt": "2026-12-17T08:31:40.734Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7N1BMWoV12OkW-uyMn4x008&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:37.616Z"
+              "lineupFetchedAt": "2026-12-17T08:31:41.166Z"
             }
           },
           "entries": [
@@ -6077,9 +6034,9 @@
               "venueCode": "48",
               "raceNo": 3,
               "entryUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7JjlMdpzOjNHFpfV-6iW-sE&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:37.905Z",
+              "entryFetchedAt": "2026-12-17T08:31:41.485Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7JjlMdpzOjNHFpfV-6iW-sE&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:38.224Z"
+              "lineupFetchedAt": "2026-12-17T08:31:41.890Z"
             }
           },
           "entries": [
@@ -6345,9 +6302,9 @@
               "venueCode": "48",
               "raceNo": 4,
               "entryUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7Ed5NKR0NPb8uwxJXODE3CI&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:38.513Z",
+              "entryFetchedAt": "2026-12-17T08:31:42.205Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7Ed5NKR0NPb8uwxJXODE3CI&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:38.830Z"
+              "lineupFetchedAt": "2026-12-17T08:31:42.848Z"
             }
           },
           "entries": [
@@ -6613,9 +6570,9 @@
               "venueCode": "48",
               "raceNo": 5,
               "entryUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7OOLss3qAqJyliThKICRtwE&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:39.112Z",
+              "entryFetchedAt": "2026-12-17T08:31:43.169Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7OOLss3qAqJyliThKICRtwE&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:39.635Z"
+              "lineupFetchedAt": "2026-12-17T08:31:43.590Z"
             }
           },
           "entries": [
@@ -6881,9 +6838,9 @@
               "venueCode": "48",
               "raceNo": 6,
               "entryUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7Oi2kGVETTBrI4P-WfnO2nM&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:39.912Z",
+              "entryFetchedAt": "2026-12-17T08:31:44.247Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7Oi2kGVETTBrI4P-WfnO2nM&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:40.225Z"
+              "lineupFetchedAt": "2026-12-17T08:31:44.636Z"
             }
           },
           "entries": [
@@ -7149,9 +7106,9 @@
               "venueCode": "48",
               "raceNo": 7,
               "entryUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7ODT6FnJecKe5Nc_TR7vUqw&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:40.494Z",
+              "entryFetchedAt": "2026-12-17T08:31:45.305Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7ODT6FnJecKe5Nc_TR7vUqw&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:40.861Z"
+              "lineupFetchedAt": "2026-12-17T08:31:46.025Z"
             }
           },
           "entries": [
@@ -7417,9 +7374,9 @@
               "venueCode": "48",
               "raceNo": 8,
               "entryUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7OhShrVIIX48vGM0u4UUJDI&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:41.132Z",
+              "entryFetchedAt": "2026-12-17T08:31:46.343Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7OhShrVIIX48vGM0u4UUJDI&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:41.486Z"
+              "lineupFetchedAt": "2026-12-17T08:31:46.730Z"
             }
           },
           "entries": [
@@ -7685,9 +7642,9 @@
               "venueCode": "48",
               "raceNo": 9,
               "entryUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7MOR1EBAKGC5fDqnp4jJXhU&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:41.763Z",
+              "entryFetchedAt": "2026-12-17T08:31:47.043Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=qv4GFogOJHiRvlOmhrBR7MOR1EBAKGC5fDqnp4jJXhU&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:42.049Z"
+              "lineupFetchedAt": "2026-12-17T08:31:47.470Z"
             }
           },
           "entries": [
@@ -9560,9 +9517,9 @@
               "venueCode": "81",
               "raceNo": 1,
               "entryUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViF519AEkD1M7an-JMyew2MM&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:47.938Z",
+              "entryFetchedAt": "2026-12-17T08:31:55.848Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViF519AEkD1M7an-JMyew2MM&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:48.255Z"
+              "lineupFetchedAt": "2026-12-17T08:31:56.225Z"
             }
           },
           "entries": [
@@ -9828,9 +9785,9 @@
               "venueCode": "81",
               "raceNo": 2,
               "entryUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViOrMqhmMGMd2MISSdQet1rE&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:48.536Z",
+              "entryFetchedAt": "2026-12-17T08:31:56.550Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViOrMqhmMGMd2MISSdQet1rE&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:48.832Z"
+              "lineupFetchedAt": "2026-12-17T08:31:57.039Z"
             }
           },
           "entries": [
@@ -10096,9 +10053,9 @@
               "venueCode": "81",
               "raceNo": 3,
               "entryUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViClJpdTFp3Jd7o96BzcGpiY&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:49.115Z",
+              "entryFetchedAt": "2026-12-17T08:31:57.362Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViClJpdTFp3Jd7o96BzcGpiY&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:49.406Z"
+              "lineupFetchedAt": "2026-12-17T08:31:57.750Z"
             }
           },
           "entries": [
@@ -10364,9 +10321,9 @@
               "venueCode": "81",
               "raceNo": 4,
               "entryUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViGJ8jbGnOAtfztvymN6s5bg&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:49.705Z",
+              "entryFetchedAt": "2026-12-17T08:31:58.076Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViGJ8jbGnOAtfztvymN6s5bg&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:50.038Z"
+              "lineupFetchedAt": "2026-12-17T08:31:58.444Z"
             }
           },
           "entries": [
@@ -10632,9 +10589,9 @@
               "venueCode": "81",
               "raceNo": 5,
               "entryUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViP3oeVN3lW1_946xrQeSJDU&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:50.321Z",
+              "entryFetchedAt": "2026-12-17T08:31:58.772Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViP3oeVN3lW1_946xrQeSJDU&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:50.601Z"
+              "lineupFetchedAt": "2026-12-17T08:31:59.202Z"
             }
           },
           "entries": [
@@ -10900,9 +10857,9 @@
               "venueCode": "81",
               "raceNo": 6,
               "entryUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViNXulpNNXNyWYzcztN9shr0&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:50.877Z",
+              "entryFetchedAt": "2026-12-17T08:31:59.646Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViNXulpNNXNyWYzcztN9shr0&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:51.167Z"
+              "lineupFetchedAt": "2026-12-17T08:32:00.143Z"
             }
           },
           "entries": [
@@ -11168,9 +11125,9 @@
               "venueCode": "81",
               "raceNo": 7,
               "entryUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViARQI1M0RprnwFsaXgmAuIc&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:51.455Z",
+              "entryFetchedAt": "2026-12-17T08:32:00.481Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViARQI1M0RprnwFsaXgmAuIc&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:52.226Z"
+              "lineupFetchedAt": "2026-12-17T08:32:00.885Z"
             }
           },
           "entries": [
@@ -11436,9 +11393,9 @@
               "venueCode": "81",
               "raceNo": 8,
               "entryUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViOgaoVk5E6FlN0HZ7H9w6Is&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:52.500Z",
+              "entryFetchedAt": "2026-12-17T08:32:01.206Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViOgaoVk5E6FlN0HZ7H9w6Is&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:52.821Z"
+              "lineupFetchedAt": "2026-12-17T08:32:01.996Z"
             }
           },
           "entries": [
@@ -11704,9 +11661,9 @@
               "venueCode": "81",
               "raceNo": 9,
               "entryUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViHPW0A5WNPIb0qzYDbFceOY&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:53.284Z",
+              "entryFetchedAt": "2026-12-17T08:32:02.334Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=aTOkj2dFUUpQATsHeOxViHPW0A5WNPIb0qzYDbFceOY&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:53.608Z"
+              "lineupFetchedAt": "2026-12-17T08:32:02.841Z"
             }
           },
           "entries": [
@@ -11916,7 +11873,7 @@
       "venueName": "久留米競輪場",
       "grade": "F1",
       "raceName": "楽天Ｋドリームス杯×ＨＰＣＪＣ",
-      "selectedRaceNumber": "4",
+      "selectedRaceNumber": "6",
       "races": [
         {
           "raceNumber": 1,
@@ -12596,8 +12553,8 @@
         {
           "raceNumber": 4,
           "entryStatus": "available",
-          "operationStatus": "scheduled",
-          "raceEnded": false,
+          "operationStatus": "finished",
+          "raceEnded": true,
           "raceButtonActive": true,
           "resultCode": 0,
           "lastUpdateTime": "2026/12/17 07:00 更新",
@@ -12611,62 +12568,17 @@
           "official": {
             "bKeirinjyoCd": "83",
             "yudoSensyuName": "良永 浩一",
-            "yosoinMei": "コンドル出版",
+            "yosoinMei": "",
             "raceResult1CarNo": "2",
             "raceResult2CarNo": "3",
             "backCount1CarNo": "5",
             "backCount2CarNo": "2"
           },
-          "lineup": "5 1 6 3 4 2 7",
+          "lineup": "",
           "officialLineup": {
-            "lineup": "5 1 6 3 4 2 7",
-            "positions": [
-              {
-                "position": 1,
-                "carNo": "5",
-                "className": "base_color_5"
-              },
-              {
-                "position": 2,
-                "carNo": "1",
-                "className": "base_color_1"
-              },
-              {
-                "position": 3,
-                "carNo": "6",
-                "className": "base_color_6"
-              },
-              {
-                "position": 5,
-                "carNo": "3",
-                "className": "base_color_3"
-              },
-              {
-                "position": 6,
-                "carNo": "4",
-                "className": "base_color_4"
-              },
-              {
-                "position": 8,
-                "carNo": "2",
-                "className": "base_color_2"
-              },
-              {
-                "position": 9,
-                "carNo": "7",
-                "className": "base_color_7"
-              }
-            ],
-            "source": "KEIRIN.JP:JSJ005:narabiyoso",
-            "evidence": {
-              "date": "2026-12-17",
-              "venueCode": "83",
-              "raceNo": 4,
-              "entryUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIJARDnSJLMQbYf8x-oAqNfU&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:21.904Z",
-              "lineupUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIJARDnSJLMQbYf8x-oAqNfU&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:22.208Z"
-            }
+            "lineup": "",
+            "positions": [],
+            "source": ""
           },
           "entries": [
             {
@@ -12679,7 +12591,7 @@
               "style": "両",
               "graduationTerm": "96",
               "age": 40,
-              "predictionMark": "◎",
+              "predictionMark": "",
               "score": 90.09,
               "stats": {
                 "escapeCount": 0,
@@ -12705,7 +12617,7 @@
               "style": "逃",
               "graduationTerm": "123",
               "age": 25,
-              "predictionMark": "×",
+              "predictionMark": "",
               "score": 92.2,
               "stats": {
                 "escapeCount": 2,
@@ -12731,7 +12643,7 @@
               "style": "両",
               "graduationTerm": "91",
               "age": 44,
-              "predictionMark": "△",
+              "predictionMark": "",
               "score": 90.77,
               "stats": {
                 "escapeCount": 0,
@@ -12783,7 +12695,7 @@
               "style": "逃",
               "graduationTerm": "127",
               "age": 29,
-              "predictionMark": "○",
+              "predictionMark": "",
               "score": 86.33,
               "stats": {
                 "escapeCount": 6,
@@ -12857,8 +12769,10 @@
             "hasEntries": true,
             "hasRegistrationNumbers": true,
             "hasNames": true,
-            "hasLineup": true,
-            "warnings": []
+            "hasLineup": false,
+            "warnings": [
+              "official lineup missing"
+            ]
           }
         },
         {
@@ -12931,9 +12845,9 @@
               "venueCode": "83",
               "raceNo": 5,
               "entryUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIDtYxdofRZm-Vm1n1wXeztk&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:22.651Z",
+              "entryFetchedAt": "2026-12-17T08:31:20.977Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIDtYxdofRZm-Vm1n1wXeztk&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:23.178Z"
+              "lineupFetchedAt": "2026-12-17T08:31:21.389Z"
             }
           },
           "entries": [
@@ -13199,9 +13113,9 @@
               "venueCode": "83",
               "raceNo": 6,
               "entryUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnINiMIBbToTG4b61ggJ0PT00&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:23.635Z",
+              "entryFetchedAt": "2026-12-17T08:31:21.681Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnINiMIBbToTG4b61ggJ0PT00&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:23.959Z"
+              "lineupFetchedAt": "2026-12-17T08:31:22.392Z"
             }
           },
           "entries": [
@@ -13467,9 +13381,9 @@
               "venueCode": "83",
               "raceNo": 7,
               "entryUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIFpNoLPdDL9orFyMdqiTzGs&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:24.484Z",
+              "entryFetchedAt": "2026-12-17T08:31:23.029Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIFpNoLPdDL9orFyMdqiTzGs&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:24.806Z"
+              "lineupFetchedAt": "2026-12-17T08:31:23.453Z"
             }
           },
           "entries": [
@@ -13735,9 +13649,9 @@
               "venueCode": "83",
               "raceNo": 8,
               "entryUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIJpfI4seZj4UEZcGKNEGGxc&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:25.080Z",
+              "entryFetchedAt": "2026-12-17T08:31:23.770Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIJpfI4seZj4UEZcGKNEGGxc&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:25.391Z"
+              "lineupFetchedAt": "2026-12-17T08:31:24.519Z"
             }
           },
           "entries": [
@@ -14003,9 +13917,9 @@
               "venueCode": "83",
               "raceNo": 9,
               "entryUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIJ-2kubpP-AAI4bBzk15pi8&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:25.830Z",
+              "entryFetchedAt": "2026-12-17T08:31:25.147Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIJ-2kubpP-AAI4bBzk15pi8&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:26.118Z"
+              "lineupFetchedAt": "2026-12-17T08:31:25.551Z"
             }
           },
           "entries": [
@@ -14271,9 +14185,9 @@
               "venueCode": "83",
               "raceNo": 10,
               "entryUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIFiaMsiinE-emMZOYTermtU&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:26.370Z",
+              "entryFetchedAt": "2026-12-17T08:31:25.882Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIFiaMsiinE-emMZOYTermtU&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:26.931Z"
+              "lineupFetchedAt": "2026-12-17T08:31:26.593Z"
             }
           },
           "entries": [
@@ -14539,9 +14453,9 @@
               "venueCode": "83",
               "raceNo": 11,
               "entryUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIEEXhTaDtW0n7B48LRQcXUU&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:27.206Z",
+              "entryFetchedAt": "2026-12-17T08:31:26.882Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIEEXhTaDtW0n7B48LRQcXUU&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:27.550Z"
+              "lineupFetchedAt": "2026-12-17T08:31:27.586Z"
             }
           },
           "entries": [
@@ -14807,9 +14721,9 @@
               "venueCode": "83",
               "raceNo": 12,
               "entryUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIGRxDbISUnLTKKQ918C3Dp0&type=JSJ006",
-              "entryFetchedAt": "2026-12-17T08:01:27.820Z",
+              "entryFetchedAt": "2026-12-17T08:31:27.886Z",
               "lineupUrl": "https://keirin.jp/pc/json?encp=1-mDn3P5FXuZU5C-JbtnIGRxDbISUnLTKKQ918C3Dp0&type=JSJ005",
-              "lineupFetchedAt": "2026-12-17T08:01:28.121Z"
+              "lineupFetchedAt": "2026-12-17T08:31:28.271Z"
             }
           },
           "entries": [
@@ -15011,7 +14925,7 @@
       "missingRaceCount": 0,
       "errorCount": 0,
       "totalEntryCount": 84,
-      "lineupRaceCount": 9
+      "lineupRaceCount": 8
     }
   ],
   "venueCount": 6,
@@ -15020,6 +14934,6 @@
   "missingRaceCount": 0,
   "errorCount": 0,
   "totalEntryCount": 416,
-  "lineupRaceCount": 35,
+  "lineupRaceCount": 33,
   "preservedCompleteRaceCount": 0
 }
