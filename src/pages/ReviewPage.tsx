@@ -32,6 +32,7 @@ import {
   compareReviewRaceReadiness,
   evaluateReviewRacePerformance,
   getReviewMetricValueFontSize,
+  hasPublicPredictionEvidence,
   type ReviewPerformanceSummary,
   type ReviewPredictionJsonLike,
   type ReviewRacePerformance,
@@ -45,6 +46,7 @@ type PredictionSlotRecord = {
   predictionClearedAt?: string;
   saveState?: PredictionSlotSaveState;
   saveEvidence?: LocalPaperSaveEvidence;
+  publicPredictionEvidence?: boolean;
   recordedSavedAt?: string | null;
   raceKey: string;
   raceId: string;
@@ -360,6 +362,7 @@ type VenueReviewRace = {
   recordedSavedAt?: string | null;
   saveState?: PredictionSlotSaveState;
   saveEvidence?: LocalPaperSaveEvidence;
+  publicPredictionEvidence?: boolean;
   predictionSummary: string;
   feedRace?: PredictionRaceItem;
   resultRecord?: PredictionResultRecord;
@@ -447,7 +450,7 @@ async function fetchReviewSavedPredictions(cacheMode: RequestCache = "no-cache")
     : Object.values(payload.records ?? {});
   return Object.fromEntries(
     sourceRecords
-      .map(normalizeReviewPredictionSlotRecord)
+      .map((record) => normalizeReviewPredictionSlotRecord(record, true))
       .filter((record) => record.date && record.venue && record.raceNumber > 0)
       .map((record) => [record.raceKey, record]),
   ) as Record<string, PredictionSlotRecord>;
@@ -695,7 +698,7 @@ function getReviewFallbackSavedAt(date?: string, savedAt?: string) {
   return new Date().toISOString();
 }
 
-function normalizeReviewPredictionSlotRecord(record: Partial<PredictionSlotRecord>): PredictionSlotRecord {
+function normalizeReviewPredictionSlotRecord(record: Partial<PredictionSlotRecord>, publicRecord = false): PredictionSlotRecord {
   const date = record.date ?? "";
   const venue = record.venue ?? "";
   const raceNumber =
@@ -714,6 +717,11 @@ function normalizeReviewPredictionSlotRecord(record: Partial<PredictionSlotRecor
     predictionJson: record.predictionJson,
     saveState: record.saveState,
     saveEvidence: record.saveEvidence,
+    ...(publicRecord && hasPublicPredictionEvidence({
+      predictionText: record.predictionText,
+      predictionJson: record.predictionJson,
+      savedAt: record.savedAt,
+    }) ? { publicPredictionEvidence: true } : {}),
     idbQaFinalPairReadbackAt: record.idbQaFinalPairReadbackAt,
     idbPublicationEvidence: record.idbPublicationEvidence,
     recordedSavedAt: record.recordedSavedAt !== undefined ? record.recordedSavedAt : record.savedAt && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/u.test(record.savedAt) && Number.isFinite(Date.parse(record.savedAt)) ? record.savedAt : null,
@@ -2085,6 +2093,21 @@ function numericSimulationTickets(raw:string){
  const parsed=parseNumericComparison(raw);
  return !parsed.errors.length&&parsed.comparison?.status==="AVAILABLE"?parsed.comparison.top.map(t=>({betType:"3連単" as const,combination:t.combination})):[];
 }
+// Planned purchase total from classified tickets, shown before results settle
+// so the venue cards and summary are not blank while races are pending. It is
+// the prediction plan at the declared unit stake, not proof of actual betting.
+function plannedPurchaseTotals(races:readonly VenueReviewRace[]){
+  const planned=races.filter(race=>race.hasPrediction&&
+    (race.saveState==="validated"||race.publicPredictionEvidence===true)&&
+    race.performance.classification.status==="classified"&&
+    !race.performance.classification.explicitSkip&&
+    race.performance.classification.purchaseTickets.length>0&&
+    !isReviewAllRefundRace(race.feedRace)&&race.feedRace?.raceOperationStatus!=="cancelled");
+  return {
+    raceCount:planned.length,
+    investment:planned.reduce((sum,race)=>sum+race.performance.classification.purchaseTickets.length*(race.performance.classification.unitStakeYen??100),0),
+  };
+}
 function getReviewSimulations(races:readonly VenueReviewRace[]){
  const shadow: (SimulationRow|undefined)[]=[],numeric:(SimulationRow|undefined)[]=[];
  for(const race of races){
@@ -2092,7 +2115,7 @@ function getReviewSimulations(races:readonly VenueReviewRace[]){
   const c=race.performance.classification,official=simulationOfficial(race.feedRace);
   if(c.status==="classified"&&c.purchaseDecision!=="hold"&&!c.warnings.includes("manual-investment-skip-conflict")){
     const raw=race.predictionText.normalize("NFKC");
-    const eligible=race.saveState==="validated"&&/^evaluationEligibility:\s*PRE_ELIGIBLE\s*$/m.test(raw)&&/^analysisTimeClass:\s*PRE_START\s*$/m.test(raw);
+    const eligible=(race.saveState==="validated"||race.publicPredictionEvidence===true)&&/^evaluationEligibility:\s*PRE_ELIGIBLE\s*$/m.test(raw)&&/^analysisTimeClass:\s*PRE_START\s*$/m.test(raw);
     shadow.push(simulateReviewTickets(c.shadowTickets,eligible?official:{state:"excluded"}));
   }
   const status=race.numericPerformance?.status;
@@ -2185,7 +2208,7 @@ function getReviewPredictionExportText(race: Pick<VenueReviewRace, "predictionTe
 }
 
 function resolveReviewRacePerformance(
-  slot: Pick<PredictionSlotRecord, "predictionText" | "predictionJson" | "saveState"> | undefined,
+  slot: Pick<PredictionSlotRecord, "predictionText" | "predictionJson" | "saveState" | "publicPredictionEvidence"> | undefined,
   resultRecord: PredictionResultRecord | undefined,
   feedRace: PredictionRaceItem | undefined,
 ): ReviewRacePerformanceView {
@@ -2225,7 +2248,7 @@ function resolveReviewRacePerformance(
     resultOrder,
     payoutByBetType,
     manualActualInvestment: resultRecord?.investmentSource === "manual" ? resultRecord.investment : undefined,
-    validatedPrediction: slot?.saveState === "validated",
+    validatedPrediction: slot?.saveState === "validated" || slot?.publicPredictionEvidence === true,
     officialSettlement,
   });
 }
@@ -2343,6 +2366,7 @@ function buildVenueGroups(
       recordedSavedAt: slot?.recordedSavedAt,
       saveState: slot?.saveState,
       saveEvidence: slot?.saveEvidence,
+      publicPredictionEvidence: slot?.publicPredictionEvidence,
       idbQaFinalPairReadbackAt: slot?.idbQaFinalPairReadbackAt,
       idbPublicationEvidence: slot?.idbPublicationEvidence,
       predictionSummary: slot ? extractPredictionSummary(slot.predictionText) : "",
@@ -2350,7 +2374,10 @@ function buildVenueGroups(
       resultRecord,
       performance: resolveReviewRacePerformance(slot, resultRecord, feedRace),
       numericPerformance: evaluateNumericReview({
-        comparison:slot?.predictionJson?.numericComparison, predictionText:slot?.predictionText, validated:slot?.saveState==="validated",
+        comparison:slot?.predictionJson?.numericComparison ?? (slot?.publicPredictionEvidence ? parseNumericComparison(slot.predictionText).comparison : undefined),
+        predictionText:slot?.predictionText,
+        validated:slot?.saveState==="validated"||slot?.publicPredictionEvidence===true,
+        declaredComparisonAccepted:slot?.publicPredictionEvidence===true,
         blocked:isOfficialResultOnHold(feedRace)||hasUnverifiedReviewRefund(feedRace),
         cancelled:isReviewAllRefundRace(feedRace)||feedRace?.raceOperationStatus==="cancelled",
         official:(feedRace?.result?.officialResultSource??feedRace?.officialResultSource)==="KEIRIN.JP"&&String(feedRace?.result?.sourceType??feedRace?.sourceType??"").toUpperCase()==="OFFICIAL",
@@ -3447,11 +3474,12 @@ export default function ReviewPage() {
     const predicted=groups.flatMap(group=>group.races).filter(r=>r.hasPrediction);
     const purchasePending=predicted.filter(r=>r.performance.status==="pending"&&r.performance.classification.status==="classified"&&!r.performance.classification.explicitSkip&&r.performance.classification.purchaseTickets.length>0&&!isReviewAllRefundRace(r.feedRace)&&r.feedRace?.raceOperationStatus!=="cancelled").length;
     const skipSettled=predicted.filter(r=>r.performance.status!=="pending"&&r.performance.classification.status==="classified"&&r.performance.classification.explicitSkip).length;
+    const plannedPurchase = plannedPurchaseTotals(groups.flatMap(group=>group.races));
     const coverage = groups.map(group=>getVenuePredictionCoverage(group,reviewFileGroups.find(file=>file.date===group.date&&normalizeVenueName(file.venue)===normalizeVenueName(group.venue)),referenceArchive.records));
     const savedPredictionRaceCount = coverage.reduce((sum,c)=>sum+c.savedRaceNumbers.length,0);
     const normalSavedRaceCount = coverage.reduce((sum,c)=>sum+c.normalRaceNumbers.length,0);
     const referenceOnlyRaceCount = coverage.reduce((sum,c)=>sum+c.referenceOnlyRaceNumbers.length,0);
-    return { purchasePending,skipSettled,venueCount: groups.length, raceCount: groups.reduce((sum, group) => sum + group.races.length, 0), refundCount, ...performance, numeric,simulation,savedPredictionRaceCount,normalSavedRaceCount,referenceOnlyRaceCount };
+    return { plannedPurchase,purchasePending,skipSettled,venueCount: groups.length, raceCount: groups.reduce((sum, group) => sum + group.races.length, 0), refundCount, ...performance, numeric,simulation,savedPredictionRaceCount,normalSavedRaceCount,referenceOnlyRaceCount };
   }, [venueGroups,reviewFileGroups,referenceArchive.records]);
 
   const reviewFileSummary = useMemo(() => {
@@ -3728,7 +3756,7 @@ export default function ReviewPage() {
                 <ReviewVenueMetric label="通常予想R" value={`${todaySummary.predictionRaceCount}R`} sub="成績集計側・参考原本除外" />
                 <ReviewVenueMetric label="結果確定R" value={`${todaySummary.settledRaceCount}R`} sub={todaySummary.refundCount ? `${todaySummary.pendingCount - todaySummary.refundCount}R 結果待ち / ${todaySummary.refundCount}R 中止・全返還（通常集計対象外）` : `${todaySummary.pendingCount}R 結果待ち`} />
                 <ReviewVenueMetric label="実購入的中" value={`${todaySummary.purchaseHitCount}/${todaySummary.purchasedSettledRaceCount}R`} sub="SKIP除外" />
-                <ReviewVenueMetric label="実投資" value={todaySummary.purchasedSettledRaceCount > 0 ? formatYen(todaySummary.actualInvestment) : "--"} sub="購入済み確定分のみ" />
+                <ReviewVenueMetric label="実投資" value={todaySummary.purchasedSettledRaceCount > 0 ? formatYen(todaySummary.actualInvestment) : todaySummary.plannedPurchase.investment > 0 ? formatYen(todaySummary.plannedPurchase.investment) : "--"} sub={todaySummary.purchasedSettledRaceCount > 0 ? `確定分のみ／予定総額 ${formatYen(todaySummary.plannedPurchase.investment)}` : todaySummary.plannedPurchase.investment > 0 ? `予定額・結果待ち ${todaySummary.plannedPurchase.raceCount}R` : "購入済み確定分のみ"} />
                 <ReviewVenueMetric label="実払戻" value={todaySummary.purchasedSettledRaceCount > 0 ? formatYen(todaySummary.actualPayout) : "--"} sub="購入HITのみ" />
                 <ReviewVenueMetric label="実収支" value={todaySummary.purchasedSettledRaceCount > 0 ? formatProfit(todaySummary.actualProfit) : "--"} sub="影目・SKIPを除外" />
                 <ReviewVenueMetric label="実的中率" value={formatRate(todaySummary.actualHitRate)} sub="購入済み確定R母数" />
@@ -3895,6 +3923,7 @@ export default function ReviewPage() {
           const allSkip=predictionReadyCount>0&&holdCount===0&&coverage.savedRaceNumbers.every(n=>normalReadyRaces.includes(n)?normalZero.some(r=>r.raceNumber===n):reference.zeroSkip.has(n));
           const zeroStateSub=[normalZero.length?`通常SKIP ${normalZero.length}R`:"",referenceSkipCount?`参考原文SKIP ${referenceSkipCount}R・正式成績外`:"",holdCount?`正式HOLD ${holdCount}R・正式成績外`:""].filter(Boolean).join(" ／ ");
           const noPurchaseState=holdCount>0?(normalZero.length||referenceSkipCount?"SKIP・正式HOLD":"正式HOLD"):allSkip?"見送り":predictionReadyCount===0?"予想なし":"未確定";
+          const plannedPurchase=plannedPurchaseTotals(group.races);
           const formalMoney=performance.purchasedSettledRaceCount>0;
           const refMoney=reference.paper.paidR>0;
           const useReferenceMoney=!formalMoney&&refMoney;
@@ -4017,12 +4046,12 @@ export default function ReviewPage() {
                   <ReviewVenueMetric compact tone="purchase" label={purchaseRateLabel} value={performance.purchasedSettledRaceCount?formatRate(performance.actualHitRate):refMoney?formatRate(reference.paper.hitR/reference.paper.paidR*100):reference.counts.main.total?formatRate(reference.counts.main.hit/reference.counts.main.total*100):"対象外"} sub={performance.purchasedSettledRaceCount?"通常予想・確定R":refMoney?"参考券面・仮想精算（正式成績外）":reference.counts.main.total?"参考本線一致率・購入なし・正式成績外":purchaseEmptySub} />
                 </div>
               <div aria-label="会場別予想収支" style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:"6px",marginTop:"6px",minWidth:0}}>
-                <ReviewVenueMetric compact tone="purchase" label="予想投資" value={showPaperMoney ? formatYen(money.investment) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
+                <ReviewVenueMetric compact tone="purchase" label="予想投資" value={showPaperMoney ? formatYen(money.investment) : plannedPurchase.investment>0 ? formatYen(plannedPurchase.investment) : "未確定"} sub={showPaperMoney?moneySub:plannedPurchase.investment>0?`通常予想・予定総額 ${plannedPurchase.raceCount}R・結果待ち`:undefined} />
                 <ReviewVenueMetric compact tone="purchase" label="予想払戻" value={showPaperMoney ? formatYen(money.payout) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
                 <ReviewVenueMetric compact tone="purchase" label="予想収支" value={showPaperMoney ? formatProfit(money.profit) : "未確定"} sub={showPaperMoney?moneySub:undefined} />
                 <ReviewVenueMetric compact tone="purchase" label="予想回収率" value={money.roi===undefined?"対象外":formatRate(money.roi)} sub={money.roi===undefined?(showPaperMoney?moneySub:"精算未確定"):moneySub} />
               </div>
-              <div style={{fontSize:"10px",color:"#64748b",marginTop:"6px"}}>予想上の集計分。実投票の証明ではありません。{zeroStateSub&&<div data-review-purchase-scope>{zeroStateSub}</div>}{formalMoney&&refMoney? ` 参考原文別計：投資 ${formatYen(reference.paper.investment)}／払戻 ${formatYen(reference.paper.payout)}／収支 ${formatProfit(reference.paper.payout-reference.paper.investment)}／回収率 ${formatRate(reference.paper.payout/reference.paper.investment*100)}。`:""}{reference.paper.plannedR>reference.paper.settledR&&reference.paper.planned>reference.paper.investment?` 参考原文の未精算予定額 ${formatYen(reference.paper.planned-reference.paper.investment)}。`:""}</div>
+              <div style={{fontSize:"10px",color:"#64748b",marginTop:"6px"}}>予想上の集計分。実投票の証明ではありません。{zeroStateSub&&<div data-review-purchase-scope>{zeroStateSub}</div>}{formalMoney&&refMoney? ` 参考原文別計：投資 ${formatYen(reference.paper.investment)}／払戻 ${formatYen(reference.paper.payout)}／収支 ${formatProfit(reference.paper.payout-reference.paper.investment)}／回収率 ${formatRate(reference.paper.payout/reference.paper.investment*100)}。`:""}{formalMoney&&plannedPurchase.investment>money.investment?` 通常予想の未精算予定額 ${formatYen(plannedPurchase.investment-money.investment)}。`:""}{reference.paper.plannedR>reference.paper.settledR&&reference.paper.planned>reference.paper.investment?` 参考原文の未精算予定額 ${formatYen(reference.paper.planned-reference.paper.investment)}。`:""}</div>
 
               </>:<>
                 <div aria-label="会場別3方式成績" style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:"6px",minWidth:0}}>

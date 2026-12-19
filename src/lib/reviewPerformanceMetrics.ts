@@ -139,12 +139,13 @@ const resolveStructuredPlan = (
   plan: Record<string, unknown> | undefined,
   tickets: ReviewTicket[],
   source: ReviewTicketClassification["source"],
+  fallback?: ExplicitPredictionMetadata,
 ): ReviewTicketClassification | null => {
   if (!plan || plan.status !== "structured") return null;
   const purchaseIndices = normalizeIndexList(plan.purchaseTicketIndices);
   const shadowIndices = normalizeIndexList(plan.shadowTicketIndices);
   const decisionText = String(plan.purchaseDecision ?? "").trim().toUpperCase().replace(/[ -]/g, "_");
-  if (purchaseIndices.length === 0 && shadowIndices.length === 0 && decisionText !== "SKIP") return null;
+  if (purchaseIndices.length === 0 && shadowIndices.length === 0 && decisionText !== "SKIP" && fallback?.purchaseDecision !== "skip") return null;
 
   const byIndex = new Map(tickets.map((ticket) => [ticket.index, ticket]));
   const missing = [...purchaseIndices, ...shadowIndices].filter((index) => !byIndex.has(index));
@@ -157,15 +158,28 @@ const resolveStructuredPlan = (
   const shadowTickets = shadowCandidates.filter((ticket) => !purchaseKeys.has(`${ticket.betType}:${ticket.combination}`));
   const unitStake = Number(plan.unitStakeYen ?? 100);
   const normalizedUnitStake = Number.isFinite(unitStake) && unitStake > 0 ? unitStake : 100;
-  const declaredDecision: ReviewTicketClassification["purchaseDecision"] = decisionText === "SKIP"
+  const planDecision: ReviewTicketClassification["purchaseDecision"] = decisionText === "SKIP"
     ? "skip"
     : decisionText === "VALUE_BUY"
       ? "value-buy"
       : decisionText === "BUY"
         ? "buy"
         : "unknown";
-  const declaredPurchasePoints = Number(plan.declaredPurchasePoints);
-  const declaredInvestmentYen = Number(plan.declaredInvestmentYen);
+  // Public prediction JSON generated outside the browser may omit the decision
+  // and declared totals in betPlan. The prediction text carries the same
+  // metadata, so use it only when the structured plan does not declare it.
+  // An explicit plan decision still wins and conflicts stay detectable.
+  const declaredDecision = planDecision !== "unknown"
+    ? planDecision
+    : fallback?.purchaseDecision ?? "unknown";
+  const planPurchasePoints = Number(plan.declaredPurchasePoints);
+  const planInvestmentYen = Number(plan.declaredInvestmentYen);
+  const declaredPurchasePoints = Number.isFinite(planPurchasePoints)
+    ? planPurchasePoints
+    : fallback?.purchasePoints ?? NaN;
+  const declaredInvestmentYen = Number.isFinite(planInvestmentYen)
+    ? planInvestmentYen
+    : fallback?.investmentYen ?? NaN;
   const warnings = overlap.length > 0 ? [`purchase-shadow-overlap:${overlap.map((ticket) => ticket.index).join(",")}`] : [];
 
   if (declaredDecision === "skip") {
@@ -391,11 +405,15 @@ export function classifyReviewTickets(
       purchaseTickets: [], shadowTickets: [], warnings: ["prediction-on-hold"],
     };
   }
+  const fallback = parseExplicitPredictionMetadata(
+    String(predictionText ?? "").replace(/\r\n/g, "\n").split("\n"),
+  );
   const directTickets = normalizeTickets(predictionJson?.tickets);
   const direct = resolveStructuredPlan(
     predictionJson?.betPlan,
     directTickets,
     "prediction-json-bet-plan",
+    fallback,
   );
   if (direct) return direct;
 
@@ -405,6 +423,7 @@ export function classifyReviewTickets(
       preRaceSnapshot.betPlan,
       normalizeTickets(preRaceSnapshot.tickets),
       "pre-race-ticket-snapshot",
+      fallback,
     );
     if (snapshot) return snapshot;
   }
@@ -415,6 +434,7 @@ export function classifyReviewTickets(
       ticketSnapshot.betPlan,
       normalizeTickets(ticketSnapshot.tickets),
       "ticket-snapshot",
+      fallback,
     );
     if (snapshot) return snapshot;
   }
@@ -430,6 +450,50 @@ export function classifyReviewTickets(
   };
 }
 
+const reviewTicketKeys = (tickets: readonly ReviewTicket[]) => tickets.map(t => t.betType + ":" + t.combination).sort();
+
+// Predictions published as public JSON were never saved through the browser,
+// so they have no Web saveState. They can still settle when the public record
+// itself proves it was published before the deadline: PRE_START/PRE_ELIGIBLE
+// metadata, a savedAt earlier than the deadline declared in the text, and a
+// structured ticket plan that exactly matches the prediction text. This does
+// not fabricate a Web save; callers keep it distinct from saveState.
+export function hasPublicPredictionEvidence(input: {
+  predictionText?: string;
+  predictionJson?: ReviewPredictionJsonLike | null;
+  savedAt?: string;
+}): boolean {
+  const raw = String(input.predictionText ?? "").normalize("NFKC");
+  if (!raw.trim() || !input.predictionJson) return false;
+  const values = (key: string) => raw.split(/\r?\n/)
+    .filter((line) => line.trim().startsWith(key + ":"))
+    .map((line) => line.slice(line.indexOf(":") + 1).trim());
+  if (JSON.stringify(values("analysisTimeClass")) !== '["PRE_START"]' ||
+      JSON.stringify(values("evaluationEligibility")) !== '["PRE_ELIGIBLE"]') return false;
+  const deadlines = [...new Set(
+    [...raw.matchAll(/(?:KEIRIN\.JP掲載締切JST|公式投票締切JST|掲載締切JST)\s*:\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))/gu)]
+      .map((match) => match[1]),
+  )];
+  if (deadlines.length !== 1) return false;
+  const savedAtMs = Date.parse(String(input.savedAt ?? ""));
+  const deadlineMs = Date.parse(deadlines[0]);
+  if (!Number.isFinite(savedAtMs) || !Number.isFinite(deadlineMs) || savedAtMs >= deadlineMs) return false;
+  const classification = classifyReviewTickets(input.predictionJson, raw);
+  const parsed = classifyReviewTickets(null, raw);
+  if (classification.status !== "classified" || parsed.status !== "classified" ||
+      classification.warnings.length || parsed.warnings.length ||
+      !["buy", "value-buy", "skip"].includes(classification.purchaseDecision) ||
+      classification.purchaseDecision !== parsed.purchaseDecision ||
+      classification.unitStakeYen !== 100 || parsed.unitStakeYen !== 100) return false;
+  const purchase = reviewTicketKeys(classification.purchaseTickets);
+  const shadow = reviewTicketKeys(classification.shadowTickets);
+  const rawPurchase = reviewTicketKeys(parsed.purchaseTickets);
+  const rawShadow = reviewTicketKeys(parsed.shadowTickets);
+  return new Set([...purchase, ...shadow]).size === purchase.length + shadow.length &&
+    JSON.stringify(purchase) === JSON.stringify(rawPurchase) &&
+    JSON.stringify(shadow) === JSON.stringify(rawShadow);
+}
+
 const ticketMatchesResult = (ticket: ReviewTicket, resultOrder: string) => {
   const expectedParts = ticket.betType === "3連単" ? 3 : 2;
   const parts = String(resultOrder ?? "").normalize("NFKC").match(/[1-9]/g) ?? [];
@@ -442,7 +506,6 @@ const ticketMatchesResult = (ticket: ReviewTicket, resultOrder: string) => {
 function isCurrentReviewRecord(raw: string) {
   return /^(?:projectRuleVersion:\s*v1\.[23]\s*$|analysisTimeClass:|evaluationEligibility:|analysisStatus:|analysisGrade:)/m.test(raw.normalize("NFKC"));
 }
-const reviewTicketKeys = (tickets: readonly ReviewTicket[]) => tickets.map(t => t.betType + ":" + t.combination).sort();
 function currentSettlementReason(input: {
   predictionText?: string; validatedPrediction?: boolean; officialSettlement?: SimulationOfficial;
   resultOrder?: string; payoutByBetType?: Partial<Record<ReviewTicket["betType"], number>>;

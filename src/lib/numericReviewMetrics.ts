@@ -6,7 +6,7 @@ export type NumericReviewStatus = "hit"|"miss"|"pending"|"excluded"|"unavailable
 export type NumericReview = {status:NumericReviewStatus; reason?:string};
 type ResultRow={rank?:string;carNo?:string;registrationNo?:string|number;status?:string};
 export function evaluateNumericReview(input:{
- comparison?:unknown; predictionText?:string; validated:boolean; blocked:boolean; cancelled:boolean;
+ comparison?:unknown; predictionText?:string; validated:boolean; declaredComparisonAccepted?:boolean; blocked:boolean; cancelled:boolean;
  official:boolean; confirmed:boolean; settlementEligible:boolean; finish?:readonly (string|ResultRow)[];
  resultCombination?:string; resultCombinations?:readonly string[];
 }):NumericReview {
@@ -14,7 +14,11 @@ export function evaluateNumericReview(input:{
  if(input.comparison==null)return result("not-recorded");
  const v=input.comparison as Record<string,unknown>;
  if(v.status==="UNAVAILABLE")return result("unavailable","INPUT_UNAVAILABLE");
- if(!input.validated||v.version!==1||v.method!==NUMERIC_METHOD||v.status!=="AVAILABLE"||v.sourceStatus!=="MATERIAL_MATCHED")return result("unavailable","NOT_MATCHED_SAVE");
+ // MATERIAL_DECLARED is accepted only for public-JSON records whose
+ // pre-deadline publication evidence was verified by the caller. The parser
+ // below still recomputes the top 10 from the declared input.
+ const sourceAccepted=v.sourceStatus==="MATERIAL_MATCHED"||(input.declaredComparisonAccepted===true&&v.sourceStatus==="MATERIAL_DECLARED");
+ if(!input.validated||v.version!==1||v.method!==NUMERIC_METHOD||v.status!=="AVAILABLE"||!sourceAccepted)return result("unavailable","NOT_MATCHED_SAVE");
  const raw=input.predictionText??"";
  const parsed=parseNumericComparison(raw);
  if(parsed.errors.length||parsed.comparison?.status!=="AVAILABLE"||
