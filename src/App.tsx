@@ -1,7 +1,6 @@
 ﻿import { useEffect, useState } from "react";
 import AnalysisMaterialPage from "./pages/AnalysisMaterialPage";
 import DashboardPage from "./pages/DashboardPage";
-import MobileDashboardPage from "./pages/MobileDashboardPage";
 import PredictionPage from "./pages/PredictionPage";
 import RacesPage from "./pages/RacesPage";
 import ReviewPage from "./pages/ReviewPage";
@@ -67,10 +66,6 @@ export default function App() {
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
-
-  if (route.startsWith("mobile-dashboard")) {
-    return <MobileDashboardPage />;
-  }
 
   if (route.startsWith("races-page")) {
     return <RacesPage />;

@@ -27,7 +27,7 @@ const TODAY_RACES_FILE = path.join(
 );
 
 const SLACK_WEBHOOK_URL = process.env.SLACK_WEBHOOK_URL;
-const SITE_URL = "https://mitiki0720-oss.github.io/keirin-datalavo/#mobile-dashboard";
+const SITE_URL = "https://mitiki0720-oss.github.io/keirin-datalavo/#top";
 const DRY_RUN = process.argv.includes("--dry-run");
 const SELF_TEST_PAYOUT_PARSER = process.argv.includes("--self-test-payout-parser");
 const LOG_PREFIX = "[notify-slack-results]";
@@ -860,7 +860,7 @@ function buildSlackBlockPayload(hitResults, meta) {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `<${SITE_URL}|Open KURARI DATA LAVO mobile dashboard>`,
+        text: `<${SITE_URL}|Open KURARI DATA LAVO>`,
       },
     },
   ];

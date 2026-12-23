@@ -342,16 +342,5 @@ try{
   assert.deepEqual(errors,[]);await shot(page,"matsudo-conflict-material");await ctx.close();passed++;
   console.log("PASS MATSUDO actual 12/12 clipboard/TXT and hold preserved");
  }
- for(const width of [390,430]){
-  const ctx=await browser.newContext({viewport:{width,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
-  const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
-  await page.goto(base+"#mobile-dashboard");
-  const nav=page.getByRole("navigation",{name:"Mobile page navigation"});await nav.waitFor({timeout:60000});
-  for(const name of ["Calendar","Summary","Hit","Venues"]){await nav.getByRole("button",{name:new RegExp(name)}).click();}
-  assert(await nav.evaluate(e=>e.getBoundingClientRect().left>=-1&&e.getBoundingClientRect().right<=innerWidth+1));
-  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
-  await shot(page,"mobile-"+width);assert.deepEqual(errors,[]);
-  await ctx.close();passed++;console.log("PASS mobile dashboard",width,"navigation and viewport");
- }
 }finally{await browser.close();}
 console.log("WEB_STEP5_BROWSER_CASES_PASS="+passed);

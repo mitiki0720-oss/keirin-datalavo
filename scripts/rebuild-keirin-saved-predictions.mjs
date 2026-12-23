@@ -6,7 +6,6 @@ import {
   toLegacyPredictionRecord,
   writeIfChanged,
 } from "./keirin-daily-predictions-common.mjs";
-import { serializeJson } from "./kurari-ex-history-common.mjs";
 
 const JST_OPERATION_DATE_FORMATTER = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Tokyo",
@@ -48,14 +47,12 @@ export function buildSavedPredictionsPayload({ entries, previous = {}, activeDat
       || left.venue.localeCompare(right.venue, "ja")
       || left.raceNumber - right.raceNumber
     ));
-  const records = Object.fromEntries(recordList.map((record) => [record.raceKey, record]));
   const updatedAt = retained.map(({ payload }) => payload.generatedAt).filter(Boolean).sort().at(-1)
     ?? now.toISOString();
   const payload = {
     version: 1,
     updatedAt,
     source: "keirin-daily-predictions-rebuild",
-    records,
     recordList,
     notifiedSlackResultKeys: keepTodayDedupeKeys(previous.notifiedSlackResultKeys, activeDate),
     notifiedSlackHitKeys: keepTodayDedupeKeys(previous.notifiedSlackHitKeys, activeDate),
@@ -79,7 +76,7 @@ export async function rebuildSavedPredictions() {
     previous,
     activeDate,
   });
-  const changed = await writeIfChanged(savedPredictionsPath, serializeJson(payload));
+  const changed = await writeIfChanged(savedPredictionsPath, `${JSON.stringify(payload)}\n`);
   return {
     changed,
     activeDate,

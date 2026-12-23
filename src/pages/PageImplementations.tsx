@@ -9409,9 +9409,6 @@ return (
             <a href="#review-page" onClick={goHashTop("#review-page")} style={getNavStyle("review")}>
               Review
             </a>
-            <a href="#mobile-dashboard" onClick={goHashTop("#mobile-dashboard")} style={getNavStyle("mobile")}>
-              Mobile
-            </a>
           </nav>
         </div>
       </div>
@@ -9448,9 +9445,7 @@ const subPageActiveKey: SiteHeaderActiveKey =
       ? "review"
       : routePrefix === "races-page"
         ? "races"
-        : routePrefix === "mobile-dashboard"
-            ? "mobile"
-            : routePrefix === "calendar"
+        : routePrefix === "calendar"
               ? "calendar"
               : routePrefix === "featured-race"
                 ? "analysis"
