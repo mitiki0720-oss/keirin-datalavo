@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-22T23:33:00.331Z",
+  "generatedAt": "2026-12-23T00:02:53.226Z",
   "source": {
     "provider": "KEIRIN.JP",
     "listType": "JSJ048",
@@ -18,8 +18,8 @@
         "url": "https://keirin.jp/pc/json?kaisaibikbn=0&kanyusyaflg=false&shccp=0&dispid=PJ0326&type=JSJ048"
       }
     ],
-    "fetchStartedAt": "2026-12-22T23:32:24.808Z",
-    "fetchCompletedAt": "2026-12-22T23:33:00.331Z"
+    "fetchStartedAt": "2026-12-23T00:02:21.098Z",
+    "fetchCompletedAt": "2026-12-23T00:02:53.226Z"
   },
   "date": "2026-12-23",
   "venues": [
@@ -2524,11 +2524,14 @@
           "raceNumber": 1,
           "resultStatus": "pending",
           "operationStatus": "pending",
-          "raceEnded": false,
+          "officialPublicationState": {
+            "kind": "awaiting-finish"
+          },
+          "raceEnded": true,
           "raceButtonActive": true,
           "resultCode": 0,
           "resultVisible": false,
-          "lastUpdateTime": "2026/12/23 07:02 更新",
+          "lastUpdateTime": "2026/12/23 08:54 更新",
           "weatherActual": {
             "condition": "",
             "windSpeedMps": null
@@ -2540,23 +2543,94 @@
           "hLeaderCarNo": "",
           "bLeaderCarNo": "",
           "payouts": {
-            "bracketQuinella": [],
-            "bracketExacta": [],
-            "quinella": [],
-            "exacta": [],
-            "trio": [],
-            "trifecta": [],
-            "wide": []
+            "bracketQuinella": [
+              {
+                "combination": "",
+                "payoutYen": null,
+                "payoutDisplay": "【未発売】",
+                "popularity": null
+              }
+            ],
+            "bracketExacta": [
+              {
+                "combination": "",
+                "payoutYen": null,
+                "payoutDisplay": "【未発売】",
+                "popularity": null
+              }
+            ],
+            "quinella": [
+              {
+                "combination": "4=5",
+                "payoutYen": 130,
+                "payoutDisplay": "130",
+                "popularity": 1
+              }
+            ],
+            "exacta": [
+              {
+                "combination": "4-5",
+                "payoutYen": 420,
+                "payoutDisplay": "420",
+                "popularity": 2
+              }
+            ],
+            "trio": [
+              {
+                "combination": "1=4=5",
+                "payoutYen": 300,
+                "payoutDisplay": "300",
+                "popularity": 2
+              }
+            ],
+            "trifecta": [
+              {
+                "combination": "4-5-1",
+                "payoutYen": 1170,
+                "payoutDisplay": "1,170",
+                "popularity": 4
+              }
+            ],
+            "wide": [
+              {
+                "combination": "4=5",
+                "payoutYen": 100,
+                "payoutDisplay": "100",
+                "popularity": 1
+              },
+              {
+                "combination": "1=4",
+                "payoutYen": 280,
+                "payoutDisplay": "280",
+                "popularity": 5
+              },
+              {
+                "combination": "1=5",
+                "payoutYen": 240,
+                "payoutDisplay": "240",
+                "popularity": 4
+              }
+            ]
           },
-          "payout2tan": null,
-          "payout3tan": null,
+          "payout2tan": {
+            "combination": "4-5",
+            "payoutYen": 420,
+            "payoutDisplay": "420",
+            "popularity": 2
+          },
+          "payout3tan": {
+            "combination": "4-5-1",
+            "payoutYen": 1170,
+            "payoutDisplay": "1,170",
+            "popularity": 4
+          },
           "quality": {
             "finishOrderCount": 0,
             "hasFinishOrder": false,
-            "hasTrifecta": false,
+            "hasTrifecta": true,
             "warnings": [
-              "finish order missing",
-              "trifecta payout missing"
+              "official publication: awaiting-finish",
+              "finish order missing"
             ]
           }
         },
