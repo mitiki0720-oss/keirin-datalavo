@@ -11442,9 +11442,16 @@ selectedWeatherFallbackText
       eyebrow="PREDICTION"
       title="今日の1R素材を整える"
       titleMeta={predictionFeed?.generatedAt ? (
-        <p style={{ display: "inline-flex", maxWidth: "100%", margin: "16px 0 0", padding: "8px 14px", borderRadius: "999px", border: "1px solid #bae6fd", background: "#f0f9ff", color: "#0369a1", fontSize: "12px", fontWeight: 800, lineHeight: 1.6, flexWrap: "wrap" }}>
-          基本データ更新：{formatPredictionDataUpdatedAt(predictionFeed.generatedAt)}
-        </p>
+        <>
+          <p style={{ display: "inline-flex", maxWidth: "100%", margin: "16px 0 0", padding: "8px 14px", borderRadius: "999px", border: "1px solid #bae6fd", background: "#f0f9ff", color: "#0369a1", fontSize: "12px", fontWeight: 800, lineHeight: 1.6, flexWrap: "wrap" }}>
+            基本データ更新：{formatPredictionDataUpdatedAt(predictionFeed.generatedAt)}
+          </p>
+          {predictionFeed.date && predictionFeed.date !== getJstOperationalDate() ? (
+            <p role="alert" style={{ display: "flex", maxWidth: "100%", margin: "10px 0 0", padding: "10px 14px", borderRadius: "12px", border: "1px solid #f59e0b", background: "#fffbeb", color: "#92400e", fontSize: "13px", fontWeight: 800, lineHeight: 1.7, flexWrap: "wrap" }}>
+              ⚠️ 表示中の出走表は {predictionFeed.date} のデータです。データ元（KEIRIN.JP）がメンテナンス中のため {getJstOperationalDate()} 分はまだ更新されていません。復旧し次第、自動で最新データに切り替わります。
+            </p>
+          ) : null}
+        </>
       ) : null}
       lead="会場特徴・天気・出走表・並び・オッズをまとめ、GPTへそのまま渡せる予想素材を整えるページです。"
       heroCardStyle={{
